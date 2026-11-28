@@ -37,6 +37,7 @@ enum Panel {
   KARDEX
   INTERNAL_SALES
   COSTEADOR
+  ACCOUNTS
 }
 
 /// Permisos finos que no son un panel completo. Un panel decide si la pantalla se ve; esto
@@ -166,6 +167,10 @@ model Organization {
   asociacionesProveedor     SupplierItemMapping[]
   documentosDeCompra        PurchaseDocument[]
   bitacoraDeCompras         PurchaseActivity[]
+  cuentas                   Account[]
+  movimientosDeCuenta       AccountMovement[]
+  bitacoraDeCuentas         AccountActivity[]
+  depositosDeVenta          SaleDeposit[]
 
   @@map("organizations")
 }
@@ -343,6 +348,10 @@ model Sucursal {
   costeadores               Costeador[]
   documentosDeCompra        PurchaseDocument[]
   bitacoraDeCompras         PurchaseActivity[]
+  cuentas                   Account[]
+  movimientosDeCuenta       AccountMovement[]
+  bitacoraDeCuentas         AccountActivity[]
+  depositosDeVenta          SaleDeposit[]
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -394,6 +403,11 @@ model User {
   asociacionesProveedor     SupplierItemMapping[]      @relation("SupplierItemMappingCreatedBy")
   documentosDeCompra        PurchaseDocument[]         @relation("PurchaseDocumentCreatedBy")
   bitacoraDeCompras         PurchaseActivity[]         @relation("PurchaseActivityCreatedBy")
+  cuentasCreadas            Account[]                  @relation("AccountCreatedBy")
+  movimientosCreados        AccountMovement[]          @relation("AccountMovementCreatedBy")
+  movimientosConciliados    AccountMovement[]          @relation("AccountMovementReconciledBy")
+  bitacoraDeCuentas         AccountActivity[]          @relation("AccountActivityCreatedBy")
+  depositosDeVenta          SaleDeposit[]              @relation("SaleDepositCreatedBy")
 
   @@index([organizationId])
   @@map("users")
@@ -645,20 +659,22 @@ model SupplierEmail {
 /// total comprado menos la suma de todos sus abonos. `folio` nullable solo por compatibilidad con
 /// adelantos antiguos sin folio (ya no se crean nuevos asi: todo abono nuevo debe ligarse a un folio).
 model SupplierPayment {
-  id              String       @id @default(cuid())
+  id              String           @id @default(cuid())
   organizationId  String
-  organization    Organization @relation(fields: [organizationId], references: [id])
+  organization    Organization     @relation(fields: [organizationId], references: [id])
   sucursalId      String
-  sucursal        Sucursal     @relation(fields: [sucursalId], references: [id])
+  sucursal        Sucursal         @relation(fields: [sucursalId], references: [id])
   supplierId      String
-  supplier        Supplier     @relation(fields: [supplierId], references: [id])
+  supplier        Supplier         @relation(fields: [supplierId], references: [id])
   folio           Int?
-  amount          Decimal      @db.Decimal(12, 2)
-  paidDate        DateTime     @db.Date
+  amount          Decimal          @db.Decimal(12, 2)
+  paidDate        DateTime         @db.Date
   note            String?
   createdByUserId String?
-  createdBy       User?        @relation("SupplierPaymentCreatedBy", fields: [createdByUserId], references: [id])
-  createdAt       DateTime     @default(now())
+  createdBy       User?            @relation("SupplierPaymentCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime         @default(now())
+  /// El egreso con que se pago, cuando se eligio una cuenta al capturarlo.
+  egreso          AccountMovement?
 
   @@index([organizationId, supplierId])
   @@index([sucursalId, supplierId])
@@ -1268,6 +1284,10 @@ model Expense {
   createdByUserId String?
   createdBy       User?            @relation("ExpenseCreatedBy", fields: [createdByUserId], references: [id])
   createdAt       DateTime         @default(now())
+  /// El egreso con que se pago, cuando se eligio una cuenta al capturarlo.
+  pago            AccountMovement?
+  /// Cuando este gasto es la comision de un deposito de venta, el deposito que lo genero.
+  depositoDeVenta SaleDeposit?     @relation("SaleDepositCommission")
 
   @@index([sucursalId, date])
   @@index([organizationId, date])
@@ -1835,4 +1855,196 @@ enum PurchaseActivityType {
   RENGLON_EDITADO
   RENGLON_BORRADO
   DATOS_EDITADOS
+}
+
+// =====================================================================================
+// Cuentas: donde vive el dinero
+// =====================================================================================
+
+/// Caja o banco. La diferencia importa: el efectivo se cuenta a mano y se concilia contra el
+/// arqueo; una cuenta de banco se concilia contra el estado de cuenta.
+enum AccountKind {
+  EFECTIVO
+  BANCO
+}
+
+enum MovementDirection {
+  INGRESO
+  EGRESO
+}
+
+/// De donde nacio el movimiento. No es una categoria contable: es para poder volver al
+/// documento que lo origino y para saber que se puede borrar desde donde.
+enum MovementOrigin {
+  /// Parte de la venta de un dia, mandada a esta cuenta.
+  VENTA
+  /// Pago de un gasto capturado en Gastos.
+  GASTO
+  /// Pago a un proveedor capturado en Pagos.
+  PAGO_PROVEEDOR
+  /// Una de las dos patas de un traspaso entre cuentas propias.
+  TRASPASO
+  /// Capturado a mano en la cuenta, sin documento en la app detras.
+  AJUSTE
+}
+
+/// Una cuenta donde entra y sale dinero: la caja de efectivo de una sucursal, el Banorte de la
+/// empresa.
+///
+/// `sucursalId` nulo quiere decir que es de la empresa y se ve desde cualquier sucursal: el
+/// banco corporativo es uno solo aunque depositen en el las dos sucursales. Una cuenta con
+/// sucursal es de esa sucursal y nadie mas la ve, como el efectivo de cada caja.
+model Account {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  sucursalId     String?
+  sucursal       Sucursal?    @relation(fields: [sucursalId], references: [id])
+  name           String
+  kind           AccountKind
+  /// Nombre del banco, cuando aplica. Informativo.
+  bank           String?
+  /// Ultimos digitos nada mas. La cuenta completa es un dato bancario y aqui no hace falta
+  /// para nada: con cuatro digitos se reconoce cual es.
+  last4          String?
+  /// Lo que habia el dia que se dio de alta. Los movimientos se suman a partir de aqui, para
+  /// que el saldo sea el real y no solo el de lo capturado en la app.
+  openingBalance Decimal      @default(0) @db.Decimal(14, 2)
+  openingDate    DateTime     @db.Date
+  /// Archivada: ya no se puede mover, pero su historial y su saldo siguen ahi.
+  isActive       Boolean      @default(true)
+
+  createdByUserId String?
+  createdBy       User?    @relation("AccountCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  movements  AccountMovement[]
+  activities AccountActivity[]
+
+  @@unique([organizationId, sucursalId, name])
+  @@index([organizationId, isActive])
+  @@index([sucursalId])
+  @@map("accounts")
+}
+
+/// Un movimiento de dinero en una cuenta.
+///
+/// El importe siempre es positivo y el sentido lo dice `direction`: un saldo que se arma
+/// sumando numeros con signo se descuadra el dia que alguien captura un negativo.
+model AccountMovement {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id])
+  /// La sucursal donde se hizo el movimiento, aunque la cuenta sea de la empresa: asi se sabe
+  /// quien deposito en el banco corporativo.
+  sucursalId     String
+  sucursal       Sucursal          @relation(fields: [sucursalId], references: [id])
+  accountId      String
+  account        Account           @relation(fields: [accountId], references: [id])
+  date           DateTime          @db.Date
+  direction      MovementDirection
+  amount         Decimal           @db.Decimal(14, 2)
+  origin         MovementOrigin
+  /// Que fue, redactado al momento. Se guarda el texto, no los ids: un proveedor renombrado no
+  /// deberia cambiar lo que dice un movimiento de hace seis meses.
+  concept        String
+  note           String?
+
+  /// Las dos patas de un traspaso comparten este id: se crean juntas y se borran juntas.
+  transferGroupId   String?
+  /// El deposito de la venta de un dia al que pertenece este ingreso.
+  saleDepositId     String?
+  saleDeposit       SaleDeposit?     @relation(fields: [saleDepositId], references: [id])
+  /// El gasto que se pago con este egreso. Uno a uno: un gasto se paga de una cuenta.
+  expenseId         String?          @unique
+  expense           Expense?         @relation(fields: [expenseId], references: [id])
+  /// El pago a proveedor que se hizo con este egreso.
+  supplierPaymentId String?          @unique
+  supplierPayment   SupplierPayment? @relation(fields: [supplierPaymentId], references: [id])
+
+  /// Marcado contra el estado de cuenta (o contra el arqueo, si es efectivo).
+  reconciledAt       DateTime?
+  reconciledByUserId String?
+  reconciledBy       User?     @relation("AccountMovementReconciledBy", fields: [reconciledByUserId], references: [id])
+
+  createdByUserId String?
+  createdBy       User?    @relation("AccountMovementCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime @default(now())
+
+  @@index([accountId, date])
+  @@index([organizationId, date])
+  @@index([transferGroupId])
+  @@index([saleDepositId])
+  @@index([accountId, reconciledAt])
+  @@map("account_movements")
+}
+
+/// El deposito de la venta de un dia: a que cuentas se mando lo que entro ese dia.
+///
+/// Existe como fila propia y no solo como un grupo de movimientos porque es lo que cierra el
+/// dia: mientras exista, la venta de ese dia no se puede tocar. Si se pudiera editar una venta
+/// ya depositada, el dinero en las cuentas dejaria de explicar la venta y nadie se enteraria.
+model SaleDeposit {
+  id                  String       @id @default(cuid())
+  organizationId      String
+  organization        Organization @relation(fields: [organizationId], references: [id])
+  sucursalId          String
+  sucursal            Sucursal     @relation(fields: [sucursalId], references: [id])
+  date                DateTime     @db.Date
+  /// La venta de ese dia CON IVA, congelada al momento de depositar: es el dinero que entro.
+  saleTotal           Decimal      @db.Decimal(14, 2)
+  /// Lo que la terminal se quedo y por eso nunca llego a ninguna cuenta. Sin esto, una venta
+  /// con tarjeta jamas cuadraria contra lo depositado.
+  commission          Decimal      @default(0) @db.Decimal(14, 2)
+  /// El gasto que se genero por esa comision. Va a Gastos para que el Estado de Resultados lo
+  /// vea: dinero que se perdio sigue siendo dinero que se perdio.
+  commissionExpenseId String?      @unique
+  commissionExpense   Expense?     @relation("SaleDepositCommission", fields: [commissionExpenseId], references: [id])
+
+  createdByUserId String?
+  createdBy       User?    @relation("SaleDepositCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime @default(now())
+
+  movements AccountMovement[]
+
+  @@unique([organizationId, sucursalId, date])
+  @@index([sucursalId, date])
+  @@map("sale_deposits")
+}
+
+enum AccountActivityType {
+  CUENTA_CREADA
+  CUENTA_EDITADA
+  CUENTA_ARCHIVADA
+  MOVIMIENTO_CREADO
+  MOVIMIENTO_BORRADO
+  TRASPASO
+  DEPOSITO_VENTA
+  DEPOSITO_BORRADO
+  CONCILIACION
+}
+
+/// La bitacora de una cuenta: quien movio dinero, cuanto y cuando.
+///
+/// Igual que la de compras, los mensajes se guardan ya redactados. Una bitacora que se arma al
+/// leerla cambia cuando cambian los datos, y entonces no sirve para aclarar nada.
+model AccountActivity {
+  id             String              @id @default(cuid())
+  organizationId String
+  organization   Organization        @relation(fields: [organizationId], references: [id])
+  sucursalId     String
+  sucursal       Sucursal            @relation(fields: [sucursalId], references: [id])
+  accountId      String
+  account        Account             @relation(fields: [accountId], references: [id])
+  type           AccountActivityType
+  message        String
+
+  createdByUserId String?
+  createdBy       User?    @relation("AccountActivityCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime @default(now())
+
+  @@index([accountId, createdAt])
+  @@index([organizationId, createdAt])
+  @@map("account_activities")
 }

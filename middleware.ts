@@ -36,6 +36,7 @@ export const config = {
     "/sales/:path*",
     "/menu-engineering/:path*",
     "/payments/:path*",
+    "/accounts/:path*",
     "/settings/:path*",
   ],
 };

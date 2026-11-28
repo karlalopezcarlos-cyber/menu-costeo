@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { puedeVerCuentas } from "@/lib/cuentas/acceso";
+import { cargarCuentasConSaldo } from "@/lib/cuentas/cuentas";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { computeDueInfo } from "@/lib/payments/credit";
 import SupplierPaymentsManager, {
@@ -124,6 +126,15 @@ export default async function SupplierPaymentsPage({
   const totalPaid = payments.reduce((sum, p) => sum + Number(p.amount), 0);
   const balance = totalPurchased - totalPaid;
 
+  // Sin el panel de Cuentas se registra el pago al proveedor pero no de donde salio el dinero:
+  // ese permiso es justo lo que separa anotar la deuda de mover la caja.
+  const cuentas = puedeVerCuentas(user)
+    ? (await cargarCuentasConSaldo(user.organizationId, user.sucursalId)).map((c) => ({
+        id: c.id,
+        name: c.nombre,
+      }))
+    : [];
+
   return (
     <SupplierPaymentsManager
       supplier={{ id: supplier.id, name: supplier.name }}
@@ -131,6 +142,7 @@ export default async function SupplierPaymentsPage({
       folioRows={folioRows}
       orphanedFolioRows={orphanedFolioRows}
       legacyAdvanceRows={legacyAdvanceRows}
+      cuentas={cuentas}
       totalPurchased={totalPurchased}
       totalPaid={totalPaid}
       balance={balance}

@@ -2,6 +2,8 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { listSuppliersForCapture } from "@/lib/suppliers";
+import { puedeVerCuentas } from "@/lib/cuentas/acceso";
+import { cargarCuentasConSaldo } from "@/lib/cuentas/cuentas";
 import ExpenseForm from "./ExpenseForm";
 
 export default async function NewExpensePage() {
@@ -25,6 +27,15 @@ export default async function NewExpensePage() {
     }),
   ]);
 
+  // Quien no tiene el panel de Cuentas captura el gasto igual, pero sin poder sacar dinero de
+  // una cuenta: ese permiso es justo lo que separa registrar de pagar.
+  const cuentas = puedeVerCuentas(user)
+    ? (await cargarCuentasConSaldo(user.organizationId, user.sucursalId)).map((c) => ({
+        id: c.id,
+        name: c.nombre,
+      }))
+    : [];
+
   return (
     <div className="max-w-2xl space-y-6">
       <div className="flex items-center justify-between">
@@ -41,6 +52,7 @@ export default async function NewExpensePage() {
           name: p.name,
           categoryName: p.category?.name ?? null,
         }))}
+        cuentas={cuentas}
       />
     </div>
   );

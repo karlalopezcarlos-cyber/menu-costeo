@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
+import { exigirDiaSinDeposito, exigirDiasSinDeposito } from "@/lib/cuentas/deposito";
 import { normalize } from "@/lib/normalize";
 
 export function parseNumericLoose(raw: string): Decimal | null {
@@ -74,6 +75,13 @@ export async function processBatchRows(
   if (dateIdx === -1 || nameIdx === -1 || qtyIdx === -1 || priceIdx === -1) {
     throw new Error("Selecciona las cuatro columnas (fecha, platillo, cantidad y precio).");
   }
+
+  // Los dias que trae el archivo se revisan antes de escribir el primer renglon: una carga que
+  // toca un dia ya depositado no entra, y no entra completa.
+  const fechasDelArchivo = rawRows
+    .map((fila) => parseDateLoose(fila[dateIdx] ?? ""))
+    .filter((f): f is Date => f !== null);
+  await exigirDiasSinDeposito(prisma, { organizationId, sucursalId, fechas: fechasDelArchivo });
 
   let rowsMatched = 0;
   let rowsPending = 0;
@@ -181,6 +189,10 @@ export async function recomputeDailySale(
   recipeId: string,
   date: Date,
 ) {
+  // Homologar un platillo tarde vuelve a calcular la venta de ese dia; si el dia ya se
+  // deposito, ese recalculo cambiaria una venta que el dinero ya explico.
+  await exigirDiaSinDeposito(prisma, { organizationId, sucursalId, date });
+
   const filas = await prisma.importRow.findMany({
     where: {
       matchedRecipeId: recipeId,

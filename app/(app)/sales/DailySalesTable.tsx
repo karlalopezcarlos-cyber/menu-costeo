@@ -1,5 +1,10 @@
 import { formatMoney } from "@/lib/format";
 import DeleteDayButton from "./DeleteDayButton";
+import DepositoDeDia, {
+  type CuentaParaDeposito,
+  type DepositoDelDia,
+  type TipoDeGasto,
+} from "./DepositoDeDia";
 import type { IvaMode } from "@/lib/menu-engineering";
 
 export type DailySalesInput = {
@@ -24,11 +29,21 @@ export default function DailySalesTable({
   days,
   iva,
   ivaRate,
+  depositos,
+  cuentas,
+  tiposDeGasto,
+  puedeCuentas,
 }: {
   days: DailySalesInput[];
   iva: IvaMode;
   /** La tasa configurada en Configuracion > Impuestos, en por ciento. */
   ivaRate: number;
+  /** Lo que ya se mando a las cuentas, por dia. Un dia que esta aqui esta cerrado. */
+  depositos: Record<string, DepositoDelDia>;
+  cuentas: CuentaParaDeposito[];
+  tiposDeGasto: TipoDeGasto[];
+  /** Quien no tiene el panel de Cuentas ve la venta pero no puede mover el dinero. */
+  puedeCuentas: boolean;
 }) {
   const factor = iva === "sin" ? 1 / (1 + ivaRate / 100) : 1;
 
@@ -85,13 +100,21 @@ export default function DailySalesTable({
               <th className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em]">
                 Venta {iva === "sin" ? "sin IVA" : "con IVA"}
               </th>
+              {puedeCuentas && (
+                <th
+                  className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em]"
+                  title="A que cuentas entro el dinero de ese dia"
+                >
+                  Dinero
+                </th>
+              )}
               <th className="px-4 py-3"></th>
             </tr>
           </thead>
           <tbody>
             {days.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-10 text-center text-sm text-neutral-400">
+                <td colSpan={puedeCuentas ? 6 : 5} className="px-4 py-10 text-center text-sm text-neutral-400">
                   No hay ventas en este periodo.
                 </td>
               </tr>
@@ -111,14 +134,35 @@ export default function DailySalesTable({
                 <td className="px-4 py-3 text-right font-medium tabular-nums text-neutral-900">
                   {formatMoney(day.grossTotal * factor)}
                 </td>
+                {puedeCuentas && (
+                  <td className="px-4 py-3 text-right">
+                    <DepositoDeDia
+                      dateKey={day.dateKey}
+                      dateLabel={day.dateLabel}
+                      ventaDelDia={day.grossTotal}
+                      deposito={depositos[day.dateKey] ?? null}
+                      cuentas={cuentas}
+                      tiposDeGasto={tiposDeGasto}
+                    />
+                  </td>
+                )}
                 <td className="px-4 py-3 text-right">
-                  <DeleteDayButton
-                    dateKey={day.dateKey}
-                    dateLabel={day.dateLabel}
-                    dishes={day.dishes}
-                    total={day.grossTotal * factor}
-                    tickets={day.tickets}
-                  />
+                  {depositos[day.dateKey] ? (
+                    <span
+                      className="text-xs text-neutral-400"
+                      title="Ese dia ya se mando a las cuentas. Deshaz el deposito para poder tocarlo."
+                    >
+                      cerrado
+                    </span>
+                  ) : (
+                    <DeleteDayButton
+                      dateKey={day.dateKey}
+                      dateLabel={day.dateLabel}
+                      dishes={day.dishes}
+                      total={day.grossTotal * factor}
+                      tickets={day.tickets}
+                    />
+                  )}
                 </td>
               </tr>
             ))}
@@ -136,6 +180,7 @@ export default function DailySalesTable({
                 <td className="px-4 py-3 text-right font-semibold tabular-nums text-neutral-900">
                   {formatMoney(totalPeriodo)}
                 </td>
+                {puedeCuentas && <td></td>}
                 <td></td>
               </tr>
             </tfoot>

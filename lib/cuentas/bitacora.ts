@@ -1,0 +1,76 @@
+import { prisma } from "@/lib/prisma";
+import type { AccountActivityType, Prisma } from "@/generated/prisma/client";
+
+/**
+ * La bitacora de las cuentas.
+ *
+ * Aqui se mueve dinero, y el dinero es lo unico de la app que alguien podria querer mover sin
+ * que se note. Por eso cada movimiento, cada traspaso, cada borrado y cada conciliacion dejan
+ * un renglon con nombre y hora, y por eso la bitacora no se puede editar ni borrar desde la
+ * app: se borra el movimiento, nunca su huella.
+ *
+ * Los mensajes se guardan ya redactados, igual que en compras: si se armaran al leerlos, una
+ * cuenta renombrada cambiaria lo que dice la bitacora de hace medio ano.
+ */
+
+export type EntradaBitacoraCuenta = {
+  id: string;
+  tipo: AccountActivityType;
+  mensaje: string;
+  cuenta: string;
+  quien: string;
+  cuando: Date;
+};
+
+type Cliente = Prisma.TransactionClient | typeof prisma;
+
+export async function anotarEnCuenta(
+  cliente: Cliente,
+  datos: {
+    organizationId: string;
+    sucursalId: string;
+    accountId: string;
+    type: AccountActivityType;
+    message: string;
+    createdByUserId: string | null;
+  },
+): Promise<void> {
+  // Igual que en compras: una anotacion que falla no tumba la operacion. El movimiento ya
+  // quedo y perder un renglon de historial es menos grave que tirar lo que la persona hizo.
+  try {
+    await cliente.accountActivity.create({ data: datos });
+  } catch (error) {
+    console.error("No se pudo anotar en la bitacora de la cuenta:", error);
+  }
+}
+
+/** La bitacora de una cuenta, o la de todas las que la sucursal ve si no se pasa cuenta. */
+export async function cargarBitacoraDeCuentas(
+  organizationId: string,
+  cuentaIds: string[],
+  limite = 300,
+): Promise<EntradaBitacoraCuenta[]> {
+  if (cuentaIds.length === 0) return [];
+  const filas = await prisma.accountActivity.findMany({
+    where: { organizationId, accountId: { in: cuentaIds } },
+    orderBy: { createdAt: "desc" },
+    take: limite,
+    select: {
+      id: true,
+      type: true,
+      message: true,
+      createdAt: true,
+      account: { select: { name: true } },
+      createdBy: { select: { name: true, email: true } },
+    },
+  });
+
+  return filas.map((f) => ({
+    id: f.id,
+    tipo: f.type,
+    mensaje: f.message,
+    cuenta: f.account.name,
+    quien: f.createdBy?.name?.trim() || f.createdBy?.email || "Alguien que ya no esta en el sistema",
+    cuando: f.createdAt,
+  }));
+}

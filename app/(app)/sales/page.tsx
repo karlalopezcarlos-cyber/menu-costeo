@@ -10,6 +10,10 @@ import SalesLogTable, { type SaleLogRow } from "./SalesLogTable";
 import DeletedDaysPanel, { type DeletedDay } from "./DeletedDaysPanel";
 import PeriodFilter from "./PeriodFilter";
 import { loadSalesIvaRate, type IvaMode } from "@/lib/menu-engineering";
+import { puedeVerCuentas } from "@/lib/cuentas/acceso";
+import { cargarCuentasConSaldo } from "@/lib/cuentas/cuentas";
+import { cargarDepositos } from "@/lib/cuentas/deposito";
+import type { CuentaParaDeposito, DepositoDelDia, TipoDeGasto } from "./DepositoDeDia";
 
 function toDateInputValue(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -232,6 +236,37 @@ export default async function SalesPage({
   }
   const dias = [...porDia.values()].sort((a, b) => b.dateKey.localeCompare(a.dateKey));
 
+  // El dinero de cada dia. Solo se carga para quien tiene el panel de Cuentas: el resto ve la
+  // venta y no se entera de a que cuentas entro, que es justo lo que pidio ese permiso.
+  const verCuentas = puedeVerCuentas(user);
+  const [depositosPorDia, cuentasActivas, tiposDeGastoCrudos] = verCuentas
+    ? await Promise.all([
+        cargarDepositos(user.organizationId, user.sucursalId, from, to),
+        cargarCuentasConSaldo(user.organizationId, user.sucursalId),
+        prisma.expenseCategory.findMany({
+          where: { organizationId: user.organizationId },
+          orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+          select: { id: true, name: true },
+        }),
+      ])
+    : [new Map(), [], []];
+
+  const depositos: Record<string, DepositoDelDia> = {};
+  for (const [clave, deposito] of depositosPorDia) {
+    depositos[clave] = {
+      ventaTotal: deposito.ventaTotal,
+      comision: deposito.comision,
+      destinos: deposito.destinos,
+      quien: deposito.quien,
+    };
+  }
+  const cuentasParaDeposito: CuentaParaDeposito[] = cuentasActivas.map((c) => ({
+    id: c.id,
+    nombre: c.nombre,
+    tipo: c.tipo,
+  }));
+  const tiposDeGasto: TipoDeGasto[] = tiposDeGastoCrudos.map((t) => ({ id: t.id, nombre: t.name }));
+
   // Resumen de la carga que acaba de terminar, para decirlo en esta misma pantalla en vez de
   // dejarlo en la de homologar, que ya no tiene nada que hacer.
   const resumenCarga = loteCargado
@@ -432,7 +467,15 @@ export default async function SalesPage({
           <SalesLogTable rows={bitacoraRows} />
         </div>
       ) : vistaDiaria ? (
-        <DailySalesTable days={dias} iva={ivaMode} ivaRate={salesIvaRate} />
+        <DailySalesTable
+          days={dias}
+          iva={ivaMode}
+          ivaRate={salesIvaRate}
+          depositos={depositos}
+          cuentas={cuentasParaDeposito}
+          tiposDeGasto={tiposDeGasto}
+          puedeCuentas={verCuentas}
+        />
       ) : (
         <>
           {recipes.length === 0 && (

@@ -5,6 +5,10 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { puedeVerCuentas } from "@/lib/cuentas/acceso";
+import { anotarEnCuenta } from "@/lib/cuentas/bitacora";
+import { cuentasVisibles, etiquetaDeCuenta } from "@/lib/cuentas/cuentas";
+import { formatMoney } from "@/lib/format";
 
 export type ExpenseState = { error?: string };
 
@@ -27,6 +31,7 @@ export async function createExpense(
     const categoryId = String(formData.get("categoryId") ?? "").trim() || null;
     const supplierId = String(formData.get("supplierId") ?? "").trim() || null;
     const invoiceFolio = String(formData.get("invoiceFolio") ?? "").trim() || null;
+    const accountId = String(formData.get("accountId") ?? "").trim() || null;
     const comment = String(formData.get("comment") ?? "").trim() || null;
 
     if (!dateRaw) return { error: "Captura la fecha del gasto." };
@@ -67,23 +72,68 @@ export async function createExpense(
       if (!supplier) return { error: "Proveedor no encontrado." };
     }
 
-    await prisma.expense.create({
-      data: {
+    // La cuenta con que se pago es opcional: un gasto puede capturarse hoy y pagarse manana,
+    // y obligar la cuenta volveria imposible registrar lo que todavia se debe.
+    let cuenta: { id: string; name: string; last4: string | null } | null = null;
+    if (accountId) {
+      if (!puedeVerCuentas(user)) {
+        return { error: "Tu usuario no puede mover dinero de las cuentas." };
+      }
+      cuenta = await prisma.account.findFirst({
+        where: { id: accountId, isActive: true, ...cuentasVisibles(user.organizationId, user.sucursalId) },
+        select: { id: true, name: true, last4: true },
+      });
+      if (!cuenta) return { error: "Esa cuenta no existe, esta archivada o no es de esta sucursal." };
+    }
+
+    const fecha = new Date(`${dateRaw}T00:00:00.000Z`);
+    await prisma.$transaction(async (tx) => {
+      const gasto = await tx.expense.create({
+        data: {
+          organizationId: user.organizationId,
+          sucursalId: user.sucursalId,
+          date: fecha,
+          categoryId,
+          supplierId,
+          productId: product.id,
+          // Se guarda el nombre tal como estaba hoy: renombrar el producto despues no debe
+          // cambiar lo que dice un gasto de hace seis meses.
+          concept: product.name,
+          amount: amount.toString(),
+          ivaRate,
+          invoiceFolio,
+          comment,
+          createdByUserId: user.id,
+        },
+        select: { id: true },
+      });
+
+      if (!cuenta) return;
+
+      // El egreso nace aqui y no se captura aparte: un gasto y su salida de dinero son el
+      // mismo hecho, y capturarlos por separado garantiza que tarde o temprano no coincidan.
+      await tx.accountMovement.create({
+        data: {
+          organizationId: user.organizationId,
+          sucursalId: user.sucursalId,
+          accountId: cuenta.id,
+          date: fecha,
+          direction: "EGRESO",
+          amount: amount.toString(),
+          origin: "GASTO",
+          concept: product.name,
+          expenseId: gasto.id,
+          createdByUserId: user.id,
+        },
+      });
+      await anotarEnCuenta(tx, {
         organizationId: user.organizationId,
         sucursalId: user.sucursalId,
-        date: new Date(`${dateRaw}T00:00:00.000Z`),
-        categoryId,
-        supplierId,
-        productId: product.id,
-        // Se guarda el nombre tal como estaba hoy: renombrar el producto despues no debe
-        // cambiar lo que dice un gasto de hace seis meses.
-        concept: product.name,
-        amount: amount.toString(),
-        ivaRate,
-        invoiceFolio,
-        comment,
+        accountId: cuenta.id,
+        type: "MOVIMIENTO_CREADO",
+        message: `Pago el gasto "${product.name}" por ${formatMoney(amount.toNumber())} desde ${etiquetaDeCuenta({ nombre: cuenta.name, ultimos4: cuenta.last4 })}.`,
         createdByUserId: user.id,
-      },
+      });
     });
   } catch (error) {
     return { error: error instanceof Error ? error.message : "No se pudo guardar el gasto." };
@@ -91,6 +141,7 @@ export async function createExpense(
 
   revalidatePath("/expenses");
   revalidatePath("/dashboard");
+  revalidatePath("/accounts");
   redirect("/expenses");
 }
 
@@ -102,8 +153,47 @@ export async function deleteExpense(expenseId: string) {
   });
   if (!gasto) throw new Error("Gasto no encontrado.");
 
-  await prisma.expense.delete({ where: { id: gasto.id } });
+  // Si fue la comision de un deposito de venta, su gasto no se toca por separado: se va con el
+  // deposito. Quitarlo aqui dejaria el deposito apuntando a un gasto que ya no existe.
+  const esComision = await prisma.saleDeposit.findFirst({
+    where: { commissionExpenseId: gasto.id },
+    select: { date: true },
+  });
+  if (esComision) {
+    const dia = esComision.date.toLocaleDateString("es-MX", { timeZone: "UTC", day: "numeric", month: "long" });
+    throw new Error(
+      `Este gasto es la comision del deposito de la venta del ${dia}. Se quita deshaciendo ese deposito desde Ventas por dia.`,
+    );
+  }
+
+  const egreso = await prisma.accountMovement.findUnique({
+    where: { expenseId: gasto.id },
+    select: { id: true, accountId: true, amount: true, reconciledAt: true, account: { select: { name: true, last4: true } } },
+  });
+  if (egreso?.reconciledAt) {
+    throw new Error(
+      "La salida de dinero de este gasto ya esta conciliada contra el estado de cuenta. Quitale la conciliacion desde la cuenta antes de borrarlo.",
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    // El egreso se va con el gasto: dejarlo haria que la cuenta siguiera teniendo una salida
+    // que ya no explica nada.
+    if (egreso) {
+      await tx.accountMovement.delete({ where: { id: egreso.id } });
+      await anotarEnCuenta(tx, {
+        organizationId: user.organizationId,
+        sucursalId: user.sucursalId,
+        accountId: egreso.accountId,
+        type: "MOVIMIENTO_BORRADO",
+        message: `Se borro el gasto "${gasto.concept}" y con el su salida de ${formatMoney(Number(egreso.amount))} desde ${etiquetaDeCuenta({ nombre: egreso.account.name, ultimos4: egreso.account.last4 })}.`,
+        createdByUserId: user.id,
+      });
+    }
+    await tx.expense.delete({ where: { id: gasto.id } });
+  });
 
   revalidatePath("/expenses");
   revalidatePath("/dashboard");
+  revalidatePath("/accounts");
 }

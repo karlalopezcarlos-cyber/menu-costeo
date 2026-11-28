@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { exigirDiaSinDeposito } from "@/lib/cuentas/deposito";
 import { createPaymentPreference } from "@/lib/mercadopago";
 
 type CambioDeVenta = {
@@ -75,6 +76,8 @@ export async function upsertDailySale(
 
     const date = new Date(`${dateRaw}T00:00:00Z`);
     if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
+
+    await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date });
 
     // Lo que habia antes se lee primero: es lo unico que permite contar la correccion en la
     // bitacora ("pasaron 10 a 12"), no solo el valor final.
@@ -157,6 +160,11 @@ export async function updateDailySale(
     const date = new Date(`${dateRaw}T00:00:00Z`);
     if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
 
+    // Los dos dias: el que tenia la venta y al que se la quieren llevar. Mover una venta
+    // fuera de un dia depositado lo descuadraria igual que editarla ahi mismo.
+    await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date: sale.date });
+    await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date });
+
     // Si cambiaron la fecha o el platillo, nos aseguramos de no chocar con otra venta ya
     // existente para esa combinacion (en vez de sobreescribirla en silencio).
     if (recipeId !== sale.recipeId || date.getTime() !== sale.date.getTime()) {
@@ -219,6 +227,8 @@ export async function deleteDailySale(saleId: string): Promise<void> {
     where: { id: saleId, sucursalId: user.sucursalId },
   });
   if (!sale) throw new Error("Venta no encontrada.");
+
+  await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date: sale.date });
 
   await prisma.dailySale.delete({ where: { id: sale.id } });
 
@@ -289,6 +299,10 @@ export async function createSaleTicket(
 
     const saleDate = new Date(`${saleDateRaw}T00:00:00Z`);
     if (Number.isNaN(saleDate.getTime())) throw new Error("Fecha invalida.");
+
+    // Un ticket suma al agregado del dia, asi que cerrar uno en un dia ya depositado movería
+    // una venta que el dinero ya explico.
+    await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date: saleDate });
 
     const items = rows.map((row, index) => {
       const recipe = recipeById.get(row.recipeId);
@@ -401,6 +415,10 @@ export async function deleteSaleTicket(ticketId: string): Promise<void> {
     });
     if (!ticket) throw new Error("Ticket no encontrado.");
 
+    // Quitar el ticket baja el agregado de ese dia, asi que vale el mismo candado: un dia ya
+    // depositado no se mueve ni para arriba ni para abajo.
+    await exigirDiaSinDeposito(tx, { organizationId: user.organizationId, sucursalId: user.sucursalId, date: ticket.date });
+
     // Al eliminar el ticket, revertimos su aportacion al agregado diario (DailySale) de cada
     // platillo: restamos la cantidad y recalculamos el precio promedio del resto, o borramos la
     // fila si el ticket era la unica venta de ese platillo ese dia.
@@ -498,6 +516,8 @@ export async function deleteSalesForDay(dateKey: string): Promise<{ borradas: nu
   const date = new Date(`${dateKey}T00:00:00.000Z`);
   if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
 
+  await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date });
+
   const ventas = await prisma.dailySale.findMany({
     where: { sucursalId: user.sucursalId, date },
     select: { id: true, recipeId: true, quantitySold: true, unitPrice: true, source: true },
@@ -550,6 +570,8 @@ export async function restoreDeletedDay(dateKey: string): Promise<{ restauradas:
 
   const date = new Date(`${dateKey}T00:00:00.000Z`);
   if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
+
+  await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date });
 
   const borradas = await prisma.dailySaleChange.findMany({
     where: { sucursalId: user.sucursalId, date, action: "delete" },

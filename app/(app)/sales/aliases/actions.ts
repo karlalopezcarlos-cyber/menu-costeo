@@ -5,6 +5,7 @@ import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { recomputeDailySale } from "@/lib/import-processing";
+import { exigirDiasSinDeposito } from "@/lib/cuentas/deposito";
 
 /**
  * Una vinculacion de venta amarra el nombre que escupe el punto de venta ("AFFOGATO ESP.") con
@@ -236,6 +237,13 @@ export async function recomputeAllImportedSales(): Promise<{
       importBatchId: acumulado.batchId,
     });
   }
+
+  // Igual que en la carga: todos los dias que esto va a mover se revisan antes de mover uno.
+  await exigirDiasSinDeposito(prisma, {
+    organizationId: user.organizationId,
+    sucursalId: user.sucursalId,
+    fechas: [...porCrear.map((v) => v.date), ...[...porPlatilloYDia.values()].map((a) => a.date)],
+  });
 
   if (porCrear.length > 0) {
     await prisma.dailySale.createMany({ data: porCrear, skipDuplicates: true });

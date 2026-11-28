@@ -16,6 +16,8 @@ export type ExpenseRow = {
   amount: number;
   capturedBy: string | null;
   comment: string | null;
+  /** La cuenta de la que salio el dinero, cuando se eligio una al capturarlo. */
+  cuenta: string | null;
 };
 
 export default function ExpensesTable({ rows }: { rows: ExpenseRow[] }) {
@@ -129,6 +131,11 @@ export default function ExpensesTable({ rows }: { rows: ExpenseRow[] }) {
                 <td className="px-4 py-3">
                   <p className="text-neutral-900">{row.concept}</p>
                   {row.comment && <p className="text-xs text-neutral-500">{row.comment}</p>}
+                  {row.cuenta ? (
+                    <p className="text-xs text-emerald-700">Pagado con {row.cuenta}</p>
+                  ) : (
+                    <p className="text-xs text-neutral-400">Sin cuenta asignada</p>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-neutral-500">{row.supplierName ?? "—"}</td>
                 <td className="px-4 py-3 text-neutral-500">{row.invoiceFolio ?? "—"}</td>

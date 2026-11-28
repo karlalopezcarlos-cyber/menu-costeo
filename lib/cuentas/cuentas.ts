@@ -1,0 +1,126 @@
+import { prisma } from "@/lib/prisma";
+import type { AccountKind, Prisma } from "@/generated/prisma/client";
+
+/**
+ * Las cuentas donde vive el dinero y como se saca su saldo.
+ *
+ * El saldo no se guarda en ninguna columna: se suma cada vez desde los movimientos sobre el
+ * saldo inicial. Un saldo guardado se desincroniza el primer dia que alguien borra un
+ * movimiento con el servidor a medias, y a partir de ahi nadie vuelve a confiar en el numero.
+ * Sumar es barato; explicar un saldo que no cuadra, no.
+ */
+
+export type CuentaConSaldo = {
+  id: string;
+  nombre: string;
+  tipo: AccountKind;
+  banco: string | null;
+  ultimos4: string | null;
+  /** Null cuando la cuenta es de la empresa y se ve desde cualquier sucursal. */
+  sucursalId: string | null;
+  sucursalNombre: string | null;
+  activa: boolean;
+  saldoInicial: number;
+  saldo: number;
+  /** El saldo contando solo lo conciliado: es contra este que se compara el estado de cuenta. */
+  saldoConciliado: number;
+  /** Cuantos movimientos siguen sin marcar contra el estado de cuenta. */
+  sinConciliar: number;
+};
+
+/**
+ * Las cuentas que una sucursal puede ver: las suyas y las de la empresa.
+ *
+ * Una cuenta de otra sucursal no aparece nunca, ni en listas ni en traspasos. El efectivo de
+ * una caja es de esa caja.
+ */
+export function cuentasVisibles(organizationId: string, sucursalId: string): Prisma.AccountWhereInput {
+  return { organizationId, OR: [{ sucursalId }, { sucursalId: null }] };
+}
+
+export async function cargarCuentasConSaldo(
+  organizationId: string,
+  sucursalId: string,
+  opciones: { incluirArchivadas?: boolean } = {},
+): Promise<CuentaConSaldo[]> {
+  const where: Prisma.AccountWhereInput = {
+    ...cuentasVisibles(organizationId, sucursalId),
+    ...(opciones.incluirArchivadas ? {} : { isActive: true }),
+  };
+
+  const cuentas = await prisma.account.findMany({
+    where,
+    orderBy: [{ isActive: "desc" }, { kind: "asc" }, { name: "asc" }],
+    select: {
+      id: true,
+      name: true,
+      kind: true,
+      bank: true,
+      last4: true,
+      sucursalId: true,
+      isActive: true,
+      openingBalance: true,
+      sucursal: { select: { name: true } },
+    },
+  });
+  if (cuentas.length === 0) return [];
+
+  const ids = cuentas.map((c) => c.id);
+  const [todos, conciliados] = await Promise.all([
+    prisma.accountMovement.groupBy({
+      by: ["accountId", "direction"],
+      where: { accountId: { in: ids } },
+      _sum: { amount: true },
+      _count: { _all: true },
+    }),
+    prisma.accountMovement.groupBy({
+      by: ["accountId", "direction"],
+      where: { accountId: { in: ids }, reconciledAt: { not: null } },
+      _sum: { amount: true },
+      _count: { _all: true },
+    }),
+  ]);
+
+  const neto = new Map<string, { saldo: number; movimientos: number }>();
+  for (const fila of todos) {
+    const actual = neto.get(fila.accountId) ?? { saldo: 0, movimientos: 0 };
+    const monto = Number(fila._sum.amount ?? 0);
+    actual.saldo += fila.direction === "INGRESO" ? monto : -monto;
+    actual.movimientos += fila._count._all;
+    neto.set(fila.accountId, actual);
+  }
+
+  const conciliado = new Map<string, { saldo: number; movimientos: number }>();
+  for (const fila of conciliados) {
+    const actual = conciliado.get(fila.accountId) ?? { saldo: 0, movimientos: 0 };
+    const monto = Number(fila._sum.amount ?? 0);
+    actual.saldo += fila.direction === "INGRESO" ? monto : -monto;
+    actual.movimientos += fila._count._all;
+    conciliado.set(fila.accountId, actual);
+  }
+
+  return cuentas.map((c) => {
+    const inicial = Number(c.openingBalance);
+    const n = neto.get(c.id) ?? { saldo: 0, movimientos: 0 };
+    const k = conciliado.get(c.id) ?? { saldo: 0, movimientos: 0 };
+    return {
+      id: c.id,
+      nombre: c.name,
+      tipo: c.kind,
+      banco: c.bank,
+      ultimos4: c.last4,
+      sucursalId: c.sucursalId,
+      sucursalNombre: c.sucursal?.name ?? null,
+      activa: c.isActive,
+      saldoInicial: inicial,
+      saldo: inicial + n.saldo,
+      saldoConciliado: inicial + k.saldo,
+      sinConciliar: n.movimientos - k.movimientos,
+    };
+  });
+}
+
+/** Como se nombra una cuenta en un concepto o en la bitacora: "Banorte ****1234". */
+export function etiquetaDeCuenta(cuenta: { nombre: string; ultimos4?: string | null }): string {
+  return cuenta.ultimos4 ? `${cuenta.nombre} ****${cuenta.ultimos4}` : cuenta.nombre;
+}

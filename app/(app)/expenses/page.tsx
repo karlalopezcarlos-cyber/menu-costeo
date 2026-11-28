@@ -29,6 +29,7 @@ export default async function ExpensesPage({
       category: { select: { name: true } },
       supplier: { select: { name: true } },
       createdBy: { select: { name: true, email: true } },
+      pago: { select: { account: { select: { name: true } } } },
     },
   });
 
@@ -43,6 +44,7 @@ export default async function ExpensesPage({
     amount: Number(expense.amount),
     capturedBy: expense.createdBy?.name ?? expense.createdBy?.email ?? null,
     comment: expense.comment,
+    cuenta: expense.pago?.account.name ?? null,
   }));
 
   const total = rows.reduce((sum, row) => sum + row.amount, 0);

@@ -11,11 +11,14 @@ export default function ExpenseForm({
   categories,
   suppliers,
   conceptos,
+  cuentas,
 }: {
   categories: { id: string; name: string }[];
   suppliers: { id: string; name: string }[];
   /** Productos de categorias marcadas como gasto: lo unico que se puede pagar aqui. */
   conceptos: { id: string; name: string; categoryName: string | null }[];
+  /** Cuentas donde hay dinero. Vacio para quien no tiene el panel de Cuentas. */
+  cuentas: { id: string; name: string }[];
 }) {
   const [state, formAction, pending] = useActionState(createExpense, initialState);
 
@@ -145,6 +148,31 @@ export default function ExpenseForm({
           proveedor es solo para saber a quien se le pago.
         </p>
       </div>
+
+      {cuentas.length > 0 && (
+        <div className="space-y-1">
+          <label htmlFor="accountId" className="text-sm font-medium text-neutral-700">
+            Con que cuenta se pago (opcional)
+          </label>
+          <select
+            id="accountId"
+            name="accountId"
+            defaultValue=""
+            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
+          >
+            <option value="">Todavia no se paga</option>
+            {cuentas.map((cuenta) => (
+              <option key={cuenta.id} value={cuenta.id}>
+                {cuenta.name}
+              </option>
+            ))}
+          </select>
+          <p className="text-xs text-neutral-500">
+            Al elegir una, la salida de dinero se registra sola en esa cuenta. Dejalo en blanco
+            si el gasto ya se capturo pero todavia no se paga.
+          </p>
+        </div>
+      )}
 
       <div className="space-y-1">
         <label htmlFor="comment" className="text-sm font-medium text-neutral-700">

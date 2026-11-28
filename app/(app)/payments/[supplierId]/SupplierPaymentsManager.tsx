@@ -51,11 +51,15 @@ function AbonoForm({
   folio,
   remaining,
   onDone,
+  cuentas,
+  cuentaId,
 }: {
   supplierId: string;
   folio: number;
   remaining: number;
   onDone: () => void;
+  cuentas: { id: string; name: string }[];
+  cuentaId: string;
 }) {
   const [state, formAction, pending] = useActionState(addFolioPayment, abonoInitialState);
 
@@ -99,6 +103,23 @@ function AbonoForm({
               className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
             />
           </div>
+          {cuentas.length > 0 && (
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-neutral-500">Con que cuenta</label>
+              <select
+                name="accountId"
+                defaultValue={cuentaId}
+                className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
+              >
+                <option value="">Sin registrar la salida</option>
+                {cuentas.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <p className="text-xs text-neutral-500">Saldo pendiente de este folio: {money(remaining)}</p>
           <button
             type="submit"
@@ -122,11 +143,15 @@ function FolioPaymentRow({
   row,
   checked,
   onToggleChecked,
+  cuentas,
+  cuentaId,
 }: {
   supplierId: string;
   row: FolioRow;
   checked: boolean;
   onToggleChecked: (checked: boolean) => void;
+  cuentas: { id: string; name: string }[];
+  cuentaId: string;
 }) {
   const [pending, startTransition] = useTransition();
   const [showAbonoForm, setShowAbonoForm] = useState(false);
@@ -139,6 +164,7 @@ function FolioPaymentRow({
       formData.set("folios", String(row.folio));
       if (checked) {
         formData.set("paidDate", todayInputValue());
+        formData.set("accountId", cuentaId);
         await settleFolios(formData);
       } else {
         await resetFolios(formData);
@@ -225,6 +251,8 @@ function FolioPaymentRow({
           folio={row.folio}
           remaining={remaining}
           onDone={() => setShowAbonoForm(false)}
+          cuentas={cuentas}
+          cuentaId={cuentaId}
         />
       )}
     </Fragment>
@@ -240,6 +268,7 @@ export default function SupplierPaymentsManager({
   totalPurchased,
   totalPaid,
   balance,
+  cuentas,
 }: {
   supplier: { id: string; name: string };
   allSuppliers: { id: string; name: string }[];
@@ -249,6 +278,8 @@ export default function SupplierPaymentsManager({
   totalPurchased: number;
   totalPaid: number;
   balance: number;
+  /** Cuentas de donde puede salir el dinero. Vacio para quien no tiene el panel de Cuentas. */
+  cuentas: { id: string; name: string }[];
 }) {
   const router = useRouter();
   const [folioSearch, setFolioSearch] = useState("");
@@ -257,6 +288,9 @@ export default function SupplierPaymentsManager({
   const [onlyUnpaid, setOnlyUnpaid] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulkPending, startBulkTransition] = useTransition();
+  // Con que cuenta se esta pagando en esta sesion de la pantalla. Se elige una vez arriba y
+  // vale para todo lo que se marque abajo: nadie quiere escogerla factura por factura.
+  const [cuentaId, setCuentaId] = useState("");
 
   const fromValue = dateFrom ? new Date(`${dateFrom}T00:00:00.000Z`).getTime() : null;
   const toValue = dateTo ? new Date(`${dateTo}T23:59:59.999Z`).getTime() : null;
@@ -320,6 +354,7 @@ export default function SupplierPaymentsManager({
       formData.set("supplierId", supplier.id);
       formData.set("folios", folios.join(","));
       formData.set("paidDate", todayInputValue());
+      formData.set("accountId", cuentaId);
       await settleFolios(formData);
       setSelected(new Set());
     });
@@ -460,6 +495,32 @@ export default function SupplierPaymentsManager({
           </button>
         </div>
 
+        {cuentas.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3 rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm">
+            <label htmlFor="cuentaDePago" className="font-medium text-neutral-700">
+              Pagando con
+            </label>
+            <select
+              id="cuentaDePago"
+              value={cuentaId}
+              onChange={(e) => setCuentaId(e.target.value)}
+              className="rounded-md border border-neutral-200 px-3 py-1.5 text-sm"
+            >
+              <option value="">Sin registrar la salida</option>
+              {cuentas.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <span className="text-xs text-neutral-500">
+              {cuentaId
+                ? "Lo que marques como pagado aqui abajo sale de esa cuenta."
+                : "Se registra el pago al proveedor, pero no de donde salio el dinero."}
+            </span>
+          </div>
+        )}
+
         {selected.size > 0 && (
           <div className="flex items-center gap-3 rounded-md bg-neutral-50 px-3 py-2 text-sm">
             <span className="text-neutral-600">{selected.size} folio(s) seleccionado(s)</span>
@@ -514,6 +575,8 @@ export default function SupplierPaymentsManager({
                   row={row}
                   checked={selected.has(row.folio)}
                   onToggleChecked={(checked) => toggleRow(row.folio, checked)}
+                  cuentas={cuentas}
+                  cuentaId={cuentaId}
                 />
               ))}
             </tbody>

@@ -16,6 +16,7 @@ const GROUPS: { title: string; sections: string[] }[] = [
   { title: "Operacion", sections: ["dashboard", "products", "recipes", "costeador", "production", "portioning", "inventory", "waste"] },
   { title: "Ventas", sections: ["sales", "internal-sales", "orders", "store-orders"] },
   { title: "Compras", sections: ["purchases", "expenses", "requisitions", "payments"] },
+  { title: "Dinero", sections: ["accounts"] },
   { title: "Analisis", sections: ["planning", "menu-engineering", "audit", "kardex"] },
   { title: "Sistema", sections: ["settings"] },
 ];
@@ -42,6 +43,7 @@ const ICONS: Record<string, string> = {
   expenses: "M4 6h16v12H4zM4 10h16M8 15h4",
   requisitions: "M4 8h12l-3-3M20 16H8l3 3",
   payments: "M3 7h18v10H3zM3 11h18M7 15h3",
+  accounts: "M3 10l9-5 9 5M5 10v9M9 10v9M15 10v9M19 10v9M3 19h18",
   planning: "M4 19V5m0 14h16M8 15l4-5 3 3 5-7",
   "menu-engineering": "M12 3l2.5 5.5L20 10l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-1.5z",
   audit: "M11 4a7 7 0 100 14 7 7 0 000-14zM20 21l-4-4",
