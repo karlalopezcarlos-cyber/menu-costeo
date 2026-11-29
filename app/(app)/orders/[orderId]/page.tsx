@@ -28,6 +28,13 @@ export default async function OrderDetailPage({
     include: {
       items: { include: { product: { include: { presentations: true } } }, orderBy: { createdAt: "asc" } },
       supplier: { select: { name: true, phone: true, email: true } },
+      sucursal: {
+        select: {
+          defaultShippingMethod: true,
+          defaultDeliverToName: true,
+          defaultDeliveryWindow: true,
+        },
+      },
     },
   });
 
@@ -55,6 +62,8 @@ export default async function OrderDetailPage({
     presentationLabel: item.presentationLabel,
     quantity: Number(item.quantity),
     comment: item.comment ?? "",
+    unitPrice: item.unitPrice === null ? "" : item.unitPrice.toString(),
+    supplierCode: item.supplierCode ?? "",
     presentations: [
       ...(item.product.presentationUnitLabel && item.product.presentationUnitQty
         ? [
@@ -242,6 +251,15 @@ export default async function OrderDetailPage({
         suppliers={suppliers}
         initialSupplierId={order.supplierId ?? ""}
         initialComment={order.comment ?? ""}
+        initialHeader={{
+          // Lo que no se capturo en el pedido se muestra con el valor fijo de la sucursal, que es
+          // lo que de todos modos se va a imprimir.
+          expectedDate: order.expectedDate ? order.expectedDate.toISOString().slice(0, 10) : "",
+          shippingMethod: order.shippingMethod ?? order.sucursal.defaultShippingMethod ?? "",
+          paymentTerms: order.paymentTerms ?? "",
+          deliverToName: order.deliverToName ?? order.sucursal.defaultDeliverToName ?? "",
+          deliveryWindow: order.deliveryWindow ?? order.sucursal.defaultDeliveryWindow ?? "",
+        }}
       />
 
       <AddProductToOrder orderId={order.id} candidates={candidates} />

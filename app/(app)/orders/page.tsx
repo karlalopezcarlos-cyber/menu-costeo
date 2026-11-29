@@ -61,6 +61,12 @@ export default async function OrdersPage({
           <Link href="/planning" className="text-sm text-neutral-500 hover:underline">
             Ir a Proyeccion
           </Link>
+          <Link
+            href="/orders/proveedor"
+            className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800"
+          >
+            Pedido a proveedor
+          </Link>
         </div>
       </div>
       {pedidosNuevos.length > 0 && (

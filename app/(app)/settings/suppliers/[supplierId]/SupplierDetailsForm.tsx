@@ -11,6 +11,7 @@ export default function SupplierDetailsForm({
 }: {
   supplierId: string;
   details: {
+    code: string | null;
     rfc: string | null;
     businessName: string | null;
     address: string | null;
@@ -29,8 +30,26 @@ export default function SupplierDetailsForm({
       <div>
         <p className="text-sm font-medium text-neutral-700">Informacion del proveedor</p>
         <p className="text-xs text-neutral-500">
-          Todo este bloque es opcional e informativo: no afecta costeo ni calculos, solo se guarda
+          Nada de esto afecta el costeo. El numero, la razon social, el RFC, la direccion y el
+          metodo de pago salen impresos en la orden de compra que se le manda; lo demas se guarda
           para consulta y para el Excel de exportacion.
+        </p>
+      </div>
+
+      <div className="space-y-1">
+        <label htmlFor="code" className="text-sm font-medium text-neutral-700">
+          Numero de proveedor
+        </label>
+        <input
+          id="code"
+          name="code"
+          defaultValue={details.code ?? ""}
+          placeholder="Ej. 4"
+          className="w-full max-w-[12rem] rounded-md border border-neutral-200 px-3 py-2 text-sm"
+        />
+        <p className="text-xs text-neutral-500">
+          El numero con el que lo tienes dado de alta. Se imprime en la orden de compra, en DATOS
+          DEL PROVEEDOR.
         </p>
       </div>
 

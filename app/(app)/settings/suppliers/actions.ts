@@ -149,6 +149,7 @@ export async function updateSupplierDetails(
     await prisma.supplier.update({
       where: { id: supplier.id },
       data: {
+        code: text("code"),
         rfc: text("rfc"),
         businessName: text("businessName"),
         address: text("address"),

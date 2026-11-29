@@ -5,9 +5,8 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
-import { buildOrderPdf, type OrderPdfItem } from "@/lib/pdf/export-order";
-import { formatOrderItemQuantityLabel } from "@/lib/orders/quantity-label";
-import { formatOrderFolio } from "@/lib/orders/folio";
+import { buildPurchaseOrderPdf } from "@/lib/pdf/export-purchase-order";
+import { cargarDatosDeOrdenPdf } from "@/lib/orders/datos-para-pdf";
 import { sendOrderEmail as sendOrderEmailViaResend } from "@/lib/email/send-order-email";
 
 async function getOrder(orderId: string, sucursalId: string) {
@@ -36,12 +35,20 @@ export async function updatePurchaseOrderItems(orderId: string, formData: FormDa
   }
 
   const toDeleteIds: string[] = [];
-  const updates: { id: string; presentationLabel: string; quantity: string; itemComment: string | null }[] = [];
+  const updates: {
+    id: string;
+    presentationLabel: string;
+    quantity: string;
+    itemComment: string | null;
+    unitPrice: string | null;
+    supplierCode: string | null;
+  }[] = [];
 
   for (const item of order.items) {
     const rawQty = String(formData.get(`qty:${item.id}`) ?? "").trim();
     const presentationLabel = String(formData.get(`presentation:${item.id}`) ?? "").trim();
     const itemComment = String(formData.get(`itemComment:${item.id}`) ?? "").trim() || null;
+    const supplierCode = String(formData.get(`supplierCode:${item.id}`) ?? "").trim() || null;
 
     let quantity: Decimal;
     try {
@@ -55,20 +62,49 @@ export async function updatePurchaseOrderItems(orderId: string, formData: FormDa
       continue;
     }
 
+    // Un precio en blanco es un precio que todavia no se sabe, no un cero: se guarda nulo para
+    // que la orden salga sin la columna de importes en lugar de salir con un total de cero.
+    const rawPrice = String(formData.get(`unitPrice:${item.id}`) ?? "").trim();
+    let unitPrice: string | null = null;
+    if (rawPrice) {
+      try {
+        const precio = new Decimal(rawPrice);
+        if (!precio.isNegative()) unitPrice = precio.toString();
+      } catch {
+        unitPrice = item.unitPrice === null ? null : item.unitPrice.toString();
+      }
+    }
+
     updates.push({
       id: item.id,
       presentationLabel: presentationLabel || itemById.get(item.id)!.presentationLabel,
       quantity: quantity.toString(),
       itemComment,
+      unitPrice,
+      supplierCode,
     });
   }
 
+  const expectedDateRaw = String(formData.get("expectedDate") ?? "").trim();
+  const campo = (nombre: string) => String(formData.get(nombre) ?? "").trim() || null;
+
   await prisma.$transaction([
-    prisma.purchaseOrder.update({ where: { id: orderId }, data: { supplierId, comment } }),
-    ...updates.map(({ id, presentationLabel, quantity, itemComment }) =>
+    prisma.purchaseOrder.update({
+      where: { id: orderId },
+      data: {
+        supplierId,
+        comment,
+        expectedDate: expectedDateRaw ? new Date(`${expectedDateRaw}T00:00:00.000Z`) : null,
+        shippingMethod: campo("shippingMethod"),
+        paymentTerms: campo("paymentTerms"),
+        deliverToName: campo("deliverToName"),
+        deliveryWindow: campo("deliveryWindow"),
+      },
+    }),
+    ...updates.map(({ id, presentationLabel, quantity, itemComment, unitPrice, supplierCode }) =>
       prisma.purchaseOrderItem.update({
         where: { id },
-        data: { presentationLabel, quantity, comment: itemComment },
+        data: { presentationLabel, quantity, comment: itemComment, unitPrice, supplierCode },
       }),
     ),
     ...(toDeleteIds.length
@@ -140,40 +176,19 @@ export async function sendOrderEmail(
   try {
     const user = await requireSucursalContext();
 
-    const [order, organization] = await Promise.all([
-      prisma.purchaseOrder.findFirst({
-        where: { id: orderId, sucursalId: user.sucursalId },
-        include: {
-          items: { include: { product: { include: { presentations: true } } }, orderBy: { createdAt: "asc" } },
-          supplier: true,
-        },
-      }),
-      prisma.organization.findUnique({ where: { id: user.organizationId }, select: { name: true } }),
-    ]);
-    if (!order) throw new Error("Pedido no encontrado.");
-    if (!order.supplier?.email) throw new Error("Este proveedor no tiene correo configurado.");
+    // Se manda la misma orden de compra que se descarga: el proveedor y quien pide tienen que
+    // estar viendo el mismo papel.
+    const orden = await cargarDatosDeOrdenPdf(orderId, user);
+    if (!orden) throw new Error("Pedido no encontrado.");
+    if (!orden.supplierEmail) throw new Error("Este proveedor no tiene correo configurado.");
 
-    const items: OrderPdfItem[] = order.items.map((item) => ({
-      productName: item.product.name,
-      presentationLabel: item.presentationLabel,
-      quantityLabel: formatOrderItemQuantityLabel(item.quantity, item.presentationLabel, item.product),
-      comment: item.comment,
-    }));
-
-    const dateLabel = order.createdAt.toLocaleDateString("es-MX", { timeZone: "UTC" });
-    const pdfBuffer = await buildOrderPdf({
-      folioLabel: formatOrderFolio(order.folio),
-      dateLabel,
-      supplierName: order.supplier?.name ?? null,
-      comment: order.comment,
-      items,
-    });
+    const pdfBuffer = await buildPurchaseOrderPdf(orden.datos);
 
     await sendOrderEmailViaResend({
-      to: order.supplier.email,
-      supplierName: order.supplier.name,
-      dateLabel,
-      organizationName: organization?.name ?? "Restaurante",
+      to: orden.supplierEmail,
+      supplierName: orden.datos.supplierName,
+      dateLabel: orden.datos.dateLabel,
+      organizationName: orden.datos.companyName || "Restaurante",
       pdfBuffer,
     });
 

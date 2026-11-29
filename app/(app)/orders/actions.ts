@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { recordarEnLista } from "@/lib/orders/lista-proveedor";
 
 type OrderRowInput = {
   productId: string;
@@ -109,6 +110,17 @@ export async function createPurchaseOrdersBySupplier(
           },
           select: { id: true },
         });
+        // La memoria del proveedor se alimenta de todos los pedidos, no nada mas de los que se
+        // hacen desde "Pedido a proveedor": un pedido que salio de Proyeccion dice igual de bien
+        // que a este proveedor se le pide esto.
+        if (supplierId) {
+          await recordarEnLista(tx, {
+            organizationId: user.organizationId,
+            sucursalId: user.sucursalId,
+            supplierId,
+            items: items.map((it) => ({ ...it, supplierCode: null })),
+          });
+        }
         ids.push(order.id);
         i += 1;
       }
@@ -189,7 +201,7 @@ export async function createPurchaseOrder(
         select: { nextOrderFolio: true },
       });
       const folio = org.nextOrderFolio - 1;
-      return tx.purchaseOrder.create({
+      const creado = await tx.purchaseOrder.create({
         data: {
           organizationId: user.organizationId,
           sucursalId: user.sucursalId,
@@ -200,6 +212,15 @@ export async function createPurchaseOrder(
           items: { create: items },
         },
       });
+      if (supplierId) {
+        await recordarEnLista(tx, {
+          organizationId: user.organizationId,
+          sucursalId: user.sucursalId,
+          supplierId,
+          items: items.map((it) => ({ ...it, supplierCode: null })),
+        });
+      }
+      return creado;
     });
     orderId = order.id;
   } catch (error) {

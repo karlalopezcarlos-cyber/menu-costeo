@@ -171,6 +171,7 @@ model Organization {
   movimientosDeCuenta       AccountMovement[]
   bitacoraDeCuentas         AccountActivity[]
   depositosDeVenta          SaleDeposit[]
+  listasDePedido            SupplierOrderLine[]
 
   @@map("organizations")
 }
@@ -276,49 +277,68 @@ model Sucursal {
   // y obligar estos campos romperia el alta de una sucursal nueva.
   //
   /// RFC, en mayusculas y sin guiones ni espacios (ej. XAXX010101000).
-  rfc                  String?
+  rfc                String?
   /// Razon social EXACTA como viene en la Constancia de Situacion Fiscal. El SAT rechaza el
   /// CFDI si no coincide caracter por caracter, incluido el regimen de capital (SA DE CV).
-  razonSocial          String?
+  razonSocial        String?
   /// Clave del catalogo c_RegimenFiscal del SAT (ej. "601", "612", "626").
-  regimenFiscal        String?
+  regimenFiscal      String?
   /// Codigo postal del domicilio fiscal. Es el LugarExpedicion cuando esta sucursal emite, y
   /// el DomicilioFiscalReceptor cuando recibe.
-  codigoPostalFiscal   String?
+  codigoPostalFiscal String?
   /// Clave del catalogo c_UsoCFDI con la que esta sucursal recibe facturas por omision
   /// (ej. "G01" adquisicion de mercancias). Solo aplica cuando es la receptora.
-  usoCfdi              String?
-  isActive             Boolean  @default(true)
+  usoCfdi            String?
+
+  // --- Lo que sale impreso en la orden de compra --------------------------------------
+  // Son datos de papeleria, no de calculo: viven aqui porque cambian por sucursal y porque
+  // teclearlos en cada pedido garantiza que tarde o temprano salgan distintos.
+  //
+  /// Telefono que se imprime en el encabezado de la orden.
+  orderPhone            String?
+  /// Domicilio fiscal completo, tal como va en el bloque "Facturar a" (calle, colonia, CP,
+  /// ciudad y estado). Texto libre y de varios renglones a proposito: cada quien lo escribe
+  /// como lo trae su constancia, y partirlo en campos solo obliga a adivinar.
+  fiscalAddress         String?
+  /// A donde llega la mercancia, si no es el mismo domicilio fiscal.
+  deliveryAddress       String?
+  /// Quien recibe por omision ("Entregar a"). Se puede cambiar pedido por pedido.
+  defaultDeliverToName  String?
+  /// Horario de recepcion por omision ("Entrega en horario de 1 a 2 PM").
+  defaultDeliveryWindow String?
+  /// Como llega la mercancia por omision ("Entregar en domicilio", "Recoge en sucursal").
+  defaultShippingMethod String?
+  isActive              Boolean  @default(true)
   /// Slug unico (global, no solo por organizacion) para la URL publica de la tienda en linea de
   /// esta sucursal (ej. /store/mi-dark-kitchen). Nulo mientras no se configure.
-  storeSlug            String?  @unique
+  storeSlug             String?  @unique
   /// Si la tienda en linea esta habilitada para recibir pedidos publicos ahorita mismo.
-  storeEnabled         Boolean  @default(false)
+  storeEnabled          Boolean  @default(false)
   /// Direccion de origen para calcular km de envio a domicilio (geocodificada a lat/lng al
   /// guardarse en Configuracion).
-  businessAddress      String?
-  businessLat          Decimal? @db.Decimal(10, 6)
-  businessLng          Decimal? @db.Decimal(10, 6)
+  businessAddress       String?
+  businessLat           Decimal? @db.Decimal(10, 6)
+  businessLng           Decimal? @db.Decimal(10, 6)
   /// Cuota fija de envio, independiente de la distancia.
-  deliveryBaseFee      Decimal  @default(0) @db.Decimal(10, 2)
+  deliveryBaseFee       Decimal  @default(0) @db.Decimal(10, 2)
   /// Precio por km recorrido (ruta real, no linea recta) que se suma a deliveryBaseFee.
-  deliveryPricePerKm   Decimal  @default(0) @db.Decimal(10, 2)
+  deliveryPricePerKm    Decimal  @default(0) @db.Decimal(10, 2)
   /// Pedido minimo (subtotal de platillos, sin contar el envio) para poder pedir a domicilio.
-  deliveryMinOrder     Decimal  @default(0) @db.Decimal(12, 2)
+  deliveryMinOrder      Decimal  @default(0) @db.Decimal(12, 2)
   /// Distancia maxima (km, ruta real) a la que se acepta enviar a domicilio. 0 = sin limite.
-  deliveryMaxKm        Decimal  @default(0) @db.Decimal(6, 2)
+  deliveryMaxKm         Decimal  @default(0) @db.Decimal(6, 2)
   /// Horarios de entrega (opcional): si deliverySlotsCount > 0, el cliente debe elegir uno de los
   /// horarios generados a partir de deliveryStartTime + deliverySlotMinutes x deliverySlotsCount
   /// (ej. inicio "14:00", cada 30 min, 4 horarios -> 14:00, 14:30, 15:00, 15:30). Cada horario
   /// admite hasta deliverySlotCapacity pedidos antes de bloquearse para nuevos clientes.
-  deliveryStartTime    String?
-  deliverySlotMinutes  Int      @default(30)
-  deliverySlotsCount   Int      @default(0)
-  deliverySlotCapacity Int      @default(1)
+  deliveryStartTime     String?
+  deliverySlotMinutes   Int      @default(30)
+  deliverySlotsCount    Int      @default(0)
+  deliverySlotCapacity  Int      @default(1)
   /// Dias minimos de anticipacion que debe tener una fecha de StoreDeliveryDate para que el
   /// cliente la pueda elegir (ej. 7 = solo se puede pedir con una semana de anticipacion).
-  deliveryLeadDays     Int      @default(0)
-  createdAt            DateTime @default(now())
+  deliveryLeadDays      Int      @default(0)
+  createdAt             DateTime @default(now())
 
   purchases                 Purchase[]
   purchaseOrders            PurchaseOrder[]
@@ -352,6 +372,7 @@ model Sucursal {
   movimientosDeCuenta       AccountMovement[]
   bitacoraDeCuentas         AccountActivity[]
   depositosDeVenta          SaleDeposit[]
+  listasDePedido            SupplierOrderLine[]
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -503,6 +524,7 @@ model Product {
   inventoryCountItemChanges       InventoryCountItemChange[]
   requisicionItems                RequisicionItem[]
   preciosTraspaso                 InternalTransferPrice[]
+  listasDePedido                  SupplierOrderLine[]
   planningRunItems                PlanningRunItem[]
   portioningEntries               PortioningEntry[]
   portioningOutputProduct         PortioningEntry[]              @relation("PortioningOutputProduct")
@@ -602,6 +624,9 @@ model Supplier {
   /// Campos informativos, ninguno obligatorio: no afectan costeo ni calculos, solo se muestran
   /// en la ficha del proveedor y en el Excel de exportacion.
   rfc            String?
+  /// El numero con que el proveedor se identifica a si mismo en sus papeles ("PROVEEDOR: 4").
+  /// Es suyo, no nuestro: solo se imprime en la orden de compra para que la reconozca.
+  code           String?
   businessName   String?
   address        String?
   paymentMethod  String?
@@ -622,6 +647,7 @@ model Supplier {
   defaultForProducts Product[]             @relation("ProductDefaultSupplier")
   expenses           Expense[]
   asociaciones       SupplierItemMapping[]
+  listaDePedido      SupplierOrderLine[]
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -1334,20 +1360,36 @@ model WasteEntry {
 /// OPEN = pendiente de recibir (los productos que contiene se marcan como "ya en pedido" en la
 /// pantalla de faltantes para no duplicar); RECEIVED = ya llego, libera esos productos de nuevo.
 model PurchaseOrder {
-  id              String              @id @default(cuid())
-  organizationId  String
-  organization    Organization        @relation(fields: [organizationId], references: [id])
-  sucursalId      String
-  sucursal        Sucursal            @relation(fields: [sucursalId], references: [id])
+  id             String              @id @default(cuid())
+  organizationId String
+  organization   Organization        @relation(fields: [organizationId], references: [id])
+  sucursalId     String
+  sucursal       Sucursal            @relation(fields: [sucursalId], references: [id])
   /// Folio consecutivo por organizacion (ej. 7 -> "PED-0007"), asignado atomicamente al crear.
-  folio           Int
-  status          PurchaseOrderStatus @default(OPEN)
-  supplierId      String?
-  supplier        Supplier?           @relation(fields: [supplierId], references: [id])
-  comment         String?
+  folio          Int
+  status         PurchaseOrderStatus @default(OPEN)
+  supplierId     String?
+  supplier       Supplier?           @relation(fields: [supplierId], references: [id])
+  /// Notas y comentarios que salen impresos al pie de la orden.
+  comment        String?
+
+  // --- Lo que la orden de compra le dice al proveedor ----------------------------------
+  /// Para cuando se pide la entrega. Es lo que de verdad le importa al proveedor y lo que
+  /// permite reclamar: sin fecha comprometida no hay retraso que se pueda sostener.
+  expectedDate   DateTime? @db.Date
+  /// Como llega ("Entregar en domicilio", "Recoge en sucursal").
+  shippingMethod String?
+  /// Como se paga ("Credito", "Contado"). Arranca de lo que tenga el proveedor en su ficha.
+  paymentTerms   String?
+  currency       String    @default("Pesos")
+  /// Quien recibe la mercancia.
+  deliverToName  String?
+  /// En que horario se recibe.
+  deliveryWindow String?
+
   createdByUserId String?
-  createdBy       User?               @relation("PurchaseOrderCreatedBy", fields: [createdByUserId], references: [id])
-  createdAt       DateTime            @default(now())
+  createdBy       User?     @relation("PurchaseOrderCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime  @default(now())
   receivedAt      DateTime?
 
   items PurchaseOrderItem[]
@@ -1368,9 +1410,18 @@ model PurchaseOrderItem {
   /// la unidad base si se captura libre). Ya no se edita a mano, ver Cantidad en la UI.
   presentationLabel String
   quantity          Decimal       @db.Decimal(14, 4)
+  /// Precio unitario SIN impuesto con que sale la orden. Arranca de lo que ese proveedor
+  /// cobro la ultima vez y se puede corregir; null cuando el pedido se manda sin precio.
+  /// No es el costo del producto: es lo que se espera pagar, y sirve para reclamar si la
+  /// factura llega mas cara.
+  unitPrice         Decimal?      @db.Decimal(14, 4)
   /// Cantidad que realmente llego al marcar el pedido como recibido. Null mientras el pedido siga
   /// abierto, o en pedidos recibidos antes de que existiera este campo (se asumen completos).
   receivedQuantity  Decimal?      @db.Decimal(14, 4)
+  /// El codigo del proveedor para ese producto, congelado al crear el pedido. Se copia de la
+  /// lista del proveedor y se guarda aqui para que una orden ya impresa siga diciendo lo
+  /// mismo aunque despues le cambien el codigo.
+  supplierCode      String?
   /// Nota opcional por renglon (ej. "marca X", "urgente").
   comment           String?
   createdAt         DateTime      @default(now())
@@ -2047,4 +2098,54 @@ model AccountActivity {
   @@index([accountId, createdAt])
   @@index([organizationId, createdAt])
   @@map("account_activities")
+}
+
+// =====================================================================================
+// Lo que se le pide a cada proveedor
+// =====================================================================================
+
+/// Un producto que esta sucursal le compra a este proveedor.
+///
+/// Es la memoria del pedido: la primera vez se arma a mano (o de lo que ya se le compro),
+/// y de ahi en adelante elegir al proveedor basta para que la lista salga sola, con la
+/// cantidad de la ultima vez. Pedir es una rutina -- las mismas veinte cosas al mismo
+/// proveedor cada semana -- y hacer que alguien la teclee completa cada vez es la razon por
+/// la que los pedidos se hacen por WhatsApp y nadie sabe despues que se pidio.
+///
+/// Es por sucursal: dos cocinas le compran al mismo proveedor cosas distintas, y una lista
+/// compartida le meteria a cada una los productos de la otra.
+model SupplierOrderLine {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  sucursalId     String
+  sucursal       Sucursal     @relation(fields: [sucursalId], references: [id])
+  supplierId     String
+  supplier       Supplier     @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  /// Cuanto se le suele pedir. Se actualiza con cada pedido: lo normal es repetir lo de la
+  /// ultima vez, no un promedio historico que nunca fue una cantidad real.
+  defaultQuantity   Decimal?  @db.Decimal(14, 4)
+  /// En que presentacion se pide ("CAJA 20 KG"), tal como quedo la ultima vez.
+  presentationLabel String?
+  /// El codigo con que ESTE proveedor maneja el producto en sus papeles (ej. "5008"). Es suyo,
+  /// no nuestro: sirve para que surta mas rapido y para que no mande otra cosa.
+  supplierCode      String?
+  /// Orden en que aparece en la pantalla. Se arrastra para acomodarla como el recorrido real
+  /// de la bodega o como viene la lista de precios del proveedor.
+  sortOrder         Int       @default(0)
+  /// Cuantos pedidos lleva y cuando fue el ultimo: lo que casi no se pide se puede proponer
+  /// sacar de la lista, en vez de que crezca para siempre.
+  timesOrdered      Int       @default(0)
+  lastOrderedAt     DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([sucursalId, supplierId, productId])
+  @@index([sucursalId, supplierId])
+  @@index([productId])
+  @@map("supplier_order_lines")
 }

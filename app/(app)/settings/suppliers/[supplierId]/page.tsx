@@ -38,6 +38,7 @@ export default async function SupplierDetailPage({
       <SupplierDetailsForm
         supplierId={supplier.id}
         details={{
+          code: supplier.code,
           rfc: supplier.rfc,
           businessName: supplier.businessName,
           address: supplier.address,
