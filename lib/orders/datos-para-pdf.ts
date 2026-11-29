@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
 import { formatOrderFolio } from "@/lib/orders/folio";
 import { UNIT_LABELS, type UnitValue } from "@/lib/units";
@@ -54,6 +55,7 @@ export async function cargarDatosDeOrdenPdf(
   // factura y con la que se reclama. El nombre comercial de la organizacion es la alternativa.
   const quienPide = sucursal.razonSocial ?? organization?.name ?? "";
   const folioLabel = formatOrderFolio(order.folio);
+  const logo = organization?.logo ? await sinMargenes(Buffer.from(organization.logo)) : null;
 
   return {
     folioLabel,
@@ -61,7 +63,7 @@ export async function cargarDatosDeOrdenPdf(
     datos: {
       folioLabel,
       dateLabel: order.createdAt.toLocaleDateString("es-MX", { timeZone: "America/Mexico_City" }),
-      logo: organization?.logo ? Buffer.from(organization.logo) : null,
+      logo,
 
       companyName: quienPide,
       companyAddressLines: renglones(sucursal.businessAddress),
@@ -97,6 +99,25 @@ export async function cargarDatosDeOrdenPdf(
       notes: order.comment,
     },
   };
+}
+
+/**
+ * Le quita al logo el marco de color uniforme que casi siempre trae el archivo.
+ *
+ * El PDF escala la imagen completa, margenes incluidos, asi que un logo guardado dentro de un
+ * cuadro blanco se imprime chiquito en medio de un hueco y no hay forma de agrandarlo sin
+ * agrandar tambien el hueco. Recortar ese borde es lo unico que de verdad lo hace crecer.
+ *
+ * Si algo sale mal --un logo de un solo color, que `trim` deja en nada, o un formato que sharp
+ * no entiende-- se devuelve el original: un logo con marco se ve mal, ninguno se ve peor.
+ */
+async function sinMargenes(logo: Buffer): Promise<Buffer> {
+  try {
+    const recortado = await sharp(logo).trim({ threshold: 12 }).toBuffer();
+    return recortado.length > 0 ? recortado : logo;
+  } catch {
+    return logo;
+  }
 }
 
 /** Parte un domicilio de varios renglones en las lineas que se van a imprimir. */

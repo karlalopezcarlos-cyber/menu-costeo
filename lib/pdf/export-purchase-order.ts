@@ -116,11 +116,12 @@ export async function buildPurchaseOrderPdf(data: PurchaseOrderPdfData): Promise
     // ---------------------------------------------------------------------------------
     const yInicio = doc.y;
 
-    // 150 es todo lo que cabe sin que el domicilio de en medio se parta en dos renglones.
-    const LOGO_W = 150;
+    // Hasta aqui crece el logo sin apretujarse contra el domicilio de en medio ni obligarlo a
+    // partirse en dos renglones.
+    const LOGO_W = 132;
     const cajaFolioW = 150;
     const cajaFolioX = right - cajaFolioW;
-    const centroX = left + LOGO_W + 10;
+    const centroX = left + LOGO_W + 16;
     const centroW = cajaFolioX - centroX - 10;
 
     doc.font("Helvetica-Bold").fontSize(15).text("ORDEN DE COMPRA", centroX, yInicio, {
@@ -148,7 +149,10 @@ export async function buildPurchaseOrderPdf(data: PurchaseOrderPdfData): Promise
     // texto en vez de quedar colgando de la orilla de arriba, que es lo que lo hacia verse
     // chiquito y suelto.
     if (data.logo) {
-      const alto = Math.max(finCentro - yInicio, 64);
+      // El +8 usa el respiro que de todos modos queda antes del bloque de abajo (ver el doc.y
+      // de mas adelante): sin el, un encabezado corto -una sucursal sin telefono, por ejemplo-
+      // encogia el logo a 64 puntos por una razon que nada tiene que ver con el logo.
+      const alto = Math.max(finCentro - yInicio, 68) + 8;
       try {
         doc.image(data.logo, left, yInicio, {
           fit: [LOGO_W, alto],
