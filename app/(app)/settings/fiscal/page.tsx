@@ -19,6 +19,7 @@ export default async function FiscalPage() {
       regimenFiscal: true,
       codigoPostalFiscal: true,
       usoCfdi: true,
+      fiscalAddress: true,
     },
   });
 
@@ -45,9 +46,10 @@ export default async function FiscalPage() {
         <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Configuracion</h1>
         <SettingsNav active="/settings/fiscal" />
         <p className="mt-3 text-sm text-neutral-500">
-          Datos fiscales de cada sucursal, para poder facturar un traspaso entre dos que tienen
-          RFC distinto. Captura la razon social y el regimen tal como vienen en la Constancia de
-          Situacion Fiscal: el SAT los compara caracter por caracter.
+          Datos fiscales de cada sucursal: con los que te factura un proveedor, los que salen en
+          el bloque FACTURAR A de la orden de compra, y los que permiten facturar un traspaso
+          entre dos sucursales con RFC distinto. Captura la razon social y el regimen tal como
+          vienen en la Constancia de Situacion Fiscal: el SAT los compara caracter por caracter.
         </p>
       </div>
 

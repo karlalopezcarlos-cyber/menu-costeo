@@ -13,6 +13,7 @@ export type SucursalFiscal = {
   regimenFiscal: string | null;
   codigoPostalFiscal: string | null;
   usoCfdi: string | null;
+  fiscalAddress: string | null;
   /** Lo que le falta para poder aparecer en una factura. Vacio = completa. */
   faltantes: string[];
 };
@@ -101,6 +102,24 @@ function FichaSucursal({ sucursal }: { sucursal: SucursalFiscal }) {
             />
             <p className="mt-1 text-xs text-neutral-400">
               Sin punto final y sin abreviar: el SAT la compara caracter por caracter.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor={`domicilio-${sucursal.id}`} className={ETIQUETA}>
+              Domicilio fiscal
+            </label>
+            <textarea
+              id={`domicilio-${sucursal.id}`}
+              name="fiscalAddress"
+              rows={3}
+              defaultValue={sucursal.fiscalAddress ?? ""}
+              placeholder={"AV. VALLARTA 1234\nCOL. AMERICANA\nGUADALAJARA, JAL."}
+              className={CAMPO}
+            />
+            <p className="mt-1 text-xs text-neutral-400">
+              Es el bloque FACTURAR A de la orden de compra: la calle, la colonia y la ciudad, un
+              renglon por linea. La razon social, el RFC y el codigo postal se le agregan solos.
             </p>
           </div>
 

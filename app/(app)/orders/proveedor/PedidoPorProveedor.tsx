@@ -4,6 +4,7 @@ import { useActionState, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Decimal from "decimal.js";
 import { convertQty, UNIT_LABELS, type UnitValue } from "@/lib/units";
+import SearchableSelect from "../../_components/SearchableSelect";
 import { formatMoney } from "@/lib/format";
 import {
   crearPedidoDeProveedor,
@@ -196,22 +197,18 @@ export default function PedidoPorProveedor({
   return (
     <div className="space-y-5">
       <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
-        <label htmlFor="proveedor" className="text-sm font-medium text-neutral-700">
-          Proveedor
-        </label>
-        <select
-          id="proveedor"
-          value={supplierId ?? ""}
-          onChange={(e) => router.push(e.target.value ? `/orders/proveedor?proveedor=${e.target.value}` : "/orders/proveedor")}
-          className="mt-1 w-full max-w-sm rounded-md border border-neutral-200 px-3 py-2 text-sm shadow-xs focus:border-neutral-400 focus:outline-none"
-        >
-          <option value="">Elige a quien se le pide...</option>
-          {proveedores.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.nombre}
-            </option>
-          ))}
-        </select>
+        <p className="text-sm font-medium text-neutral-700">Proveedor</p>
+        <div className="mt-1 max-w-sm">
+          <SearchableSelect
+            name="proveedorElegido"
+            options={proveedores.map((p) => ({ id: p.id, label: p.nombre }))}
+            value={supplierId ?? ""}
+            onChange={(id) =>
+              router.push(id ? `/orders/proveedor?proveedor=${id}` : "/orders/proveedor")
+            }
+            placeholder="Escribe el nombre del proveedor..."
+          />
+        </div>
         {supplierId && (
           <p className="mt-2 text-xs text-neutral-500">
             {origen === "lista"

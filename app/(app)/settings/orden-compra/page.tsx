@@ -26,7 +26,6 @@ export default async function OrdenCompraSettingsPage() {
 
   const valores: DatosDeOrden = {
     orderPhone: sucursal.orderPhone ?? "",
-    fiscalAddress: sucursal.fiscalAddress ?? "",
     deliveryAddress: sucursal.deliveryAddress ?? "",
     defaultDeliverToName: sucursal.defaultDeliverToName ?? "",
     defaultDeliveryWindow: sucursal.defaultDeliveryWindow ?? "",
@@ -36,6 +35,7 @@ export default async function OrdenCompraSettingsPage() {
   const faltan = [
     !sucursal.razonSocial && "la razon social",
     !sucursal.rfc && "el RFC",
+    !sucursal.fiscalAddress && "el domicilio fiscal (el bloque FACTURAR A)",
     !sucursal.businessAddress && "el domicilio del negocio",
   ].filter((x): x is string => typeof x === "string");
 
@@ -54,7 +54,8 @@ export default async function OrdenCompraSettingsPage() {
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           <p className="font-semibold">La orden va a salir incompleta.</p>
           <p className="mt-1 text-amber-800">
-            Falta {faltan.join(", ")}. La razon social y el RFC se capturan en{" "}
+            Falta {faltan.join(", ")}. La razon social, el RFC y el domicilio fiscal se capturan
+            en{" "}
             <Link href="/settings/fiscal" className="underline">
               Datos fiscales
             </Link>

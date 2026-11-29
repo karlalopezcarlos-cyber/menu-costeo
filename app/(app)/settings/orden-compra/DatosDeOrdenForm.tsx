@@ -5,7 +5,6 @@ import { guardarDatosDeOrden, type DatosOrdenState } from "./actions";
 
 export type DatosDeOrden = {
   orderPhone: string;
-  fiscalAddress: string;
   deliveryAddress: string;
   defaultDeliverToName: string;
   defaultDeliveryWindow: string;
@@ -33,13 +32,6 @@ export default function DatosDeOrdenForm({
           valor={valores.orderPhone}
           ejemplo="Tel. 33 1234 5678"
           ayuda="Va debajo del domicilio, para que el proveedor sepa a donde llamar si algo no cuadra."
-        />
-        <CampoLargo
-          nombre="fiscalAddress"
-          etiqueta="Domicilio fiscal (FACTURAR A)"
-          valor={valores.fiscalAddress}
-          ejemplo={"AV. VALLARTA 1234\nCOL. AMERICANA\nGUADALAJARA, JAL."}
-          ayuda="El domicilio con el que te factura el proveedor. Un renglon por linea: asi se imprime. El codigo postal y el RFC se toman de Datos fiscales."
         />
         <CampoLargo
           nombre="deliveryAddress"

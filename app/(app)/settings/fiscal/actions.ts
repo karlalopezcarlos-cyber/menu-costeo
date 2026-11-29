@@ -64,12 +64,15 @@ export async function updateDatosFiscales(
       throw new Error("Uso del CFDI no valido.");
     }
 
+    const fiscalAddress = String(formData.get("fiscalAddress") ?? "").trim() || null;
+
     await prisma.sucursal.update({
       where: { id: target.id },
-      data: { rfc, razonSocial, regimenFiscal, codigoPostalFiscal: cp, usoCfdi },
+      data: { rfc, razonSocial, regimenFiscal, codigoPostalFiscal: cp, usoCfdi, fiscalAddress },
     });
 
     revalidatePath("/settings/fiscal");
+    revalidatePath("/settings/orden-compra");
     revalidatePath("/internal-sales");
     return { ok: true };
   } catch (error) {

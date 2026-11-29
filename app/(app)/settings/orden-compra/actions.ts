@@ -29,7 +29,6 @@ export async function guardarDatosDeOrden(
       where: { id: user.sucursalId },
       data: {
         orderPhone: campo("orderPhone"),
-        fiscalAddress: campo("fiscalAddress"),
         deliveryAddress: campo("deliveryAddress"),
         defaultDeliverToName: campo("defaultDeliverToName"),
         defaultDeliveryWindow: campo("defaultDeliveryWindow"),
