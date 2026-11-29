@@ -64,8 +64,16 @@ export type PurchaseOrderPdfData = {
   notes: string | null;
 };
 
-const AZUL = "#1f78b4";
-const BORDE = "#9bb7c9";
+/*
+ * Los colores de Fondo, no los del formato del que se copio la estructura.
+ *
+ * El oro #d4af37 sobre blanco da 2.1:1 y es ilegible; sobre el grafito da 9.3:1 y se ve como
+ * metal. Por eso las barras van en grafito con el texto en oro, igual que toda la identidad, y
+ * no en oro con texto blanco. El borde es el arena de la app, no un gris frio.
+ */
+const BARRA = "#1c1b19";
+const ORO = "#d4af37";
+const BORDE = "#d3cdc3";
 
 function money(n: number): string {
   return n.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -83,11 +91,11 @@ export async function buildPurchaseOrderPdf(data: PurchaseOrderPdfData): Promise
     const right = doc.page.width - doc.page.margins.right;
     const ancho = right - left;
 
-    /** Una celda azul de encabezado, como las de la orden de la que salio este formato. */
-    function celdaAzul(x: number, y: number, w: number, h: number, texto: string, tamano = 9) {
-      doc.rect(x, y, w, h).fill(AZUL);
+    /** Una celda de encabezado: barra de grafito con el texto en oro. */
+    function celdaBarra(x: number, y: number, w: number, h: number, texto: string, tamano = 9) {
+      doc.rect(x, y, w, h).fill(BARRA);
       doc
-        .fillColor("#ffffff")
+        .fillColor(ORO)
         .font("Helvetica-Bold")
         .fontSize(tamano)
         .text(texto, x + 4, y + (h - tamano) / 2 - 1, { width: w - 8, align: "center" });
@@ -140,9 +148,9 @@ export async function buildPurchaseOrderPdf(data: PurchaseOrderPdfData): Promise
     }
     const finCentro = doc.y;
 
-    celdaAzul(cajaFolioX, yInicio, cajaFolioW, 16, "ORDEN COMPRA");
+    celdaBarra(cajaFolioX, yInicio, cajaFolioW, 16, "ORDEN COMPRA");
     celdaBlanca(cajaFolioX, yInicio + 16, cajaFolioW, 18, data.folioLabel, true, 11);
-    celdaAzul(cajaFolioX, yInicio + 34, cajaFolioW, 16, "FECHA");
+    celdaBarra(cajaFolioX, yInicio + 34, cajaFolioW, 16, "FECHA");
     celdaBlanca(cajaFolioX, yInicio + 50, cajaFolioW, 18, data.dateLabel, true, 10);
 
     doc.y = Math.max(finCentro, yInicio + 68) + 10;
@@ -155,7 +163,7 @@ export async function buildPurchaseOrderPdf(data: PurchaseOrderPdfData): Promise
     const derX = left + izqW + 6;
     const derW = right - derX;
 
-    celdaAzul(left, yBloque, izqW, 16, `DATOS DEL PROVEEDOR:  ${data.supplierCode ?? ""}`.trimEnd());
+    celdaBarra(left, yBloque, izqW, 16, `DATOS DEL PROVEEDOR:  ${data.supplierCode ?? ""}`.trimEnd());
     const datosProveedor: [string, string | null][] = [
       ["NOMBRE:", data.supplierName],
       ["DIRECCION:", data.supplierAddress],
@@ -172,13 +180,13 @@ export async function buildPurchaseOrderPdf(data: PurchaseOrderPdfData): Promise
       yProv += 16;
     }
 
-    celdaAzul(derX, yBloque, derW, 16, "EMBARQUE");
+    celdaBarra(derX, yBloque, derW, 16, "FORMA DE ENTREGA");
     celdaBlanca(derX, yBloque + 16, derW, 16, data.shippingMethod ?? "—");
-    celdaAzul(derX, yBloque + 32, derW, 16, "FORMA DE PAGO");
+    celdaBarra(derX, yBloque + 32, derW, 16, "FORMA DE PAGO");
     celdaBlanca(derX, yBloque + 48, derW, 16, data.paymentTerms ?? "—");
     const mitad = derW / 2;
-    celdaAzul(derX, yBloque + 64, mitad, 14, "Moneda", 8);
-    celdaAzul(derX + mitad, yBloque + 64, derW - mitad, 14, "Entrega", 8);
+    celdaBarra(derX, yBloque + 64, mitad, 14, "Moneda", 8);
+    celdaBarra(derX + mitad, yBloque + 64, derW - mitad, 14, "Fecha entrega", 8);
     celdaBlanca(derX, yBloque + 78, mitad, 16, data.currency, false, 8.5);
     celdaBlanca(derX + mitad, yBloque + 78, derW - mitad, 16, data.expectedDateLabel ?? "—", false, 8.5);
 
@@ -189,7 +197,7 @@ export async function buildPurchaseOrderPdf(data: PurchaseOrderPdfData): Promise
     // ---------------------------------------------------------------------------------
     if (data.billToName || data.billToAddressLines.length > 0 || data.billToRfc) {
       const yFactura = doc.y;
-      celdaAzul(left, yFactura, izqW, 16, "FACTURAR A");
+      celdaBarra(left, yFactura, izqW, 16, "FACTURAR A");
       doc.y = yFactura + 20;
       doc.font("Helvetica-Bold").fontSize(9.5);
       if (data.billToName) doc.text(data.billToName.toUpperCase(), left + 2, doc.y, { width: ancho });
@@ -216,8 +224,8 @@ export async function buildPurchaseOrderPdf(data: PurchaseOrderPdfData): Promise
     const descW = (hayPrecios ? col.precio : right) - col.descripcion - 6;
 
     const yTabla = doc.y + 2;
-    doc.rect(left, yTabla, ancho, 15).fill(AZUL);
-    doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(8.5);
+    doc.rect(left, yTabla, ancho, 15).fill(BARRA);
+    doc.fillColor(ORO).font("Helvetica-Bold").fontSize(8.5);
     doc.text("Cantidad", col.cantidad + 3, yTabla + 4, { width: 50 });
     doc.text("Unidad", col.unidad + 3, yTabla + 4, { width: 48 });
     doc.text("Codigo", col.codigo + 3, yTabla + 4, { width: 50 });
@@ -289,9 +297,13 @@ export async function buildPurchaseOrderPdf(data: PurchaseOrderPdfData): Promise
     // A quien y a donde se entrega
     // ---------------------------------------------------------------------------------
     doc.font("Helvetica-Bold").fontSize(10);
-    doc.text(`Entregar a:   ${data.deliverToName ?? data.deliveryPlace}`, left, doc.y, { width: ancho });
+    if (data.deliverToName) {
+      doc.text(`Entregar a:   ${data.deliverToName}`, left, doc.y, { width: ancho });
+    }
+    // La sucursal va con su etiqueta y en negritas: un chofer que trae pedidos de tres
+    // sucursales necesita leer a cual va este sin deducirlo del domicilio.
+    doc.text(`Sucursal:   ${data.deliveryPlace}`, left, doc.y, { width: ancho });
     doc.font("Helvetica").fontSize(9);
-    if (data.deliverToName) doc.text(data.deliveryPlace, left, doc.y, { width: ancho });
     for (const linea of data.deliveryAddressLines) {
       doc.text(linea, left, doc.y, { width: ancho });
     }

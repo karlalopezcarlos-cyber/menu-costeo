@@ -60,7 +60,7 @@ export default function DatosDeOrdenForm({
         />
         <Campo
           nombre="defaultShippingMethod"
-          etiqueta="Embarque"
+          etiqueta="Forma de entrega"
           valor={valores.defaultShippingMethod}
           ejemplo="Entregar en domicilio"
         />

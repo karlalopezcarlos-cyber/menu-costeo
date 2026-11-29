@@ -409,7 +409,7 @@ export default function PedidoPorProveedor({
               Lo que va impreso en la orden de compra
             </p>
             <Campo nombre="expectedDate" etiqueta="Entrega para" tipo="date" porOmision={hoy} />
-            <Campo nombre="shippingMethod" etiqueta="Embarque" porOmision={valoresPorOmision.embarque} ejemplo="Entregar en domicilio" />
+            <Campo nombre="shippingMethod" etiqueta="Forma de entrega" porOmision={valoresPorOmision.embarque} ejemplo="Entregar en domicilio" />
             <Campo nombre="paymentTerms" etiqueta="Forma de pago" porOmision={valoresPorOmision.formaDePago} ejemplo="Credito" />
             <Campo nombre="deliverToName" etiqueta="Entregar a" porOmision={valoresPorOmision.entregarA} ejemplo="Nombre de quien recibe" />
             <Campo nombre="deliveryWindow" etiqueta="Horario" porOmision={valoresPorOmision.horario} ejemplo="Entrega en horario de 1 a 2 pm" />

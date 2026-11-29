@@ -120,7 +120,7 @@ export default function OrderItemsForm({
         <Campo nombre="expectedDate" etiqueta="Entrega para" tipo="date" valor={initialHeader.expectedDate} />
         <Campo
           nombre="shippingMethod"
-          etiqueta="Embarque"
+          etiqueta="Forma de entrega"
           valor={initialHeader.shippingMethod}
           ejemplo="Entregar en domicilio"
         />
