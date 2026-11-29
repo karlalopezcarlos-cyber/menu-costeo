@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { listSuppliersForCapture } from "@/lib/suppliers";
 import { cargarListaDeProveedor, presentacionesDe } from "@/lib/orders/lista-proveedor";
-import { todayDateInputValue } from "@/lib/date-inputs";
+import { tomorrowDateInputValue } from "@/lib/date-inputs";
 import type { UnitValue } from "@/lib/units";
 import PedidoPorProveedor, { type ProductoDelCatalogo } from "./PedidoPorProveedor";
 
@@ -93,7 +93,7 @@ export default async function PedidoPorProveedorPage({
         sugerencias={lista.sugerencias.map((s) => ({ ...s, ultimaVez: s.ultimaVez?.toISOString() ?? null }))}
         origen={lista.origen}
         catalogo={catalogo}
-        hoy={todayDateInputValue()}
+        manana={tomorrowDateInputValue()}
         valoresPorOmision={{
           entregarA: sucursal?.defaultDeliverToName ?? "",
           horario: sucursal?.defaultDeliveryWindow ?? "",

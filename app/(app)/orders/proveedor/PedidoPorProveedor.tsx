@@ -45,6 +45,8 @@ type Renglon = {
   /** Cuantas piezas de esa presentacion (o cuantas unidades base). */
   conteo: string;
   precio: string;
+  /** Lo que cobro la ultima vez, para poder ver si hoy viene mas caro. */
+  precioAnterior: string | null;
   codigo: string;
   nota: string;
   marcado: boolean;
@@ -68,6 +70,23 @@ function cantidadBase(r: Renglon): Decimal | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Cuanto se movio el precio contra la ultima compra.
+ *
+ * No bloquea nada: el proveedor sube precios y eso es legitimo. Lo que no es legitimo es
+ * enterarse hasta que llega la factura, y para eso basta verlo aqui mientras se arma el pedido.
+ * Debajo del 1% no se dice nada: eso es redondeo, no un aumento.
+ */
+function cambioDePrecio(r: Renglon): { pct: string; sube: boolean } | null {
+  if (!r.precioAnterior || !r.precio) return null;
+  const antes = Number(r.precioAnterior);
+  const ahora = Number(r.precio);
+  if (!Number.isFinite(antes) || !Number.isFinite(ahora) || antes <= 0) return null;
+  const delta = ((ahora - antes) / antes) * 100;
+  if (Math.abs(delta) < 1) return null;
+  return { pct: Math.abs(delta).toFixed(0), sube: delta > 0 };
 }
 
 function etiqueta(r: Renglon): string {
@@ -98,7 +117,7 @@ export default function PedidoPorProveedor({
   sugerencias,
   origen,
   catalogo,
-  hoy,
+  manana,
   valoresPorOmision,
 }: {
   proveedores: { id: string; nombre: string }[];
@@ -107,7 +126,8 @@ export default function PedidoPorProveedor({
   sugerencias: SugerenciaSerializada[];
   origen: "lista" | "historial" | "vacio";
   catalogo: ProductoDelCatalogo[];
-  hoy: string;
+  /** La fecha de entrega que se propone: el dia siguiente, que es lo normal en un pedido. */
+  manana: string;
   valoresPorOmision: { entregarA: string; horario: string; embarque: string; formaDePago: string };
 }) {
   const router = useRouter();
@@ -126,6 +146,7 @@ export default function PedidoPorProveedor({
         presentacionId: presentacion.id,
         conteo: presentacion.conteo,
         precio: s.precioSugerido ?? "",
+        precioAnterior: s.precioSugerido,
         codigo: s.codigoProveedor ?? "",
         nota: "",
         // Arrancan marcados: lo normal es volver a pedir la lista completa, y desmarcar dos
@@ -148,6 +169,7 @@ export default function PedidoPorProveedor({
   }, [busqueda, catalogo, yaEnPedido]);
 
   const marcados = renglones.filter((r) => r.marcado && cantidadBase(r) !== null);
+  const todosMarcados = renglones.length > 0 && renglones.every((r) => r.marcado);
   const total = marcados.reduce((suma, r) => {
     const cantidad = cantidadBase(r);
     const precio = Number(r.precio);
@@ -161,6 +183,10 @@ export default function PedidoPorProveedor({
     );
   }
 
+  function marcarTodos(marcado: boolean) {
+    setRenglones((previos) => previos.map((r) => ({ ...r, marcado })));
+  }
+
   function agregar(producto: ProductoDelCatalogo) {
     setRenglones((previos) => [
       ...previos,
@@ -172,6 +198,7 @@ export default function PedidoPorProveedor({
         presentacionId: producto.presentaciones[0]?.id ?? BASE,
         conteo: "1",
         precio: "",
+        precioAnterior: null,
         codigo: "",
         nota: "",
         marcado: true,
@@ -229,7 +256,21 @@ export default function PedidoPorProveedor({
             <table className="min-w-full text-sm">
               <thead className="bg-neutral-50 text-left text-xs font-semibold uppercase tracking-wide text-neutral-500">
                 <tr>
-                  <th className="w-10 px-3 py-3" />
+                  <th className="w-10 px-3 py-3">
+                    {renglones.length > 1 && (
+                      <input
+                        type="checkbox"
+                        checked={todosMarcados}
+                        ref={(el) => {
+                          if (el) el.indeterminate = !todosMarcados && renglones.some((r) => r.marcado);
+                        }}
+                        onChange={(e) => marcarTodos(e.target.checked)}
+                        className="size-4 rounded border-neutral-300"
+                        aria-label={todosMarcados ? "Desmarcar todos" : "Marcar todos"}
+                        title={todosMarcados ? "Desmarcar todos" : "Marcar todos"}
+                      />
+                    )}
+                  </th>
                   <th className="px-3 py-3">Producto</th>
                   <th className="px-3 py-3">Cuanto</th>
                   <th className="px-3 py-3">Codigo del proveedor</th>
@@ -332,6 +373,17 @@ export default function PedidoPorProveedor({
                           placeholder="—"
                           className="w-24 rounded-md border border-neutral-200 px-2 py-1.5 text-right text-sm tabular-nums focus:border-neutral-400 focus:outline-none"
                         />
+                        {cambioDePrecio(r) && (
+                          <p
+                            className={`mt-0.5 text-xs tabular-nums ${
+                              cambioDePrecio(r)!.sube ? "text-red-600" : "text-emerald-700"
+                            }`}
+                            title={`La ultima vez te lo cobro a ${formatMoney(Number(r.precioAnterior))}`}
+                          >
+                            {cambioDePrecio(r)!.sube ? "▲" : "▼"} {cambioDePrecio(r)!.pct}% vs.{" "}
+                            {formatMoney(Number(r.precioAnterior))}
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums text-neutral-700">
                         {importe === null ? "—" : formatMoney(importe)}
@@ -384,17 +436,28 @@ export default function PedidoPorProveedor({
               id="buscar"
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Escribe el nombre..."
+              onKeyDown={(e) => {
+                // Enter agrega el primero de la lista. Agregar quince productos seguidos a punta
+                // de raton es el momento en que uno se rinde y vuelve al cuaderno.
+                if (e.key === "Enter" && candidatos[0]) {
+                  e.preventDefault();
+                  agregar(candidatos[0]);
+                }
+              }}
+              placeholder="Escribe el nombre y dale Enter..."
+              autoComplete="off"
               className="mt-1 w-full max-w-md rounded-md border border-neutral-200 px-3 py-2 text-sm shadow-xs focus:border-neutral-400 focus:outline-none"
             />
             {candidatos.length > 0 && (
               <ul className="mt-2 max-w-md divide-y divide-neutral-100 overflow-hidden rounded-lg border border-neutral-200">
-                {candidatos.map((p) => (
+                {candidatos.map((p, i) => (
                   <li key={p.id}>
                     <button
                       type="button"
                       onClick={() => agregar(p)}
-                      className="w-full px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-50"
+                      className={`w-full px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-50 ${
+                        i === 0 ? "bg-neutral-50 font-medium" : ""
+                      }`}
                     >
                       {p.nombre}
                     </button>
@@ -408,15 +471,16 @@ export default function PedidoPorProveedor({
             <p className="sm:col-span-3 text-sm font-medium text-neutral-800">
               Lo que va impreso en la orden de compra
             </p>
-            <Campo nombre="expectedDate" etiqueta="Entrega para" tipo="date" porOmision={hoy} />
+            <Campo nombre="expectedDate" etiqueta="Entrega para" tipo="date" porOmision={manana} />
             <Campo nombre="shippingMethod" etiqueta="Forma de entrega" porOmision={valoresPorOmision.embarque} ejemplo="Entregar en domicilio" />
             <Campo nombre="paymentTerms" etiqueta="Forma de pago" porOmision={valoresPorOmision.formaDePago} ejemplo="Credito" />
             <Campo nombre="deliverToName" etiqueta="Entregar a" porOmision={valoresPorOmision.entregarA} ejemplo="Nombre de quien recibe" />
             <Campo nombre="deliveryWindow" etiqueta="Horario" porOmision={valoresPorOmision.horario} ejemplo="Entrega en horario de 1 a 2 pm" />
             <Campo nombre="comment" etiqueta="Notas y comentarios" ejemplo="Manda la factura el mismo dia" />
             <p className="sm:col-span-3 text-xs text-neutral-500">
-              Lo que dejes en blanco no se imprime. Los valores fijos de tu sucursal (domicilio,
-              razon social, RFC) salen de Configuracion &gt; Datos fiscales.
+              Lo que dejes en blanco no se imprime. Lo que ya viene lleno sale de Configuracion
+              &gt; Orden de compra, y el bloque FACTURAR A (razon social, RFC y domicilio fiscal)
+              de Configuracion &gt; Datos fiscales.
             </p>
           </div>
 
