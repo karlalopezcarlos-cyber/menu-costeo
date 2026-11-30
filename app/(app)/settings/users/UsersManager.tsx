@@ -9,6 +9,7 @@ import type { Panel, UserPermission } from "@/generated/prisma/client";
 export type UserRow = {
   id: string;
   email: string;
+  username: string | null;
   name: string | null;
   firstName: string | null;
   lastName: string | null;
@@ -46,6 +47,7 @@ export default function UsersManager({
             <tr>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Nombre</th>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Correo</th>
+              <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Usuario</th>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Rol</th>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Sucursal</th>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Paneles</th>
@@ -58,6 +60,7 @@ export default function UsersManager({
               <tr key={u.id} className="border-t border-neutral-100 transition-colors hover:bg-neutral-50">
                 <td className="px-4 py-3">{u.name ?? "-"}</td>
                 <td className="px-4 py-3 text-neutral-500">{u.email}</td>
+                <td className="px-4 py-3 text-neutral-500">{u.username ?? "—"}</td>
                 <td className="px-4 py-3 text-neutral-500">{u.role === "OWNER" ? "Dueno" : "Staff"}</td>
                 <td className="px-4 py-3 text-neutral-500">
                   {u.role === "OWNER" ? "Todas" : u.sucursalNames.length > 0 ? u.sucursalNames.join(", ") : "-"}
@@ -83,6 +86,7 @@ export default function UsersManager({
                           setEditing({
                             id: u.id,
                             email: u.email,
+                            username: u.username,
                             name: u.name,
                             firstName: u.firstName,
                             lastName: u.lastName,

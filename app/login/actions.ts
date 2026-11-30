@@ -9,14 +9,14 @@ export async function authenticate(
 ): Promise<{ error?: string }> {
   try {
     await signIn("credentials", {
-      email: formData.get("email"),
+      identifier: formData.get("identifier"),
       password: formData.get("password"),
       redirectTo: "/",
     });
     return {};
   } catch (error) {
     if (error instanceof AuthError) {
-      return { error: "Correo o contrasena incorrectos." };
+      return { error: "Datos incorrectos. Revisa tu correo o usuario y tu contrasena." };
     }
     throw error;
   }

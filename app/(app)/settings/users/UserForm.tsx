@@ -8,6 +8,7 @@ import type { Panel, UserPermission } from "@/generated/prisma/client";
 export type EditableUser = {
   id: string;
   email: string;
+  username: string | null;
   name: string | null;
   firstName: string | null;
   lastName: string | null;
@@ -93,8 +94,13 @@ export default function UserForm({
         El nombre y los apellidos son los que firman las bitacoras: con ellos se sabe quien
         capturo una venta o corrigio un conteo. No pongas apodos ni claves de acceso.
       </p>
+      <p className="-mt-2 text-xs text-neutral-500">
+        El <strong className="font-medium">usuario</strong> es para entrar sin teclear el correo,
+        util en la tablet de la cocina. Puede entrar con cualquiera de los dos y la contrasena es
+        la misma. Si lo dejas en blanco, entra solo con su correo.
+      </p>
 
-      <div className="grid grid-cols-4 gap-3">
+      <div className="grid grid-cols-5 gap-3">
         <div className="space-y-1">
           <label htmlFor="firstName" className="text-xs font-medium text-neutral-700">
             Nombre(s)
@@ -131,6 +137,21 @@ export default function UserForm({
             type="email"
             required
             defaultValue={editing?.email ?? ""}
+            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="username" className="text-xs font-medium text-neutral-700">
+            Usuario (opcional)
+          </label>
+          <input
+            id="username"
+            name="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="gera"
+            defaultValue={editing?.username ?? ""}
             className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
           />
         </div>

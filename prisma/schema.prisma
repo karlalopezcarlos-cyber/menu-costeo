@@ -382,6 +382,10 @@ model Sucursal {
 model User {
   id             String           @id @default(cuid())
   email          String           @unique
+  /// Nombre corto para entrar sin teclear el correo. Opcional: quien no tenga uno sigue
+  /// entrando con su correo. Se guarda en minusculas y nunca lleva arroba, para que no pueda
+  /// confundirse con el correo de otra persona al momento de buscar quien esta entrando.
+  username       String?          @unique
   hashedPassword String
   /// Nombre para mostrar. Se arma con nombre + apellidos y es lo que leen las bitacoras:
   /// antes era un campo libre y opcional, y terminaba con apodos o claves de acceso.

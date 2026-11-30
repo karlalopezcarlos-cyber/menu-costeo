@@ -2,6 +2,7 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import { esCorreo } from "@/lib/usuario-de-acceso";
 import type { Panel, Role, UserPermission } from "@/generated/prisma/client";
 
 declare module "next-auth" {
@@ -33,6 +34,41 @@ declare module "@auth/core/jwt" {
   }
 }
 
+const CON_SUCURSALES = { sucursales: { select: { sucursalId: true } } } as const;
+
+/**
+ * Encuentra a quien esta entrando, por correo o por nombre de usuario.
+ *
+ * La arroba decide cual de los dos es: un usuario nunca la lleva (ver lib/usuario-de-acceso),
+ * asi que no hay forma de que lo que alguien teclee apunte a dos cuentas distintas.
+ *
+ * Para el correo se busca primero exacto y solo despues ignorando mayusculas. Suena redundante
+ * --hoy todos se guardan en minusculas-- pero si quedara alguno viejo con mayusculas, el
+ * exacto lo sigue encontrando igual que antes y el segundo intento no le quita su cuenta a
+ * nadie: lo unico que agrega es que ya no importe como traigas el teclado del telefono.
+ */
+async function buscarQuienEntra(identificador: string) {
+  if (!identificador) return null;
+
+  if (!esCorreo(identificador)) {
+    return prisma.user.findUnique({
+      where: { username: identificador.toLowerCase() },
+      include: CON_SUCURSALES,
+    });
+  }
+
+  const exacto = await prisma.user.findUnique({
+    where: { email: identificador },
+    include: CON_SUCURSALES,
+  });
+  if (exacto) return exacto;
+
+  return prisma.user.findFirst({
+    where: { email: { equals: identificador, mode: "insensitive" } },
+    include: CON_SUCURSALES,
+  });
+}
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,
   session: { strategy: "jwt" },
@@ -40,18 +76,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
     Credentials({
       credentials: {
-        email: { label: "Correo", type: "email" },
+        identifier: { label: "Correo o usuario", type: "text" },
         password: { label: "Contrasena", type: "password" },
       },
       async authorize(credentials) {
-        const email = credentials?.email;
+        const identifier = credentials?.identifier;
         const password = credentials?.password;
-        if (typeof email !== "string" || typeof password !== "string") return null;
+        if (typeof identifier !== "string" || typeof password !== "string") return null;
 
-        const user = await prisma.user.findUnique({
-          where: { email },
-          include: { sucursales: { select: { sucursalId: true } } },
-        });
+        const user = await buscarQuienEntra(identifier.trim());
         if (!user || !user.isActive) return null;
 
         if (user.organizationId) {

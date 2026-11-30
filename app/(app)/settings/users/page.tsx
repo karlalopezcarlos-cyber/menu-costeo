@@ -3,6 +3,7 @@ import { requireOrgSession } from "@/lib/tenant";
 import SettingsNav from "../SettingsNav";
 import OrgNameForm from "./OrgNameForm";
 import OrgLogoForm from "./OrgLogoForm";
+import MiUsuarioForm from "./MiUsuarioForm";
 import UsersManager, { type UserRow } from "./UsersManager";
 
 export default async function UsersPage() {
@@ -24,9 +25,12 @@ export default async function UsersPage() {
 
   if (!organization) return null;
 
+  const yo = users.find((u) => u.id === user.id);
+
   const rows: UserRow[] = users.map((u) => ({
     id: u.id,
     email: u.email,
+    username: u.username,
     name: u.name,
     firstName: u.firstName,
     lastName: u.lastName,
@@ -55,6 +59,7 @@ export default async function UsersPage() {
         </p>
       ) : (
         <>
+          <MiUsuarioForm email={yo?.email ?? ""} username={yo?.username ?? null} />
           <OrgNameForm name={organization.name} />
           <OrgLogoForm hasLogo={!!organization.logo} updatedAt={organization.updatedAt.getTime()} />
           <UsersManager users={rows} sucursales={sucursales} />

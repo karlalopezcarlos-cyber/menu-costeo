@@ -6,6 +6,7 @@ import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/tenant";
 import { PANEL_DEFS, PERMISSION_DEFS } from "@/lib/permissions";
+import { normalizarUsuario } from "@/lib/usuario-de-acceso";
 import type { Panel, UserPermission } from "@/generated/prisma/client";
 
 const ALLOWED_LOGO_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -128,6 +129,27 @@ function parseNombrePersona(formData: FormData): {
   return { firstName, lastName, name: `${firstName} ${lastName}` };
 }
 
+/**
+ * El usuario para entrar, ya validado y libre.
+ *
+ * La revision de "ya existe" es una comodidad para dar un mensaje claro: quien de verdad lo
+ * impide es el indice unico de la base, que no se puede ganar por carrera.
+ */
+async function resolverUsuario(formData: FormData, propioId?: string): Promise<string | null> {
+  const revisado = normalizarUsuario(formData.get("username"));
+  if (!revisado.ok) throw new Error(revisado.error);
+  if (!revisado.username) return null;
+
+  const ocupado = await prisma.user.findUnique({
+    where: { username: revisado.username },
+    select: { id: true },
+  });
+  if (ocupado && ocupado.id !== propioId) {
+    throw new Error(`El usuario "${revisado.username}" ya lo tiene alguien mas.`);
+  }
+  return revisado.username;
+}
+
 export async function createUser(
   _prevState: { error?: string } | undefined,
   formData: FormData,
@@ -151,11 +173,17 @@ export async function createUser(
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) throw new Error("Ya existe un usuario con ese correo.");
 
+    const username = await resolverUsuario(formData);
+    if (username && username === password.toLowerCase()) {
+      throw new Error("El usuario no puede ser la contrasena.");
+    }
+
     const hashedPassword = await bcrypt.hash(password, 10);
 
     await prisma.user.create({
       data: {
         email,
+        username,
         name: persona.name,
         firstName: persona.firstName,
         lastName: persona.lastName,
@@ -210,11 +238,17 @@ export async function updateUser(
       throw new Error("El nombre no puede ser la contrasena: ese texto se muestra en las bitacoras.");
     }
 
+    const username = await resolverUsuario(formData, target.id);
+    if (password && username && username === password.toLowerCase()) {
+      throw new Error("El usuario no puede ser la contrasena.");
+    }
+
     await prisma.$transaction([
       prisma.user.update({
         where: { id: target.id },
         data: {
           email,
+          username,
           name: persona.name,
           firstName: persona.firstName,
           lastName: persona.lastName,
@@ -248,4 +282,28 @@ export async function toggleUserActive(userId: string, isActive: boolean): Promi
   await prisma.user.update({ where: { id: target.id }, data: { isActive } });
 
   revalidatePath("/settings/users");
+}
+
+/**
+ * El usuario con el que entra la duena de la cuenta.
+ *
+ * Va aparte porque updateUser se niega a tocar al OWNER a proposito —ahi se editan paneles y
+ * permisos, y el dueno los tiene todos—, pero es justamente quien mas teclea su correo. Esto
+ * solo cambia el de quien esta firmado, y nada mas eso.
+ */
+export async function actualizarMiUsuario(
+  _prevState: { error?: string; ok?: boolean } | undefined,
+  formData: FormData,
+): Promise<{ error?: string; ok?: boolean }> {
+  try {
+    const user = await requireOwner();
+    const username = await resolverUsuario(formData, user.id);
+
+    await prisma.user.update({ where: { id: user.id }, data: { username } });
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo guardar tu usuario." };
+  }
+
+  revalidatePath("/settings/users");
+  return { ok: true };
 }

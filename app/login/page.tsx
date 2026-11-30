@@ -45,17 +45,24 @@ export default function LoginPage() {
         >
           <div className="space-y-1.5">
             <label
-              htmlFor="email"
+              htmlFor="identifier"
               className="text-xs font-medium uppercase tracking-wider text-neutral-400"
             >
-              Correo
+              Correo o usuario
             </label>
+            {/* type="text" y no "email": el navegador rechazaria "gera" por no traer arroba.
+                autoCapitalize y autoCorrect apagados porque en el telefono convierten "gera"
+                en "Gera" y el usuario deja de coincidir. */}
             <input
-              id="email"
-              name="email"
-              type="email"
+              id="identifier"
+              name="identifier"
+              type="text"
               required
-              autoComplete="email"
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="gera  o  gera@correo.com"
               className="w-full rounded-lg border border-white/10 bg-neutral-900/80 px-3.5 py-2.5 text-sm text-neutral-100 outline-none transition-colors placeholder:text-neutral-600 focus:border-neutral-500 focus:ring-1 focus:ring-neutral-600"
             />
           </div>
