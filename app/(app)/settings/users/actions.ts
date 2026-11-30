@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/tenant";
 import { PANEL_DEFS, PERMISSION_DEFS } from "@/lib/permissions";
 import { normalizarUsuario } from "@/lib/usuario-de-acceso";
+import { revisarContrasenaNueva } from "@/lib/contrasena";
 import type { Panel, UserPermission } from "@/generated/prisma/client";
 
 const ALLOWED_LOGO_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -150,6 +151,26 @@ async function resolverUsuario(formData: FormData, propioId?: string): Promise<s
   return revisado.username;
 }
 
+/**
+ * La contrasena nueva del formulario, ya hasheada y lista para guardar.
+ *
+ * Las reglas estan en lib/contrasena para que sean las mismas en los cuatro caminos por los que
+ * se puede cambiar una. Aqui solo se traduce el resultado a la excepcion que atrapan las
+ * acciones, y se hashea.
+ */
+async function hashDeContrasenaNueva(
+  formData: FormData,
+  prohibidas: (string | null | undefined)[],
+): Promise<string> {
+  const revisada = revisarContrasenaNueva(
+    formData.get("password"),
+    formData.get("passwordConfirm"),
+    prohibidas,
+  );
+  if (!revisada.ok) throw new Error(revisada.error);
+  return bcrypt.hash(revisada.contrasena, 10);
+}
+
 export async function createUser(
   _prevState: { error?: string } | undefined,
   formData: FormData,
@@ -159,26 +180,23 @@ export async function createUser(
 
     const email = String(formData.get("email") ?? "").trim().toLowerCase();
     const persona = parseNombrePersona(formData);
-    const password = String(formData.get("password") ?? "");
     const allowedPanels = parseAllowedPanels(formData);
     const permissions = parsePermissions(formData);
     const sucursalIds = await resolveSucursalIds(user.organizationId, formData);
 
     if (!email) throw new Error("El correo es obligatorio.");
-    if (password.length < 8) throw new Error("La contrasena debe tener al menos 8 caracteres.");
-    if (persona.name.toLowerCase() === password.toLowerCase()) {
-      throw new Error("El nombre no puede ser la contrasena: ese texto se muestra en las bitacoras.");
-    }
 
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) throw new Error("Ya existe un usuario con ese correo.");
 
     const username = await resolverUsuario(formData);
-    if (username && username === password.toLowerCase()) {
-      throw new Error("El usuario no puede ser la contrasena.");
-    }
-
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const hashedPassword = await hashDeContrasenaNueva(formData, [
+      persona.name,
+      persona.firstName,
+      persona.lastName,
+      email,
+      username,
+    ]);
 
     await prisma.user.create({
       data: {
@@ -219,7 +237,6 @@ export async function updateUser(
 
     const email = String(formData.get("email") ?? "").trim().toLowerCase();
     const persona = parseNombrePersona(formData);
-    const password = String(formData.get("password") ?? "");
     const allowedPanels = parseAllowedPanels(formData);
     const permissions = parsePermissions(formData);
     const sucursalIds = await resolveSucursalIds(user.organizationId, formData);
@@ -231,17 +248,7 @@ export async function updateUser(
       if (existing) throw new Error("Ya existe un usuario con ese correo.");
     }
 
-    if (password && password.length < 8) {
-      throw new Error("La contrasena debe tener al menos 8 caracteres.");
-    }
-    if (password && persona.name.toLowerCase() === password.toLowerCase()) {
-      throw new Error("El nombre no puede ser la contrasena: ese texto se muestra en las bitacoras.");
-    }
-
     const username = await resolverUsuario(formData, target.id);
-    if (password && username && username === password.toLowerCase()) {
-      throw new Error("El usuario no puede ser la contrasena.");
-    }
 
     await prisma.$transaction([
       prisma.user.update({
@@ -254,7 +261,6 @@ export async function updateUser(
           lastName: persona.lastName,
           allowedPanels,
           permissions,
-          ...(password ? { hashedPassword: await bcrypt.hash(password, 10) } : {}),
         },
       }),
       prisma.userSucursal.deleteMany({ where: { userId: target.id } }),
@@ -285,23 +291,130 @@ export async function toggleUserActive(userId: string, isActive: boolean): Promi
 }
 
 /**
- * El usuario con el que entra la duena de la cuenta.
+ * Le pone una contrasena nueva a alguien del equipo.
  *
- * Va aparte porque updateUser se niega a tocar al OWNER a proposito —ahi se editan paneles y
- * permisos, y el dueno los tiene todos—, pero es justamente quien mas teclea su correo. Esto
- * solo cambia el de quien esta firmado, y nada mas eso.
+ * No pide la contrasena anterior, y es a proposito: el caso real es "a Gera se le olvido y no
+ * puede entrar", y nadie —ni la duena ni la base— puede leer la que tenia. Quien resetea ya es
+ * la duena de la cuenta, que de todos modos puede desactivar a esa persona de un clic.
+ *
+ * Se niega sobre el OWNER por la misma razon que updateUser: el dueno cambia su propia
+ * contrasena en su seccion, tecleando la actual.
  */
-export async function actualizarMiUsuario(
+export async function cambiarContrasenaDeUsuario(
+  userId: string,
   _prevState: { error?: string; ok?: boolean } | undefined,
   formData: FormData,
 ): Promise<{ error?: string; ok?: boolean }> {
   try {
     const user = await requireOwner();
+
+    const target = await prisma.user.findFirst({
+      where: { id: userId, organizationId: user.organizationId },
+      select: { id: true, role: true, name: true, email: true, username: true },
+    });
+    if (!target) throw new Error("Usuario no encontrado.");
+    if (target.role === "OWNER") {
+      throw new Error("La contrasena del dueno se cambia en la seccion “Tu cuenta”.");
+    }
+
+    const hashedPassword = await hashDeContrasenaNueva(formData, [
+      target.name,
+      target.email,
+      target.username,
+    ]);
+
+    await prisma.user.update({ where: { id: target.id }, data: { hashedPassword } });
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "No se pudo cambiar la contrasena.",
+    };
+  }
+
+  revalidatePath("/settings/users");
+  return { ok: true };
+}
+
+/**
+ * Los datos de la duena de la cuenta: su nombre, su correo y su usuario.
+ *
+ * Va aparte porque updateUser se niega a tocar al OWNER a proposito —ahi se reparten paneles y
+ * permisos, y el dueno los tiene todos—, pero sigue siendo una persona que se cambia el apellido
+ * o el correo. Esto solo toca el renglon de quien esta firmado, nada mas.
+ */
+export async function actualizarMiCuenta(
+  _prevState: { error?: string; ok?: boolean } | undefined,
+  formData: FormData,
+): Promise<{ error?: string; ok?: boolean }> {
+  try {
+    const user = await requireOwner();
+
+    const persona = parseNombrePersona(formData);
+    const email = String(formData.get("email") ?? "").trim().toLowerCase();
+    if (!email) throw new Error("El correo es obligatorio.");
+
+    const ocupado = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    if (ocupado && ocupado.id !== user.id) {
+      throw new Error("Ya existe un usuario con ese correo.");
+    }
+
     const username = await resolverUsuario(formData, user.id);
 
-    await prisma.user.update({ where: { id: user.id }, data: { username } });
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        email,
+        username,
+        name: persona.name,
+        firstName: persona.firstName,
+        lastName: persona.lastName,
+      },
+    });
   } catch (error) {
-    return { error: error instanceof Error ? error.message : "No se pudo guardar tu usuario." };
+    return { error: error instanceof Error ? error.message : "No se pudieron guardar tus datos." };
+  }
+
+  revalidatePath("/settings/users");
+  return { ok: true };
+}
+
+/**
+ * La duena cambia su propia contrasena.
+ *
+ * Aqui si se pide la actual, al contrario que al resetearle la contrasena a alguien del equipo.
+ * Son dos situaciones distintas: resetear es un acto de administracion sobre otra cuenta, y esto
+ * es la llave de la cuenta entera. Una sesion olvidada abierta en una tablet no deberia alcanzar
+ * para quedarse con el negocio.
+ */
+export async function cambiarMiContrasena(
+  _prevState: { error?: string; ok?: boolean } | undefined,
+  formData: FormData,
+): Promise<{ error?: string; ok?: boolean }> {
+  try {
+    const user = await requireOwner();
+
+    const yo = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { id: true, name: true, email: true, username: true, hashedPassword: true },
+    });
+    if (!yo) throw new Error("No se encontro tu usuario.");
+
+    const actual = String(formData.get("currentPassword") ?? "");
+    if (!actual) throw new Error("Captura tu contrasena actual.");
+    if (!(await bcrypt.compare(actual, yo.hashedPassword))) {
+      throw new Error("Tu contrasena actual no es correcta.");
+    }
+
+    const hashedPassword = await hashDeContrasenaNueva(formData, [
+      yo.name,
+      yo.email,
+      yo.username,
+    ]);
+
+    await prisma.user.update({ where: { id: yo.id }, data: { hashedPassword } });
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "No se pudo cambiar tu contrasena.",
+    };
   }
 
   revalidatePath("/settings/users");

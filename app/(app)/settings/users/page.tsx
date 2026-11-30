@@ -3,7 +3,7 @@ import { requireOrgSession } from "@/lib/tenant";
 import SettingsNav from "../SettingsNav";
 import OrgNameForm from "./OrgNameForm";
 import OrgLogoForm from "./OrgLogoForm";
-import MiUsuarioForm from "./MiUsuarioForm";
+import MiCuentaForm from "./MiCuentaForm";
 import UsersManager, { type UserRow } from "./UsersManager";
 
 export default async function UsersPage() {
@@ -26,6 +26,18 @@ export default async function UsersPage() {
   if (!organization) return null;
 
   const yo = users.find((u) => u.id === user.id);
+
+  // Las cuentas creadas antes solo guardaron el nombre completo en un campo: se parte en dos
+  // para prellenar, y quien edite lo acomoda si quedo chueco.
+  const miNombre = (() => {
+    if (yo?.firstName || yo?.lastName) {
+      return { firstName: yo.firstName ?? "", lastName: yo.lastName ?? "" };
+    }
+    const partes = (yo?.name ?? "").trim().split(/\s+/).filter(Boolean);
+    if (partes.length === 0) return { firstName: "", lastName: "" };
+    if (partes.length === 1) return { firstName: partes[0], lastName: "" };
+    return { firstName: partes[0], lastName: partes.slice(1).join(" ") };
+  })();
 
   const rows: UserRow[] = users.map((u) => ({
     id: u.id,
@@ -59,7 +71,12 @@ export default async function UsersPage() {
         </p>
       ) : (
         <>
-          <MiUsuarioForm email={yo?.email ?? ""} username={yo?.username ?? null} />
+          <MiCuentaForm
+            email={yo?.email ?? ""}
+            username={yo?.username ?? null}
+            firstName={miNombre.firstName}
+            lastName={miNombre.lastName}
+          />
           <OrgNameForm name={organization.name} />
           <OrgLogoForm hasLogo={!!organization.logo} updatedAt={organization.updatedAt.getTime()} />
           <UsersManager users={rows} sucursales={sucursales} />

@@ -99,8 +99,14 @@ export default function UserForm({
         util en la tablet de la cocina. Puede entrar con cualquiera de los dos y la contrasena es
         la misma. Si lo dejas en blanco, entra solo con su correo.
       </p>
+      {editing && (
+        <p className="-mt-2 text-xs text-neutral-500">
+          La contrasena no se edita aqui: cada renglon de la tabla tiene su boton{" "}
+          <strong className="font-medium">Contrasena</strong>.
+        </p>
+      )}
 
-      <div className="grid grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="space-y-1">
           <label htmlFor="firstName" className="text-xs font-medium text-neutral-700">
             Nombre(s)
@@ -155,20 +161,44 @@ export default function UserForm({
             className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
           />
         </div>
-        <div className="space-y-1">
-          <label htmlFor="password" className="text-xs font-medium text-neutral-700">
-            {editing ? "Nueva contrasena (opcional)" : "Contrasena"}
-          </label>
-          <input
-            id="password"
-            name="password"
-            type="password"
-            required={!editing}
-            placeholder={editing ? "Dejar en blanco para no cambiar" : ""}
-            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-          />
-        </div>
       </div>
+
+      {!editing && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="space-y-1">
+            <label htmlFor="password" className="text-xs font-medium text-neutral-700">
+              Contrasena
+            </label>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              required
+              autoComplete="new-password"
+              minLength={8}
+              className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="passwordConfirm" className="text-xs font-medium text-neutral-700">
+              Repitela
+            </label>
+            <input
+              id="passwordConfirm"
+              name="passwordConfirm"
+              type="password"
+              required
+              autoComplete="new-password"
+              minLength={8}
+              className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
+            />
+          </div>
+          <p className="col-span-2 self-end text-xs text-neutral-400">
+            Minimo 8 caracteres. Se pide dos veces porque no la vas a teclear tu: si queda un
+            dedazo, esa persona no puede entrar y no hay forma de leer la que quedo guardada.
+          </p>
+        </div>
+      )}
 
       <div className="space-y-2">
         <p className="text-xs font-medium text-neutral-700">Sucursales a las que tiene acceso</p>
