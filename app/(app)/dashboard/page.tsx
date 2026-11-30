@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
-import { requireSucursalContext } from "@/lib/tenant";
+import { requirePanelContext } from "@/lib/tenant";
 import { hasPermission } from "@/lib/permissions";
 import {
   computeIncomeStatement,
@@ -135,7 +135,10 @@ export default async function DashboardPage({
   searchParams: Promise<{ initial?: string; final?: string; iva?: string }>;
 }) {
   const params = await searchParams;
-  const user = await requireSucursalContext();
+  // No basta el middleware: lee la cookie sin releer la base, asi que en el primer request
+  // despues de quitarle el Panel a alguien todavia lo dejaria pasar. Aqui estan los numeros
+  // del negocio, asi que se revisa tambien del lado del servidor.
+  const user = await requirePanelContext("DASHBOARD");
 
   const counts = await prisma.inventoryCount.findMany({
     where: { sucursalId: user.sucursalId },

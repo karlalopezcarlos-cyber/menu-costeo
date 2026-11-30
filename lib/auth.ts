@@ -31,8 +31,23 @@ declare module "@auth/core/jwt" {
     allowedPanels: Panel[];
     permissions: UserPermission[];
     sucursalIds: string[];
+    /// Cuando se releyeron estos permisos de la base (ver el callback jwt).
+    refrescado?: number;
   }
 }
+
+/**
+ * Cada cuanto se vuelven a leer de la base los permisos de quien ya esta dentro.
+ *
+ * Sin esto, lo que manda es lo que se firmo el dia que esa persona entro, y el token dura
+ * semanas: quitarle un panel no surtiria efecto hasta que cerrara sesion. Para un panel
+ * cualquiera seria molesto; para el Panel de inicio, donde esta el Estado de Resultados, seria
+ * que "ya no lo ve" en realidad significara "lo sigue viendo un mes".
+ *
+ * Un minuto es el trato: a lo mucho una consulta por minuto por persona, y a lo mucho un minuto
+ * de retraso entre que le quitas un acceso y que de verdad lo pierde.
+ */
+const CADA_CUANTO_SE_RELEEN_PERMISOS = 60_000;
 
 const CON_SUCURSALES = { sucursales: { select: { sucursalId: true } } } as const;
 
@@ -117,7 +132,42 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.allowedPanels = (user as { allowedPanels: Panel[] }).allowedPanels;
         token.permissions = (user as { permissions: UserPermission[] }).permissions;
         token.sucursalIds = (user as { sucursalIds: string[] }).sucursalIds;
+        token.refrescado = Date.now();
+        return token;
       }
+
+      // Ya estaba dentro: cada tanto se releen sus permisos, porque los del token son los del dia
+      // que entro. Ver CADA_CUANTO_SE_RELEEN_PERMISOS.
+      if (!token.userId) return token;
+      if (Date.now() - (token.refrescado ?? 0) < CADA_CUANTO_SE_RELEEN_PERMISOS) return token;
+
+      const vigente = await prisma.user.findUnique({
+        where: { id: token.userId },
+        select: {
+          role: true,
+          isActive: true,
+          organizationId: true,
+          allowedPanels: true,
+          permissions: true,
+          sucursales: { select: { sucursalId: true } },
+        },
+      });
+      token.refrescado = Date.now();
+
+      // Si la cuenta se borro o se desactivo, se queda sin accesos de inmediato en vez de seguir
+      // andando con el token viejo hasta que caduque.
+      if (!vigente || !vigente.isActive) {
+        token.allowedPanels = [];
+        token.permissions = [];
+        token.sucursalIds = [];
+        return token;
+      }
+
+      token.role = vigente.role;
+      token.organizationId = vigente.organizationId;
+      token.allowedPanels = vigente.allowedPanels;
+      token.permissions = vigente.permissions;
+      token.sucursalIds = vigente.sucursales.map((s) => s.sucursalId);
       return token;
     },
     async session({ session, token }) {

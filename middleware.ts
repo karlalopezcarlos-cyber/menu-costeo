@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
-import { panelForPath, hasPanelAccess } from "@/lib/permissions";
+import { panelForPath, hasPanelAccess, panelDeInicio } from "@/lib/permissions";
 import type { Panel } from "@/generated/prisma/client";
 
 export default async function middleware(req: NextRequest) {
@@ -16,7 +16,11 @@ export default async function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
-  return NextResponse.redirect(new URL("/dashboard", req.url));
+  // No se rebota al Panel: desde que el Panel se puede quitar, mandar ahi a quien no lo tiene
+  // seria un ciclo cerrado. Se manda al primero que si tenga —que por construccion nunca es uno
+  // que se le vaya a negar— y si no tiene ninguno, a la raiz, que es la unica pantalla que se lo
+  // explica en vez de volverlo a rebotar.
+  return NextResponse.redirect(new URL(panelDeInicio(role, allowedPanels) ?? "/", req.url));
 }
 
 export const config = {

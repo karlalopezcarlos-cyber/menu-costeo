@@ -15,6 +15,7 @@ import {
   administraUsuarios,
   hasPanelAccess,
   hasPermission,
+  panelDeInicio,
 } from "@/lib/permissions";
 
 let mal = 0;
@@ -53,7 +54,26 @@ console.error("\n=== El encargado entra a un panel que nadie le marco ===");
 esperado("MANAGER + COMPRAS sin marcar", hasPanelAccess("MANAGER", [], "PURCHASES"), true);
 esperado("STAFF   + COMPRAS sin marcar", hasPanelAccess("STAFF", [], "PURCHASES"), false);
 esperado("STAFF   + COMPRAS marcado   ", hasPanelAccess("STAFF", ["PURCHASES"], "PURCHASES"), true);
-esperado("STAFF   + Inicio siempre    ", hasPanelAccess("STAFF", [], "DASHBOARD"), true);
+
+console.error("\n=== El Panel de inicio se otorga como cualquier otro ===");
+// Esta es la parte que antes estaba forzada a true para todos. Ahi vive el Estado de Resultados.
+esperado("STAFF   sin Panel marcado   ", hasPanelAccess("STAFF", [], "DASHBOARD"), false);
+esperado("STAFF   con Panel marcado   ", hasPanelAccess("STAFF", ["DASHBOARD"], "DASHBOARD"), true);
+esperado("STAFF   con otros, sin Panel", hasPanelAccess("STAFF", ["WASTE"], "DASHBOARD"), false);
+esperado("MANAGER siempre ve el Panel ", hasPanelAccess("MANAGER", [], "DASHBOARD"), true);
+esperado("OWNER   siempre ve el Panel ", hasPanelAccess("OWNER", [], "DASHBOARD"), true);
+
+console.error("\n=== Donde aterriza cada quien (que nadie quede en un ciclo) ===");
+// Si esto devolviera /dashboard para quien no tiene Panel, el middleware lo mandaria al Panel,
+// el Panel lo rebotaria, y esa persona no podria usar la app. Es el ciclo que hay que evitar.
+esperado("OWNER                 ", panelDeInicio("OWNER", []), "/dashboard");
+esperado("MANAGER               ", panelDeInicio("MANAGER", []), "/dashboard");
+esperado("STAFF con Panel       ", panelDeInicio("STAFF", ["DASHBOARD"]), "/dashboard");
+esperado("STAFF sin Panel       ", panelDeInicio("STAFF", ["WASTE"]), "/waste");
+esperado("STAFF solo compras    ", panelDeInicio("STAFF", ["PURCHASES"]), "/purchases");
+// Con varios, cae en el primero del menu, no en el primero que le marcaron.
+esperado("STAFF compras+mermas  ", panelDeInicio("STAFF", ["PURCHASES", "WASTE"]), "/waste");
+esperado("STAFF sin nada        ", panelDeInicio("STAFF", []), null);
 
 console.error("\n=== Permisos finos ===");
 esperado("MANAGER exporta sin otorgar", hasPermission("MANAGER", [], "EXPORT_INCOME_STATEMENT"), true);

@@ -22,7 +22,9 @@ export type EditableUser = {
 
 const initialState: { error?: string } = {};
 
-const TOGGLEABLE_PANELS = PANEL_DEFS.filter((p) => p.key !== "DASHBOARD");
+// El Panel de inicio entra en la lista como cualquier otro: ahi vive el Estado de
+// Resultados, asi que poder quitarlo es justo lo que hacia falta.
+const TOGGLEABLE_PANELS = PANEL_DEFS;
 
 export default function UserForm({
   editing,
@@ -304,7 +306,10 @@ export default function UserForm({
           ))}
         </div>
         <p className="text-xs text-neutral-400">
-          &quot;Panel&quot; (inicio) siempre esta disponible, no hace falta marcarlo.
+          Sin marcar ninguno, esa persona entra pero no ve nada. Ojo con{" "}
+          <strong className="font-medium">Panel</strong>: ahi esta el Estado de Resultados, o sea
+          las ventas y la utilidad del negocio. Si no lo marcas, entra directo a la primera
+          pantalla que si tenga.
         </p>
       </div>
 

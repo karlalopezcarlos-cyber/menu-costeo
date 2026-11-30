@@ -130,7 +130,7 @@ export default function UsersManager({
                     {u.role !== "STAFF"
                       ? "Todos"
                       : u.allowedPanels.length === 0
-                        ? "Ninguno (solo Panel)"
+                        ? "Ninguno: no ve nada"
                         : u.allowedPanels.map((p) => PANEL_LABELS.get(p) ?? p).join(", ")}
                   </td>
                   <td className="px-4 py-3">

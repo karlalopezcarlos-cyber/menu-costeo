@@ -76,11 +76,32 @@ export function administraUsuarios(role: string): boolean {
   return role === "OWNER" || role === "SUPERADMIN" || role === "MANAGER";
 }
 
-/** El Panel de Inicio/Dashboard siempre es visible; el resto depende de allowedPanels para STAFF. */
+/**
+ * Si esta persona puede ver ese panel.
+ *
+ * El Panel de inicio (DASHBOARD) se otorga como cualquier otro. Antes estaba forzado a visible
+ * para todos, y no debia: ahi vive el Estado de Resultados, o sea las ventas y la utilidad del
+ * negocio. Quien captura mermas no tiene por que verlas.
+ */
 export function hasPanelAccess(role: string, allowedPanels: Panel[], panel: Panel): boolean {
   if (tieneTodosLosPaneles(role)) return true;
-  if (panel === "DASHBOARD") return true;
   return allowedPanels.includes(panel);
+}
+
+/**
+ * A donde mandar a alguien al entrar, o cuando toca una pantalla que no le corresponde.
+ *
+ * Antes era siempre /dashboard, porque el Panel no se le podia quitar a nadie. Ahora que si, un
+ * destino fijo seria un ciclo cerrado: a quien no tiene Panel se le mandaria al Panel, que lo
+ * volveria a rebotar al Panel. Se devuelve el primero que SI tiene, en el orden del menu, para
+ * que aterrice en lo que usa todos los dias.
+ *
+ * Devuelve null cuando no tiene ninguno. Eso no es un error del sistema sino un usuario al que
+ * no se le ha marcado nada todavia, y se le dice con todas sus letras en vez de rebotarlo.
+ */
+export function panelDeInicio(role: string, allowedPanels: Panel[]): string | null {
+  const primero = PANEL_DEFS.find((p) => hasPanelAccess(role, allowedPanels, p.key));
+  return primero?.href ?? null;
 }
 
 /** Lo que se puede otorgar a un STAFF, con el texto que lee quien administra usuarios. */

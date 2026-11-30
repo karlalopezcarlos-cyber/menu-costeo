@@ -2,8 +2,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { veTodasLasSucursales } from "@/lib/permissions";
-import type { Role } from "@/generated/prisma/client";
+import { veTodasLasSucursales, hasPanelAccess, panelDeInicio } from "@/lib/permissions";
+import type { Panel, Role } from "@/generated/prisma/client";
 
 /** Exige una sesion con organizacion (OWNER o STAFF); redirige a /login si no hay sesion valida. */
 export async function requireOrgSession() {
@@ -80,6 +80,22 @@ export async function requireSucursalContext() {
   if (!central) throw new Error("La organizacion no tiene una sucursal central configurada.");
 
   return { ...user, sucursalId: central.id };
+}
+
+/**
+ * Exige que quien entra tenga ese panel, ya con la sucursal resuelta.
+ *
+ * El middleware ya filtra por panel, pero lee la cookie tal cual, sin releer la base: en el
+ * primer request despues de quitarle un acceso a alguien todavia trae el token viejo. Este es el
+ * candado que no se puede saltar, y por eso el Panel de inicio —donde esta el Estado de
+ * Resultados— lo usa.
+ */
+export async function requirePanelContext(panel: Panel) {
+  const user = await requireSucursalContext();
+  if (!hasPanelAccess(user.role, user.allowedPanels, panel)) {
+    redirect(panelDeInicio(user.role, user.allowedPanels) ?? "/");
+  }
+  return user;
 }
 
 /** Exige una sesion con uno de los roles indicados; redirige a /login si no cumple. */

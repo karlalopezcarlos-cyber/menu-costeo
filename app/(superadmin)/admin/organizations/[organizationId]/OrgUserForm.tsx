@@ -16,7 +16,9 @@ export type EditableOrgUser = {
 
 const initialState: { error?: string } = {};
 
-const TOGGLEABLE_PANELS = PANEL_DEFS.filter((p) => p.key !== "DASHBOARD");
+// El Panel de inicio entra en la lista como cualquier otro: ahi vive el Estado de
+// Resultados, asi que poder quitarlo es justo lo que hacia falta.
+const TOGGLEABLE_PANELS = PANEL_DEFS;
 
 export default function OrgUserForm({
   organizationId,
