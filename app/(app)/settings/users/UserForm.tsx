@@ -156,7 +156,7 @@ export default function UserForm({
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            placeholder="gera"
+            placeholder="nombre.corto"
             defaultValue={editing?.username ?? ""}
             className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
           />
