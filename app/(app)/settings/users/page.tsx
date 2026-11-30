@@ -26,7 +26,13 @@ export default async function UsersPage() {
       ).map((s) => s.sucursalId);
 
   const [organization, users, sucursales] = await Promise.all([
-    prisma.organization.findUnique({ where: { id: user.organizationId } }),
+    // logoMimeType y no logo: solo hace falta saber si hay uno. Los dos se escriben y se borran
+    // juntos (ver updateOrgLogo/removeOrgLogo), asi que uno responde por el otro sin traer los
+    // bytes de la imagen nada mas para pintar un boton.
+    prisma.organization.findUnique({
+      where: { id: user.organizationId },
+      select: { name: true, logoMimeType: true, updatedAt: true },
+    }),
     prisma.user.findMany({
       where: {
         organizationId: user.organizationId,
@@ -118,7 +124,10 @@ export default async function UsersPage() {
           {esDueno && (
             <>
               <OrgNameForm name={organization.name} />
-              <OrgLogoForm hasLogo={!!organization.logo} updatedAt={organization.updatedAt.getTime()} />
+              <OrgLogoForm
+            hasLogo={!!organization.logoMimeType}
+            updatedAt={organization.updatedAt.getTime()}
+          />
             </>
           )}
           {sucursales.length === 0 ? (

@@ -103,7 +103,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         if (!user || !user.isActive) return null;
 
         if (user.organizationId) {
-          const org = await prisma.organization.findUnique({ where: { id: user.organizationId } });
+          // Solo se mira isActive. Sin el select se traia la fila entera, logo en bytes incluido,
+          // en cada intento de entrar.
+          const org = await prisma.organization.findUnique({
+            where: { id: user.organizationId },
+            select: { isActive: true },
+          });
           if (!org || !org.isActive) return null;
         }
 

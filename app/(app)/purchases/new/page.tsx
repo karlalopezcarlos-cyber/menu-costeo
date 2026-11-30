@@ -43,6 +43,13 @@ export default async function NewPurchasePage({
       },
     }),
     listSuppliersForCapture(user.organizationId),
+    // De aqui sale una sola cosa: la ULTIMA compra de cada producto, para sugerir presentacion y
+    // precio, y para eso se lee el historico completo de la sucursal y se descarta casi todo.
+    //
+    // Se probo resolverlo con `distinct: ["productId"]` y NO sirve: Prisma no lo traduce a
+    // DISTINCT ON, lo resuelve en memoria, asi que la base manda los mismos renglones. Bajarlo de
+    // verdad pide SQL a mano, y son unos 40 KB por carga de esta pantalla: no paga la deuda de
+    // meter una consulta cruda aqui. Si algun dia esta tabla crece de veras, ese es el cambio.
     prisma.purchase.findMany({
       where: { sucursalId: user.sucursalId },
       orderBy: [{ purchaseDate: "desc" }, { createdAt: "desc" }],
