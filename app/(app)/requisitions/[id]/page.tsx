@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { veTodasLasSucursales } from "@/lib/permissions";
 import { formatRequisicionFolio } from "@/lib/requisitions/folio";
 import { UNIT_LABELS, type UnitValue } from "@/lib/units";
 import { formatMoney, ZONA_HORARIA } from "@/lib/format";
@@ -23,7 +24,7 @@ export default async function RequisicionDetailPage({
     where: {
       id,
       organizationId: user.organizationId,
-      ...(user.role === "STAFF"
+      ...(!veTodasLasSucursales(user.role)
         ? {
             OR: [
               { fromSucursalId: { in: user.sucursalIds } },
@@ -45,7 +46,7 @@ export default async function RequisicionDetailPage({
 
   // Mismo criterio que la lista y que la accion: solo quien alcanza la sucursal de ORIGEN.
   const puedeBorrar =
-    user.role !== "STAFF" || user.sucursalIds.includes(requisicion.fromSucursalId);
+    veTodasLasSucursales(user.role) || user.sucursalIds.includes(requisicion.fromSucursalId);
 
   const nombreUsuario = requisicion.createdBy
     ? [requisicion.createdBy.firstName, requisicion.createdBy.lastName]

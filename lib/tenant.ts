@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { veTodasLasSucursales } from "@/lib/permissions";
 import type { Role } from "@/generated/prisma/client";
 
 /** Exige una sesion con organizacion (OWNER o STAFF); redirige a /login si no hay sesion valida. */
@@ -20,15 +21,19 @@ export async function requireOrgSession() {
  * sucursalIds) usando la cookie "activeSucursalId" que pone el selector del layout; si no hay
  * cookie o apunta a una que ya no existe/esta inactiva, se cae a la sucursal central.
  *
- * STAFF esta restringido a las sucursales listadas en user.sucursalIds (puede tener una o
- * varias). Con una sola, se usa directo sin necesitar cookie. Con varias, usa la misma cookie
- * "activeSucursalId" pero validada contra SU PROPIA lista (nunca contra todas las de la
- * organizacion) para que no pueda acceder a una sucursal ajena manipulando la cookie a mano.
+ * STAFF y MANAGER (el encargado de sucursal) estan restringidos a las sucursales listadas en
+ * user.sucursalIds (pueden tener una o varias). Con una sola, se usa directo sin necesitar
+ * cookie. Con varias, usa la misma cookie "activeSucursalId" pero validada contra SU PROPIA
+ * lista (nunca contra todas las de la organizacion) para que no puedan acceder a una sucursal
+ * ajena manipulando la cookie a mano.
+ *
+ * El encargado tiene todos los paneles, pero eso es otra pregunta: lo que ve dentro de ellos se
+ * decide aqui, y aqui esta encerrado igual que el STAFF.
  */
 export async function requireSucursalContext() {
   const user = await requireOrgSession();
 
-  if (user.role === "STAFF") {
+  if (!veTodasLasSucursales(user.role)) {
     if (user.sucursalIds.length === 0) {
       throw new Error("Tu usuario no tiene ninguna sucursal asignada. Contacta al dueno de la cuenta.");
     }

@@ -33,9 +33,52 @@ export function panelForPath(pathname: string): Panel | null {
   return SECTION_TO_PANEL.get(section) ?? null;
 }
 
+/**
+ * Quien ve TODAS las sucursales de la organizacion.
+ *
+ * De esta pregunta cuelga que los datos de una sucursal no se asomen en otra, asi que esta
+ * escrita como la lista de quienes SI, nunca como "todos menos STAFF". La diferencia no es de
+ * estilo: con "menos STAFF", el dia que se agrega un rol nuevo hereda en silencio el acceso a
+ * todas las sucursales, que es justo el error que no se puede cometer aqui. Un rol nuevo entra
+ * a esta lista a mano o no entra.
+ *
+ * El encargado de sucursal (MANAGER) NO esta: ve todos los paneles, pero solo con los datos de
+ * las sucursales que trae asignadas.
+ */
+export function veTodasLasSucursales(role: string): boolean {
+  return role === "OWNER" || role === "SUPERADMIN";
+}
+
+/** Quien entra a todos los paneles sin que se los marquen uno por uno. */
+export function tieneTodosLosPaneles(role: string): boolean {
+  return role === "OWNER" || role === "SUPERADMIN" || role === "MANAGER";
+}
+
+/** Quien tiene todos los permisos finos sin que se los otorguen uno por uno. */
+export function tieneTodosLosPermisos(role: string): boolean {
+  return role === "OWNER" || role === "SUPERADMIN" || role === "MANAGER";
+}
+
+/**
+ * Quien configura el negocio entero: datos fiscales, sucursales, tienda en linea, datos de la
+ * orden de compra, nombre y logo. Son cosas de la organizacion, no de una sucursal, asi que el
+ * encargado no las toca.
+ */
+export function administraElNegocio(role: string): boolean {
+  return role === "OWNER" || role === "SUPERADMIN";
+}
+
+/**
+ * Quien da de alta usuarios. El encargado si puede, pero solo gente de SU sucursal y solo como
+ * STAFF: las dos restricciones se aplican en app/(app)/settings/users/actions.ts, no aqui.
+ */
+export function administraUsuarios(role: string): boolean {
+  return role === "OWNER" || role === "SUPERADMIN" || role === "MANAGER";
+}
+
 /** El Panel de Inicio/Dashboard siempre es visible; el resto depende de allowedPanels para STAFF. */
 export function hasPanelAccess(role: string, allowedPanels: Panel[], panel: Panel): boolean {
-  if (role !== "STAFF") return true;
+  if (tieneTodosLosPaneles(role)) return true;
   if (panel === "DASHBOARD") return true;
   return allowedPanels.includes(panel);
 }
@@ -59,6 +102,6 @@ export function hasPermission(
   permissions: UserPermission[] | undefined,
   permission: UserPermission,
 ): boolean {
-  if (role !== "STAFF") return true;
+  if (tieneTodosLosPermisos(role)) return true;
   return (permissions ?? []).includes(permission);
 }

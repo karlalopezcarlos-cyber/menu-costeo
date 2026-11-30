@@ -5,7 +5,12 @@ import bcrypt from "bcryptjs";
 import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/tenant";
-import { PANEL_DEFS, PERMISSION_DEFS } from "@/lib/permissions";
+import {
+  PANEL_DEFS,
+  PERMISSION_DEFS,
+  administraUsuarios,
+  veTodasLasSucursales,
+} from "@/lib/permissions";
 import { normalizarUsuario } from "@/lib/usuario-de-acceso";
 import { revisarContrasenaNueva } from "@/lib/contrasena";
 import type { Panel, UserPermission } from "@/generated/prisma/client";
@@ -13,10 +18,98 @@ import type { Panel, UserPermission } from "@/generated/prisma/client";
 const ALLOWED_LOGO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_LOGO_SIZE = 4 * 1024 * 1024;
 
+/** Para lo que es de la organizacion entera: su nombre y su logo. */
 async function requireOwner() {
   const user = await requireOrgSession();
-  if (user.role !== "OWNER") throw new Error("Solo el dueno de la cuenta puede administrar usuarios.");
+  if (user.role !== "OWNER") throw new Error("Solo el dueno de la cuenta puede hacer eso.");
   return user;
+}
+
+/**
+ * Quien esta administrando usuarios, junto con las sucursales que puede repartir.
+ *
+ * La duena reparte todas las de su organizacion; el encargado solo las suyas. Esa es la pieza
+ * que impide que un encargado se amplie el alcance: no puede dar acceso a una sucursal a la que
+ * el mismo no entra, asi que tampoco puede darse de alta un comodin y entrar con el.
+ *
+ * Las sucursales del encargado se leen de la BASE, no de su sesion. El token se firmo cuando
+ * entro y puede traer sucursales que ya le quitaron; para operar su dia eso da igual, pero para
+ * REPARTIR accesos no: ahi la lista tiene que ser la vigente.
+ */
+async function requireAdminDeUsuarios() {
+  const user = await requireOrgSession();
+  if (!administraUsuarios(user.role)) {
+    throw new Error("Tu usuario no puede administrar usuarios.");
+  }
+
+  const puedeRepartir = veTodasLasSucursales(user.role)
+    ? (
+        await prisma.sucursal.findMany({
+          where: { organizationId: user.organizationId },
+          select: { id: true },
+        })
+      ).map((s) => s.id)
+    : (
+        await prisma.userSucursal.findMany({
+          where: { userId: user.id },
+          select: { sucursalId: true },
+        })
+      ).map((s) => s.sucursalId);
+
+  return { ...user, puedeRepartir: new Set(puedeRepartir) };
+}
+
+type AdminDeUsuarios = Awaited<ReturnType<typeof requireAdminDeUsuarios>>;
+
+/**
+ * El rol que se le va a poner a esta persona.
+ *
+ * Solo la duena nombra encargados. Si un encargado pudiera nombrar a otro, podria clonar su
+ * propio poder y el alcance dejaria de depender de ella.
+ */
+function resolverRol(admin: AdminDeUsuarios, formData: FormData): "STAFF" | "MANAGER" {
+  const pedido = String(formData.get("role") ?? "STAFF");
+  if (pedido !== "STAFF" && pedido !== "MANAGER") throw new Error("Rol invalido.");
+  if (pedido === "MANAGER" && !veTodasLasSucursales(admin.role)) {
+    throw new Error("Solo el dueno de la cuenta puede nombrar encargados de sucursal.");
+  }
+  return pedido;
+}
+
+/**
+ * El usuario sobre el que se va a actuar, con los candados ya aplicados.
+ *
+ * Al dueno no lo toca nadie desde aqui (su cuenta se edita en "Tu cuenta"). Un encargado ademas:
+ * no se toca a si mismo —seria ampliarse el alcance—, no toca a otro encargado, y solo alcanza a
+ * quien trabaja UNICAMENTE en sucursales suyas: si esa persona tambien esta en otra sucursal, no
+ * es suya y editarla seria tocar una sucursal ajena.
+ */
+async function cargarObjetivo(admin: AdminDeUsuarios, userId: string) {
+  const target = await prisma.user.findFirst({
+    where: { id: userId, organizationId: admin.organizationId },
+    include: { sucursales: { select: { sucursalId: true } } },
+  });
+  if (!target) throw new Error("Usuario no encontrado.");
+  if (target.role === "OWNER") {
+    throw new Error("No se puede editar al dueno de la cuenta desde aqui.");
+  }
+
+  if (!veTodasLasSucursales(admin.role)) {
+    if (target.id === admin.id) {
+      throw new Error("Tu propia cuenta se edita arriba, en “Tu cuenta”.");
+    }
+    if (target.role !== "STAFF") {
+      throw new Error("Un encargado solo administra al personal de su sucursal.");
+    }
+    const ajena =
+      target.sucursales.length === 0 ||
+      target.sucursales.some((s) => !admin.puedeRepartir.has(s.sucursalId));
+    if (ajena) {
+      throw new Error("Esa persona tambien trabaja en otra sucursal: solo el dueno la puede editar.");
+    }
+  }
+
+  return target;
 }
 
 function parsePermissions(formData: FormData): UserPermission[] {
@@ -101,11 +194,19 @@ export async function removeOrgLogo(): Promise<void> {
   revalidatePath("/settings/users");
 }
 
-async function resolveSucursalIds(organizationId: string, formData: FormData): Promise<string[]> {
+/**
+ * Las sucursales que se le asignan, validadas contra lo que quien administra puede repartir.
+ *
+ * Ese conjunto ya trae el limite de cada quien (todas las de la organizacion para la duena, solo
+ * las suyas para el encargado), asi que una sucursal de otra organizacion tampoco pasa: no esta
+ * en la lista de nadie.
+ */
+function resolveSucursalIds(puedeRepartir: Set<string>, formData: FormData): string[] {
   const ids = [...new Set(formData.getAll("sucursalIds").map((v) => String(v)))];
   if (ids.length === 0) throw new Error("Asigna al menos una sucursal al usuario.");
-  const count = await prisma.sucursal.count({ where: { id: { in: ids }, organizationId } });
-  if (count !== ids.length) throw new Error("Una o mas sucursales seleccionadas son invalidas.");
+  if (ids.some((id) => !puedeRepartir.has(id))) {
+    throw new Error("Solo puedes asignar sucursales a las que tu mismo tienes acceso.");
+  }
   return ids;
 }
 
@@ -176,13 +277,14 @@ export async function createUser(
   formData: FormData,
 ): Promise<{ error?: string }> {
   try {
-    const user = await requireOwner();
+    const user = await requireAdminDeUsuarios();
 
     const email = String(formData.get("email") ?? "").trim().toLowerCase();
     const persona = parseNombrePersona(formData);
+    const role = resolverRol(user, formData);
     const allowedPanels = parseAllowedPanels(formData);
     const permissions = parsePermissions(formData);
-    const sucursalIds = await resolveSucursalIds(user.organizationId, formData);
+    const sucursalIds = resolveSucursalIds(user.puedeRepartir, formData);
 
     if (!email) throw new Error("El correo es obligatorio.");
 
@@ -206,7 +308,7 @@ export async function createUser(
         firstName: persona.firstName,
         lastName: persona.lastName,
         hashedPassword,
-        role: "STAFF",
+        role,
         organizationId: user.organizationId,
         allowedPanels,
         permissions,
@@ -227,19 +329,15 @@ export async function updateUser(
   formData: FormData,
 ): Promise<{ error?: string }> {
   try {
-    const user = await requireOwner();
-
-    const target = await prisma.user.findFirst({
-      where: { id: userId, organizationId: user.organizationId },
-    });
-    if (!target) throw new Error("Usuario no encontrado.");
-    if (target.role === "OWNER") throw new Error("No se puede editar al dueno de la cuenta desde aqui.");
+    const user = await requireAdminDeUsuarios();
+    const target = await cargarObjetivo(user, userId);
 
     const email = String(formData.get("email") ?? "").trim().toLowerCase();
     const persona = parseNombrePersona(formData);
+    const role = resolverRol(user, formData);
     const allowedPanels = parseAllowedPanels(formData);
     const permissions = parsePermissions(formData);
-    const sucursalIds = await resolveSucursalIds(user.organizationId, formData);
+    const sucursalIds = resolveSucursalIds(user.puedeRepartir, formData);
 
     if (!email) throw new Error("El correo es obligatorio.");
 
@@ -259,6 +357,10 @@ export async function updateUser(
           name: persona.name,
           firstName: persona.firstName,
           lastName: persona.lastName,
+          role,
+          // Un encargado tiene todos los paneles, asi que su formulario no los muestra y aqui
+          // llegan vacios. Si despues se le baja a staff, se queda sin ninguno hasta que se le
+          // marquen: quedarse corto de accesos se nota y se arregla; quedarse largo, no.
           allowedPanels,
           permissions,
         },
@@ -277,13 +379,8 @@ export async function updateUser(
 }
 
 export async function toggleUserActive(userId: string, isActive: boolean): Promise<void> {
-  const user = await requireOwner();
-
-  const target = await prisma.user.findFirst({
-    where: { id: userId, organizationId: user.organizationId },
-  });
-  if (!target) throw new Error("Usuario no encontrado.");
-  if (target.role === "OWNER") throw new Error("No se puede desactivar al dueno de la cuenta.");
+  const user = await requireAdminDeUsuarios();
+  const target = await cargarObjetivo(user, userId);
 
   await prisma.user.update({ where: { id: target.id }, data: { isActive } });
 
@@ -306,16 +403,8 @@ export async function cambiarContrasenaDeUsuario(
   formData: FormData,
 ): Promise<{ error?: string; ok?: boolean }> {
   try {
-    const user = await requireOwner();
-
-    const target = await prisma.user.findFirst({
-      where: { id: userId, organizationId: user.organizationId },
-      select: { id: true, role: true, name: true, email: true, username: true },
-    });
-    if (!target) throw new Error("Usuario no encontrado.");
-    if (target.role === "OWNER") {
-      throw new Error("La contrasena del dueno se cambia en la seccion “Tu cuenta”.");
-    }
+    const user = await requireAdminDeUsuarios();
+    const target = await cargarObjetivo(user, userId);
 
     const hashedPassword = await hashDeContrasenaNueva(formData, [
       target.name,
@@ -335,18 +424,23 @@ export async function cambiarContrasenaDeUsuario(
 }
 
 /**
- * Los datos de la duena de la cuenta: su nombre, su correo y su usuario.
+ * Los datos de quien esta firmado: su nombre, su correo y su usuario.
  *
- * Va aparte porque updateUser se niega a tocar al OWNER a proposito —ahi se reparten paneles y
+ * Va aparte porque la tabla se niega a tocar al dueno a proposito —ahi se reparten paneles y
  * permisos, y el dueno los tiene todos—, pero sigue siendo una persona que se cambia el apellido
- * o el correo. Esto solo toca el renglon de quien esta firmado, nada mas.
+ * o el correo. Lo mismo vale para un encargado, que tampoco se administra a si mismo desde la
+ * tabla.
+ *
+ * No pide rol de nada: solo toca el renglon de quien esta firmado, y cualquiera tiene derecho a
+ * corregir su propio nombre. Lo que no puede es cambiarse el rol ni las sucursales, que no estan
+ * en este formulario.
  */
 export async function actualizarMiCuenta(
   _prevState: { error?: string; ok?: boolean } | undefined,
   formData: FormData,
 ): Promise<{ error?: string; ok?: boolean }> {
   try {
-    const user = await requireOwner();
+    const user = await requireOrgSession();
 
     const persona = parseNombrePersona(formData);
     const email = String(formData.get("email") ?? "").trim().toLowerCase();
@@ -378,7 +472,7 @@ export async function actualizarMiCuenta(
 }
 
 /**
- * La duena cambia su propia contrasena.
+ * Quien esta firmado cambia su propia contrasena.
  *
  * Aqui si se pide la actual, al contrario que al resetearle la contrasena a alguien del equipo.
  * Son dos situaciones distintas: resetear es un acto de administracion sobre otra cuenta, y esto
@@ -390,7 +484,7 @@ export async function cambiarMiContrasena(
   formData: FormData,
 ): Promise<{ error?: string; ok?: boolean }> {
   try {
-    const user = await requireOwner();
+    const user = await requireOrgSession();
 
     const yo = await prisma.user.findUnique({
       where: { id: user.id },

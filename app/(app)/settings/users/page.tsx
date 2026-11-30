@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/tenant";
+import { administraUsuarios, veTodasLasSucursales } from "@/lib/permissions";
 import SettingsNav from "../SettingsNav";
 import OrgNameForm from "./OrgNameForm";
 import OrgLogoForm from "./OrgLogoForm";
@@ -9,15 +10,51 @@ import UsersManager, { type UserRow } from "./UsersManager";
 export default async function UsersPage() {
   const user = await requireOrgSession();
 
+  const esDueno = veTodasLasSucursales(user.role);
+  const puedeAdministrar = administraUsuarios(user.role);
+
+  // Las sucursales que esta persona puede repartir. Se leen de la base y no de la sesion por la
+  // misma razon que en las acciones: el token se firmo cuando entro y puede traer sucursales que
+  // ya le quitaron. Para operar su dia eso da igual; para repartir accesos, no.
+  const mias = esDueno
+    ? []
+    : (
+        await prisma.userSucursal.findMany({
+          where: { userId: user.id },
+          select: { sucursalId: true },
+        })
+      ).map((s) => s.sucursalId);
+
   const [organization, users, sucursales] = await Promise.all([
     prisma.organization.findUnique({ where: { id: user.organizationId } }),
     prisma.user.findMany({
-      where: { organizationId: user.organizationId },
+      where: {
+        organizationId: user.organizationId,
+        // Un encargado ve a su propio renglon y al personal de SUS sucursales. Alguien que ademas
+        // trabaja en otra sucursal no aparece: no es suyo, y ensenarselo seria asomarse a una
+        // sucursal ajena aunque no lo pudiera editar.
+        ...(esDueno
+          ? {}
+          : {
+              OR: [
+                { id: user.id },
+                {
+                  role: "STAFF",
+                  sucursales: { some: {} },
+                  NOT: { sucursales: { some: { sucursalId: { notIn: mias } } } },
+                },
+              ],
+            }),
+      },
       orderBy: [{ role: "asc" }, { email: "asc" }],
       include: { sucursales: { include: { sucursal: { select: { id: true, name: true } } } } },
     }),
     prisma.sucursal.findMany({
-      where: { organizationId: user.organizationId, isActive: true },
+      where: {
+        organizationId: user.organizationId,
+        isActive: true,
+        ...(esDueno ? {} : { id: { in: mias } }),
+      },
       orderBy: [{ isCentral: "desc" }, { name: "asc" }],
       select: { id: true, name: true },
     }),
@@ -46,7 +83,7 @@ export default async function UsersPage() {
     name: u.name,
     firstName: u.firstName,
     lastName: u.lastName,
-    role: u.role === "OWNER" ? "OWNER" : "STAFF",
+    role: u.role === "OWNER" ? "OWNER" : u.role === "MANAGER" ? "MANAGER" : "STAFF",
     isActive: u.isActive,
     allowedPanels: u.allowedPanels,
     permissions: u.permissions,
@@ -58,16 +95,17 @@ export default async function UsersPage() {
     <div className="max-w-3xl space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Configuracion</h1>
-        <SettingsNav active="/settings/users" />
+        <SettingsNav active="/settings/users" role={user.role} />
         <p className="mt-3 text-sm text-neutral-500">
-          Cambia el nombre de tu negocio y administra quien puede entrar a tu cuenta y que paneles
-          puede ver cada quien.
+          {esDueno
+            ? "Cambia el nombre de tu negocio y administra quien puede entrar a tu cuenta y que paneles puede ver cada quien."
+            : "Administra al personal de tu sucursal y cambia tus propios datos de acceso."}
         </p>
       </div>
 
-      {user.role !== "OWNER" ? (
+      {!puedeAdministrar ? (
         <p className="text-sm text-neutral-500">
-          Solo el dueno de la cuenta puede administrar el nombre del negocio y los usuarios.
+          Solo el dueno de la cuenta y los encargados de sucursal pueden administrar usuarios.
         </p>
       ) : (
         <>
@@ -77,9 +115,25 @@ export default async function UsersPage() {
             firstName={miNombre.firstName}
             lastName={miNombre.lastName}
           />
-          <OrgNameForm name={organization.name} />
-          <OrgLogoForm hasLogo={!!organization.logo} updatedAt={organization.updatedAt.getTime()} />
-          <UsersManager users={rows} sucursales={sucursales} />
+          {esDueno && (
+            <>
+              <OrgNameForm name={organization.name} />
+              <OrgLogoForm hasLogo={!!organization.logo} updatedAt={organization.updatedAt.getTime()} />
+            </>
+          )}
+          {sucursales.length === 0 ? (
+            <p className="rounded-xl border border-neutral-200 bg-white p-4 text-sm text-neutral-500 shadow-sm">
+              Tu usuario no tiene ninguna sucursal asignada, asi que no hay a quien dar de alta.
+              Pidele al dueno de la cuenta que te asigne una.
+            </p>
+          ) : (
+            <UsersManager
+              users={rows}
+              sucursales={sucursales}
+              puedeNombrarEncargados={esDueno}
+              miId={user.id}
+            />
+          )}
         </>
       )}
     </div>

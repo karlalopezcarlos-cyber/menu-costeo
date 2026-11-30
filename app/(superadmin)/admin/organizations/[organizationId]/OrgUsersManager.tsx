@@ -10,7 +10,7 @@ export type OrgUserRow = {
   id: string;
   email: string;
   name: string | null;
-  role: "OWNER" | "STAFF";
+  role: "OWNER" | "MANAGER" | "STAFF";
   isActive: boolean;
   allowedPanels: Panel[];
   sucursalIds: string[];
@@ -50,12 +50,12 @@ export default function OrgUsersManager({
               <tr className="border-t border-neutral-100 transition-colors hover:bg-neutral-50">
                 <td className="px-4 py-3">{u.name ?? "-"}</td>
                 <td className="px-4 py-3 text-neutral-500">{u.email}</td>
-                <td className="px-4 py-3 text-neutral-500">{u.role === "OWNER" ? "Dueno" : "Staff"}</td>
+                <td className="px-4 py-3 text-neutral-500">{u.role === "OWNER" ? "Dueno" : u.role === "MANAGER" ? "Encargado" : "Staff"}</td>
                 <td className="px-4 py-3 text-neutral-500">
                   {u.role === "OWNER" ? "Todas" : u.sucursalNames.length > 0 ? u.sucursalNames.join(", ") : "-"}
                 </td>
                 <td className="px-4 py-3 text-neutral-500">
-                  {u.role === "OWNER"
+                  {u.role !== "STAFF"
                     ? "Todos"
                     : u.allowedPanels.length === 0
                       ? "Ninguno (solo Panel)"

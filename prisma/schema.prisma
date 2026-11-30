@@ -7,9 +7,20 @@ datasource db {
   provider = "postgresql"
 }
 
+/// Quien es cada quien dentro de una organizacion.
+///
+/// MANAGER es el encargado de una sucursal: entra a todos los paneles sin que se los marquen uno
+/// por uno, pero SOLO con los datos de las sucursales que tiene asignadas, igual que un STAFF.
+/// No configura el negocio (datos fiscales, sucursales, tienda, nombre, logo) y solo da de alta
+/// gente de su propia sucursal.
+///
+/// Ojo al agregar un rol: el codigo NO pregunta "distinto de STAFF" para dar acceso total, sino
+/// que cada permiso tiene su propia lista en lib/permissions.ts. Un rol nuevo no hereda nada por
+/// no ser STAFF; hay que meterlo a mano en la lista que le toque.
 enum Role {
   SUPERADMIN
   OWNER
+  MANAGER
   STAFF
 }
 

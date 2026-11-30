@@ -28,7 +28,7 @@ export default async function OrganizationDetailPage({
     id: u.id,
     email: u.email,
     name: u.name,
-    role: u.role === "OWNER" ? "OWNER" : "STAFF",
+    role: u.role === "OWNER" ? "OWNER" : u.role === "MANAGER" ? "MANAGER" : "STAFF",
     isActive: u.isActive,
     allowedPanels: u.allowedPanels,
     sucursalIds: u.sucursales.map((s) => s.sucursal.id),

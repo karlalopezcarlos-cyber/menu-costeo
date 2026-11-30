@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
+import { veTodasLasSucursales } from "@/lib/permissions";
 import { requireSucursalContext } from "@/lib/tenant";
 import { getSucursalProductCosts, loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
 import { resolveDestRecipeIds } from "@/lib/requisitions/subrecipe-match";
@@ -208,7 +209,7 @@ async function sucursalesAlcanzables(user: {
   organizationId: string;
   sucursalIds: string[];
 }): Promise<Set<string>> {
-  if (user.role !== "STAFF") {
+  if (veTodasLasSucursales(user.role)) {
     const todas = await prisma.sucursal.findMany({
       where: { organizationId: user.organizationId },
       select: { id: true },

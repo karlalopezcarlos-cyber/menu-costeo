@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useRef, useState } from "react";
-import UserForm, { type EditableUser } from "./UserForm";
+import UserForm, { type EditableUser, type RolAsignable } from "./UserForm";
 import ContrasenaDeUsuarioForm from "./ContrasenaDeUsuarioForm";
 import { toggleUserActive } from "./actions";
 import { PANEL_DEFS } from "@/lib/permissions";
@@ -14,7 +14,7 @@ export type UserRow = {
   name: string | null;
   firstName: string | null;
   lastName: string | null;
-  role: "OWNER" | "STAFF";
+  role: "OWNER" | "MANAGER" | "STAFF";
   isActive: boolean;
   allowedPanels: Panel[];
   permissions: UserPermission[];
@@ -24,19 +24,45 @@ export type UserRow = {
 
 const PANEL_LABELS = new Map(PANEL_DEFS.map((p) => [p.key, p.label]));
 
+const ROL_LABEL: Record<UserRow["role"], string> = {
+  OWNER: "Dueno",
+  MANAGER: "Encargado",
+  STAFF: "Personal",
+};
+
 /** Columnas de la tabla, para el renglon que se abre abajo de una persona. */
 const COLUMNAS = 8;
 
 export default function UsersManager({
   users,
   sucursales,
+  puedeNombrarEncargados,
+  miId,
 }: {
   users: UserRow[];
   sucursales: { id: string; name: string }[];
+  /// Cierto solo para la duena. Un encargado administra personal pero no nombra a otro encargado.
+  puedeNombrarEncargados: boolean;
+  /// Quien esta viendo la tabla, para no ofrecerle botones sobre su propio renglon.
+  miId: string;
 }) {
   const [editing, setEditing] = useState<EditableUser | null>(null);
   const [cambiandoClave, setCambiandoClave] = useState<string | null>(null);
   const formulario = useRef<HTMLDivElement>(null);
+
+  /**
+   * Si se le ofrecen los botones de ese renglon.
+   *
+   * El candado de verdad vive en las acciones del servidor; esto solo evita ensenar un boton que
+   * va a responder que no. A la duena no la administra nadie desde aqui, y un encargado solo
+   * alcanza al personal: ni a otro encargado ni a si mismo, porque darse sucursales a uno mismo
+   * seria ampliarse el alcance.
+   */
+  function puedeAdministrar(u: UserRow): boolean {
+    if (u.role === "OWNER") return false;
+    if (puedeNombrarEncargados) return true;
+    return u.role === "STAFF" && u.id !== miId;
+  }
 
   /**
    * El formulario de edicion esta arriba de la tabla, y con varias personas dadas de alta el
@@ -51,6 +77,7 @@ export default function UsersManager({
       name: u.name,
       firstName: u.firstName,
       lastName: u.lastName,
+      role: (u.role === "MANAGER" ? "MANAGER" : "STAFF") as RolAsignable,
       allowedPanels: u.allowedPanels,
       permissions: u.permissions,
       sucursalIds: u.sucursalIds,
@@ -65,6 +92,7 @@ export default function UsersManager({
           key={editing?.id ?? "new"}
           editing={editing}
           sucursales={sucursales}
+          puedeNombrarEncargados={puedeNombrarEncargados}
           onCancelEdit={() => setEditing(null)}
         />
       </div>
@@ -90,7 +118,7 @@ export default function UsersManager({
                   <td className="px-4 py-3">{u.name ?? "-"}</td>
                   <td className="px-4 py-3 text-neutral-500">{u.email}</td>
                   <td className="px-4 py-3 text-neutral-500">{u.username ?? "—"}</td>
-                  <td className="px-4 py-3 text-neutral-500">{u.role === "OWNER" ? "Dueno" : "Staff"}</td>
+                  <td className="px-4 py-3 text-neutral-500">{ROL_LABEL[u.role]}</td>
                   <td className="px-4 py-3 text-neutral-500">
                     {u.role === "OWNER"
                       ? "Todas"
@@ -99,7 +127,7 @@ export default function UsersManager({
                         : "-"}
                   </td>
                   <td className="px-4 py-3 text-neutral-500">
-                    {u.role === "OWNER"
+                    {u.role !== "STAFF"
                       ? "Todos"
                       : u.allowedPanels.length === 0
                         ? "Ninguno (solo Panel)"
@@ -111,8 +139,10 @@ export default function UsersManager({
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    {u.role === "OWNER" ? (
+                    {u.id === miId ? (
                       <span className="text-xs text-neutral-300">Arriba, en Tu cuenta</span>
+                    ) : !puedeAdministrar(u) ? (
+                      <span className="text-xs text-neutral-300">Solo el dueno</span>
                     ) : (
                       <div className="flex items-center justify-end gap-3">
                         <button

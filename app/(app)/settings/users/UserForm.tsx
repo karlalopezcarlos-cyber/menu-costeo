@@ -5,6 +5,8 @@ import { createUser, updateUser } from "./actions";
 import { PANEL_DEFS, PERMISSION_DEFS } from "@/lib/permissions";
 import type { Panel, UserPermission } from "@/generated/prisma/client";
 
+export type RolAsignable = "STAFF" | "MANAGER";
+
 export type EditableUser = {
   id: string;
   email: string;
@@ -12,6 +14,7 @@ export type EditableUser = {
   name: string | null;
   firstName: string | null;
   lastName: string | null;
+  role: RolAsignable;
   allowedPanels: Panel[];
   permissions: UserPermission[];
   sucursalIds: string[];
@@ -24,10 +27,14 @@ const TOGGLEABLE_PANELS = PANEL_DEFS.filter((p) => p.key !== "DASHBOARD");
 export default function UserForm({
   editing,
   sucursales,
+  puedeNombrarEncargados,
   onCancelEdit,
 }: {
   editing: EditableUser | null;
   sucursales: { id: string; name: string }[];
+  /// Solo la duena nombra encargados. Para un encargado el selector ni aparece y el formulario
+  /// manda STAFF fijo; el candado de verdad esta en la accion, esto solo evita ofrecerlo.
+  puedeNombrarEncargados: boolean;
   onCancelEdit: () => void;
 }) {
   const action = editing ? updateUser.bind(null, editing.id) : createUser;
@@ -39,6 +46,10 @@ export default function UserForm({
   const [selectedSucursales, setSelectedSucursales] = useState<Set<string>>(
     new Set(editing?.sucursalIds ?? []),
   );
+  const [rol, setRol] = useState<RolAsignable>(editing?.role ?? "STAFF");
+  // Un encargado tiene todos los paneles por definicion: marcarselos uno por uno no significaria
+  // nada, asi que esa parte del formulario desaparece en vez de quedarse ahi sin efecto.
+  const esEncargado = rol === "MANAGER";
   const wasPending = useRef(false);
 
   useEffect(() => {
@@ -104,6 +115,51 @@ export default function UserForm({
           La contrasena no se edita aqui: cada renglon de la tabla tiene su boton{" "}
           <strong className="font-medium">Contrasena</strong>.
         </p>
+      )}
+
+      {/* El rol va siempre en el formulario, aunque no se pueda elegir: asi la accion recibe
+          siempre el mismo campo y no tiene que adivinar que quiso decir un formulario sin el. */}
+      {puedeNombrarEncargados ? (
+        <div className="space-y-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+          <p className="text-xs font-medium text-neutral-700">Que es esta persona</p>
+          <label className="flex items-start gap-2 text-sm text-neutral-700">
+            <input
+              type="radio"
+              name="role"
+              value="STAFF"
+              checked={rol === "STAFF"}
+              onChange={() => setRol("STAFF")}
+              className="mt-0.5 h-4 w-4 border-neutral-300"
+            />
+            <span>
+              Personal
+              <span className="block text-xs text-neutral-400">
+                Ve solo los paneles que le marques, y solo de las sucursales que le asignes.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm text-neutral-700">
+            <input
+              type="radio"
+              name="role"
+              value="MANAGER"
+              checked={rol === "MANAGER"}
+              onChange={() => setRol("MANAGER")}
+              className="mt-0.5 h-4 w-4 border-neutral-300"
+            />
+            <span>
+              Encargado de sucursal
+              <span className="block text-xs text-neutral-400">
+                Entra a todos los paneles sin que le marques ninguno, pero solo con los datos de
+                las sucursales que le asignes: las demas no las ve ni las puede elegir. Puede dar
+                de alta personal de su propia sucursal. No toca datos fiscales, sucursales,
+                tienda en linea, ni el nombre y el logo del negocio.
+              </span>
+            </span>
+          </label>
+        </div>
+      ) : (
+        <input type="hidden" name="role" value="STAFF" />
       )}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -222,6 +278,14 @@ export default function UserForm({
         </p>
       </div>
 
+      {esEncargado ? (
+        <p className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-500">
+          Un encargado entra a <strong className="font-medium text-neutral-700">todos</strong> los
+          paneles, asi que no hay nada que marcarle aqui. Lo que lo limita son las sucursales de
+          arriba: fuera de ellas no ve nada.
+        </p>
+      ) : (
+        <>
       <div className="space-y-2">
         <p className="text-xs font-medium text-neutral-700">Paneles que puede ver</p>
         <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
@@ -269,6 +333,8 @@ export default function UserForm({
           puede hacer dentro de ella.
         </p>
       </div>
+        </>
+      )}
 
       {state?.error && <p className="text-sm text-red-600">{state.error}</p>}
 

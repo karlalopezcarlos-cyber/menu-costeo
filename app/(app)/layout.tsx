@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { requireOrgSession } from "@/lib/tenant";
 import { signOut } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { PANEL_DEFS, hasPanelAccess } from "@/lib/permissions";
+import { PANEL_DEFS, hasPanelAccess, veTodasLasSucursales } from "@/lib/permissions";
 import AppShell from "./AppShell";
 import SucursalSwitcher from "./_components/SucursalSwitcher";
 
@@ -16,7 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // El selector de sucursal aparece si hay mas de una opcion para elegir: para OWNER/SUPERADMIN
   // son todas las de la organizacion; para STAFF, solo las que tiene asignadas (user.sucursalIds).
   let sucursalSwitcher: React.ReactNode = null;
-  const isOwnerLike = user.role !== "STAFF";
+  const isOwnerLike = veTodasLasSucursales(user.role);
   const sucursales = await prisma.sucursal.findMany({
     where: isOwnerLike
       ? { organizationId: user.organizationId, isActive: true }

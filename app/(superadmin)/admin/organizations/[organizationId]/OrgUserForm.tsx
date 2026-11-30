@@ -9,7 +9,7 @@ export type EditableOrgUser = {
   id: string;
   email: string;
   name: string | null;
-  role: "OWNER" | "STAFF";
+  role: "OWNER" | "MANAGER" | "STAFF";
   allowedPanels: Panel[];
   sucursalIds: string[];
 };
@@ -122,7 +122,9 @@ export default function OrgUserForm({
         </div>
       )}
 
-      {user.role !== "OWNER" && (
+      {/* Un encargado tiene todos los paneles: marcarselos no significaria nada. Sus sucursales
+          si importan, por eso ese bloque de arriba si le aparece. */}
+      {user.role === "STAFF" && (
         <div className="space-y-2">
           <p className="text-xs font-medium text-neutral-700">Paneles que puede ver</p>
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">

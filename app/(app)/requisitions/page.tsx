@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { veTodasLasSucursales } from "@/lib/permissions";
 import { formatRequisicionFolio } from "@/lib/requisitions/folio";
 import { ZONA_HORARIA } from "@/lib/format";
 import RequisicionesTable, { type RequisicionRow, type Opcion } from "./RequisicionesTable";
@@ -24,7 +25,7 @@ export default async function RequisitionsPage() {
 
   // Quien no es STAFF ve las requisiciones de toda la organizacion y filtra por sucursal desde
   // la tabla; el STAFF sigue viendo solo las sucursales que tiene asignadas.
-  const esDueno = user.role !== "STAFF";
+  const esDueno = veTodasLasSucursales(user.role);
   const sucursales = await prisma.sucursal.findMany({
     where: esDueno
       ? { organizationId: user.organizationId }
