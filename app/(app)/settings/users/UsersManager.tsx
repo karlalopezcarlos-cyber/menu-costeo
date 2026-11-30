@@ -24,6 +24,19 @@ export type UserRow = {
 
 const PANEL_LABELS = new Map(PANEL_DEFS.map((p) => [p.key, p.label]));
 
+const TOTAL_PANELES = PANEL_DEFS.length;
+
+/**
+ * Los nombres de los paneles, para el tooltip.
+ *
+ * En la celda va el conteo y no la lista: con 22 paneles, escupirlos como texto estiraba la
+ * columna hasta empujar los botones de la derecha fuera de la pantalla. El detalle que de verdad
+ * se usa para decidir son las casillas del formulario de edicion, no este renglon.
+ */
+function nombresDePaneles(paneles: Panel[]): string {
+  return paneles.map((p) => PANEL_LABELS.get(p) ?? p).join(", ");
+}
+
 const ROL_LABEL: Record<UserRow["role"], string> = {
   OWNER: "Dueno",
   MANAGER: "Encargado",
@@ -97,8 +110,10 @@ export default function UsersManager({
         />
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm">
-        <table className="w-full text-sm">
+      {/* overflow-x-auto y no overflow-hidden: con hidden, lo que no cabia se recortaba y no
+          habia forma de llegar a ello. Ahi se perdian los botones de la derecha. */}
+      <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white shadow-sm">
+        <table className="w-full min-w-[56rem] text-sm">
           <thead className="border-b border-neutral-200 bg-neutral-50 text-left text-neutral-500">
             <tr>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Nombre</th>
@@ -116,9 +131,9 @@ export default function UsersManager({
               <Fragment key={u.id}>
                 <tr className="border-t border-neutral-100 transition-colors hover:bg-neutral-50">
                   <td className="px-4 py-3">{u.name ?? "-"}</td>
-                  <td className="px-4 py-3 text-neutral-500">{u.email}</td>
-                  <td className="px-4 py-3 text-neutral-500">{u.username ?? "—"}</td>
-                  <td className="px-4 py-3 text-neutral-500">{ROL_LABEL[u.role]}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-neutral-500">{u.email}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-neutral-500">{u.username ?? "—"}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-neutral-500">{ROL_LABEL[u.role]}</td>
                   <td className="px-4 py-3 text-neutral-500">
                     {u.role === "OWNER"
                       ? "Todas"
@@ -126,12 +141,18 @@ export default function UsersManager({
                         ? u.sucursalNames.join(", ")
                         : "-"}
                   </td>
-                  <td className="px-4 py-3 text-neutral-500">
-                    {u.role !== "STAFF"
-                      ? "Todos"
-                      : u.allowedPanels.length === 0
-                        ? "Ninguno: no ve nada"
-                        : u.allowedPanels.map((p) => PANEL_LABELS.get(p) ?? p).join(", ")}
+                  <td className="whitespace-nowrap px-4 py-3 text-neutral-500">
+                    {u.role !== "STAFF" ? (
+                      "Todos"
+                    ) : u.allowedPanels.length === 0 ? (
+                      <span className="text-amber-700">Ninguno: no ve nada</span>
+                    ) : (
+                      <span title={nombresDePaneles(u.allowedPanels)} className="cursor-help">
+                        {u.allowedPanels.length === TOTAL_PANELES
+                          ? "Todos"
+                          : `${u.allowedPanels.length} de ${TOTAL_PANELES}`}
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <span className={u.isActive ? "text-green-700" : "text-neutral-400"}>
