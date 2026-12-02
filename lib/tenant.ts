@@ -2,16 +2,41 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { veTodasLasSucursales, hasPanelAccess, panelDeInicio } from "@/lib/permissions";
+import { veTodasLasSucursales, hasPanelAccess, panelDeInicio, negocioActivo } from "@/lib/permissions";
 import type { Panel, Role } from "@/generated/prisma/client";
 
-/** Exige una sesion con organizacion (OWNER o STAFF); redirige a /login si no hay sesion valida. */
+/** Cookie con el negocio que esta mirando ahorita quien tiene mas de uno. */
+export const COOKIE_NEGOCIO_ACTIVO = "activeOrganizationId";
+
+/** Cookie con la sucursal activa dentro de ese negocio. */
+export const COOKIE_SUCURSAL_ACTIVA = "activeSucursalId";
+
+/**
+ * Exige una sesion con negocio y resuelve CUAL negocio esta activo.
+ *
+ * Aqui es donde se decide, y en ningun otro lado. Antes bastaba con leer un campo del usuario,
+ * porque cada persona pertenecia a uno solo; ahora puede pertenecer a varios y la eleccion llega
+ * en una cookie. Esa cookie se valida SIEMPRE contra la lista de la sesion, por la misma razon
+ * que la de sucursal: es un dato que quien navega puede escribir a mano, y si se tomara tal cual,
+ * teclear el id de otro negocio seria entrar a ese negocio.
+ *
+ * Que esto devuelva `organizationId` igual que antes no es casualidad: es lo que deja que las
+ * ~130 pantallas que lo consumen no se enteren de nada y sigan filtrando por el negocio correcto.
+ */
 export async function requireOrgSession() {
   const session = await auth();
-  if (!session?.user || !session.user.organizationId) {
-    redirect("/login");
-  }
-  return session.user as typeof session.user & { organizationId: string };
+  if (!session?.user) redirect("/login");
+
+  // Sin ningun negocio no se rebota a /login: ahi volveria a entrar bien y a rebotar otra vez,
+  // y por fuera se ve igual que un acceso que no hace nada. La raiz es la unica pantalla que
+  // puede explicarselo en vez de mandarlo de regreso.
+  if (session.user.organizationIds.length === 0) redirect("/");
+
+  const elegido = (await cookies()).get(COOKIE_NEGOCIO_ACTIVO)?.value;
+  const organizationId = negocioActivo(session.user.organizationIds, elegido);
+  if (!organizationId) redirect("/");
+
+  return { ...session.user, organizationId };
 }
 
 /**
@@ -43,7 +68,7 @@ export async function requireSucursalContext() {
     }
 
     const cookieStore = await cookies();
-    const activeId = cookieStore.get("activeSucursalId")?.value;
+    const activeId = cookieStore.get(COOKIE_SUCURSAL_ACTIVA)?.value;
 
     if (activeId && user.sucursalIds.includes(activeId)) {
       const active = await prisma.sucursal.findFirst({
@@ -63,7 +88,7 @@ export async function requireSucursalContext() {
   }
 
   const cookieStore = await cookies();
-  const activeId = cookieStore.get("activeSucursalId")?.value;
+  const activeId = cookieStore.get(COOKIE_SUCURSAL_ACTIVA)?.value;
 
   if (activeId) {
     const active = await prisma.sucursal.findFirst({
@@ -77,7 +102,13 @@ export async function requireSucursalContext() {
     where: { organizationId: user.organizationId, isCentral: true },
     select: { id: true },
   });
-  if (!central) throw new Error("La organizacion no tiene una sucursal central configurada.");
+  // Esto dejo de ser imposible el dia que una persona pudo cambiar de negocio: puede caer en uno
+  // a medio dar de alta. El mensaje dice que hacer en vez de solo tronar.
+  if (!central) {
+    throw new Error(
+      "Este negocio todavia no tiene una sucursal central. Pidele a quien lo dio de alta que la configure antes de usarlo.",
+    );
+  }
 
   return { ...user, sucursalId: central.id };
 }

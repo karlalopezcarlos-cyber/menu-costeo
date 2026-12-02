@@ -40,6 +40,8 @@ export async function createOrganization(
           name: ownerName || null,
           role: "OWNER",
           organizationId: org.id,
+          // Sin esta fila la cuenta se crea pero no entra a ningun lado: el acceso vive aqui.
+          organizaciones: { create: { organizationId: org.id } },
         },
       });
     });

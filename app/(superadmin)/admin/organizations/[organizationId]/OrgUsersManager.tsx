@@ -2,7 +2,7 @@
 
 import { Fragment, useState } from "react";
 import OrgUserForm from "./OrgUserForm";
-import { toggleOrgUserActive } from "./actions";
+import { toggleOrgUserActive, desconectarPersonaDeNegocio } from "./actions";
 import { PANEL_DEFS } from "@/lib/permissions";
 import type { Panel } from "@/generated/prisma/client";
 
@@ -15,6 +15,9 @@ export type OrgUserRow = {
   allowedPanels: Panel[];
   sucursalIds: string[];
   sucursalNames: string[];
+  /// Todos los negocios a los que entra esta persona, este incluido. Con mas de uno es alguien
+  /// que se comparte entre socios, y entonces si tiene sentido ofrecer desconectarlo de aqui.
+  negocioNames: string[];
 };
 
 const PANEL_LABELS = new Map(PANEL_DEFS.map((p) => [p.key, p.label]));
@@ -42,6 +45,7 @@ export default function OrgUsersManager({
             <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Rol</th>
             <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Sucursal</th>
             <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Paneles</th>
+            <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Negocios</th>
             <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Estado</th>
             <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]"></th>
           </tr>
@@ -72,6 +76,15 @@ export default function OrgUsersManager({
                     </span>
                   )}
                 </td>
+                <td className="whitespace-nowrap px-4 py-3 text-neutral-500">
+                  {u.negocioNames.length === 1 ? (
+                    "Solo este"
+                  ) : (
+                    <span title={u.negocioNames.join(", ")} className="cursor-help font-medium">
+                      {u.negocioNames.length} negocios
+                    </span>
+                  )}
+                </td>
                 <td className="px-4 py-3">
                   <span className={u.isActive ? "text-green-700" : "text-neutral-400"}>
                     {u.isActive ? "Activo" : "Inactivo"}
@@ -86,6 +99,15 @@ export default function OrgUsersManager({
                     >
                       {editingId === u.id ? "Cerrar" : "Editar"}
                     </button>
+                    {u.negocioNames.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => desconectarPersonaDeNegocio(organizationId, u.id)}
+                        className="text-neutral-400 hover:text-red-600"
+                      >
+                        Desconectar
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => toggleOrgUserActive(organizationId, u.id, !u.isActive)}
@@ -98,7 +120,7 @@ export default function OrgUsersManager({
               </tr>
               {editingId === u.id && (
                 <tr className="border-t border-neutral-100 transition-colors hover:bg-neutral-50">
-                  <td colSpan={7} className="px-4 py-3">
+                  <td colSpan={8} className="px-4 py-3">
                     <OrgUserForm
                       organizationId={organizationId}
                       user={u}

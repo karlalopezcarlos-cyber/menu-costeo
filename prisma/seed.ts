@@ -38,6 +38,7 @@ async function main() {
       name: "Dueno Demo",
       role: "OWNER",
       organizationId: org.id,
+      organizaciones: { create: { organizationId: org.id } },
     },
   });
 

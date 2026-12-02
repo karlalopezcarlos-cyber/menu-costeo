@@ -144,6 +144,8 @@ model Organization {
   logoMimeType        String?
 
   users                     User[]
+  /// Quien entra a este negocio. users[] es el campo viejo, que ya no se lee para decidir acceso.
+  miembros                  UserOrganization[]
   products                  Product[]
   productCategories         ProductCategory[]
   recipeCategories          RecipeCategory[]
@@ -434,6 +436,9 @@ model User {
   /// entre ellas con el mismo selector que usa OWNER). Un OWNER ignora esta lista: siempre ve
   /// todas las sucursales de su organizacion sin importar que haya filas aqui.
   sucursales                UserSucursal[]
+  /// Negocios a los que esta persona entra. Esta es la lista que manda; organizationId se dejo
+  /// de leer (ver UserOrganization).
+  organizaciones            UserOrganization[]
   expensesCreated           Expense[]                  @relation("ExpenseCreatedBy")
   costeadores               Costeador[]                @relation("CosteadorCreatedBy")
   asociacionesProveedor     SupplierItemMapping[]      @relation("SupplierItemMappingCreatedBy")
@@ -464,6 +469,33 @@ model UserSucursal {
   @@index([userId])
   @@index([sucursalId])
   @@map("user_sucursales")
+}
+
+/// Acceso de una persona a un negocio.
+///
+/// Antes esto era un campo, User.organizationId, y por eso la misma persona necesitaba una cuenta
+/// por negocio: los socios son duenos de unos restaurantes y empleados en los de los otros, asi
+/// que terminaban con cuatro o cinco correos inventados y se prestaban las sesiones. Esta tabla
+/// es lo que permite una sola cuenta con un correo de verdad.
+///
+/// No lleva papel adentro a proposito. El papel sigue siendo uno solo por persona (User.role) y
+/// aplica igual en todos sus negocios: es la decision que se tomo al disenar esto, y la
+/// consecuencia es que quien es dueno lo es en todos los negocios a los que se le conecte. Por
+/// eso conectar a alguien aqui es cosa del superadmin y de nadie mas.
+///
+/// Mismo molde que UserSucursal, un piso mas arriba.
+model UserOrganization {
+  id             String       @id @default(cuid())
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now())
+
+  @@unique([userId, organizationId])
+  @@index([userId])
+  @@index([organizationId])
+  @@map("user_organizaciones")
 }
 
 model Product {

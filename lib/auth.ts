@@ -12,7 +12,10 @@ declare module "next-auth" {
       email: string;
       name?: string | null;
       role: Role;
-      organizationId: string | null;
+      /// Negocios a los que esta persona entra, ya filtrados a los que estan activos. Cual de
+      /// ellos esta en uso ahora NO se decide aqui: eso lo resuelve requireOrgSession leyendo la
+      /// cookie y validandola contra esta lista.
+      organizationIds: string[];
       allowedPanels: Panel[];
       /// Permisos finos (lo que puede HACER dentro de una pantalla que ya ve).
       permissions: UserPermission[];
@@ -27,7 +30,7 @@ declare module "@auth/core/jwt" {
   interface JWT {
     userId: string;
     role: Role;
-    organizationId: string | null;
+    organizationIds: string[];
     allowedPanels: Panel[];
     permissions: UserPermission[];
     sucursalIds: string[];
@@ -49,7 +52,28 @@ declare module "@auth/core/jwt" {
  */
 const CADA_CUANTO_SE_RELEEN_PERMISOS = 60_000;
 
-const CON_SUCURSALES = { sucursales: { select: { sucursalId: true } } } as const;
+const CON_ACCESOS = {
+  sucursales: { select: { sucursalId: true } },
+  organizaciones: {
+    select: { organizationId: true, organization: { select: { isActive: true } } },
+    // Por antiguedad para que el orden no baile entre una sesion y otra: el primero de la lista
+    // es el negocio por omision cuando no hay cookie, y conviene que siempre sea el mismo.
+    orderBy: { createdAt: "asc" },
+  },
+} as const;
+
+/**
+ * Los negocios a los que esta persona puede entrar hoy.
+ *
+ * Se descartan los desactivados aqui y no mas adelante: si un negocio esta apagado no debe
+ * aparecer en el selector ni poder elegirse con la cookie, y filtrarlo en un solo lugar evita
+ * tener que acordarse de hacerlo en los otros.
+ */
+function negociosActivos(
+  organizaciones: { organizationId: string; organization: { isActive: boolean } }[],
+): string[] {
+  return organizaciones.filter((o) => o.organization.isActive).map((o) => o.organizationId);
+}
 
 /**
  * Encuentra a quien esta entrando, por correo o por nombre de usuario.
@@ -68,19 +92,19 @@ async function buscarQuienEntra(identificador: string) {
   if (!esCorreo(identificador)) {
     return prisma.user.findUnique({
       where: { username: identificador.toLowerCase() },
-      include: CON_SUCURSALES,
+      include: CON_ACCESOS,
     });
   }
 
   const exacto = await prisma.user.findUnique({
     where: { email: identificador },
-    include: CON_SUCURSALES,
+    include: CON_ACCESOS,
   });
   if (exacto) return exacto;
 
   return prisma.user.findFirst({
     where: { email: { equals: identificador, mode: "insensitive" } },
-    include: CON_SUCURSALES,
+    include: CON_ACCESOS,
   });
 }
 
@@ -102,15 +126,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const user = await buscarQuienEntra(identifier.trim());
         if (!user || !user.isActive) return null;
 
-        if (user.organizationId) {
-          // Solo se mira isActive. Sin el select se traia la fila entera, logo en bytes incluido,
-          // en cada intento de entrar.
-          const org = await prisma.organization.findUnique({
-            where: { id: user.organizationId },
-            select: { isActive: true },
-          });
-          if (!org || !org.isActive) return null;
-        }
+        // Quien pertenece a algun negocio pero a ninguno activo, no entra. Se pregunta por la
+        // lista entera y no por uno solo porque ahora una persona puede estar en varios: basta
+        // con que le quede uno prendido. El superadmin no pertenece a ninguno y pasa de largo.
+        const organizationIds = negociosActivos(user.organizaciones);
+        if (user.organizaciones.length > 0 && organizationIds.length === 0) return null;
 
         const passwordMatches = await bcrypt.compare(password, user.hashedPassword);
         if (!passwordMatches) return null;
@@ -120,7 +140,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           email: user.email,
           name: user.name,
           role: user.role,
-          organizationId: user.organizationId,
+          organizationIds,
           allowedPanels: user.allowedPanels,
           permissions: user.permissions,
           sucursalIds: user.sucursales.map((s) => s.sucursalId),
@@ -133,7 +153,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (user) {
         token.userId = user.id as string;
         token.role = (user as { role: Role }).role;
-        token.organizationId = (user as { organizationId: string | null }).organizationId;
+        token.organizationIds = (user as { organizationIds: string[] }).organizationIds;
         token.allowedPanels = (user as { allowedPanels: Panel[] }).allowedPanels;
         token.permissions = (user as { permissions: UserPermission[] }).permissions;
         token.sucursalIds = (user as { sucursalIds: string[] }).sucursalIds;
@@ -151,17 +171,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         select: {
           role: true,
           isActive: true,
-          organizationId: true,
           allowedPanels: true,
           permissions: true,
-          sucursales: { select: { sucursalId: true } },
+          ...CON_ACCESOS,
         },
       });
       token.refrescado = Date.now();
 
       // Si la cuenta se borro o se desactivo, se queda sin accesos de inmediato en vez de seguir
-      // andando con el token viejo hasta que caduque.
+      // andando con el token viejo hasta que caduque. Los negocios se vacian igual que lo demas:
+      // si quedaran puestos, requireOrgSession seguiria dandole uno por bueno.
       if (!vigente || !vigente.isActive) {
+        token.organizationIds = [];
         token.allowedPanels = [];
         token.permissions = [];
         token.sucursalIds = [];
@@ -169,7 +190,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
 
       token.role = vigente.role;
-      token.organizationId = vigente.organizationId;
+      token.organizationIds = negociosActivos(vigente.organizaciones);
       token.allowedPanels = vigente.allowedPanels;
       token.permissions = vigente.permissions;
       token.sucursalIds = vigente.sucursales.map((s) => s.sucursalId);
@@ -178,7 +199,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async session({ session, token }) {
       session.user.id = token.userId;
       session.user.role = token.role;
-      session.user.organizationId = token.organizationId;
+      session.user.organizationIds = token.organizationIds ?? [];
       session.user.allowedPanels = token.allowedPanels ?? [];
       session.user.permissions = token.permissions ?? [];
       session.user.sucursalIds = token.sucursalIds ?? [];

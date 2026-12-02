@@ -288,8 +288,17 @@ export async function createUser(
 
     if (!email) throw new Error("El correo es obligatorio.");
 
+    // Que el correo ya exista dejo de significar "escogiste mal". Desde que una persona puede
+    // entrar a varios negocios, casi siempre significa que esa persona YA tiene cuenta --en otro
+    // negocio de los mismos socios-- y lo que hace falta no es crearla de nuevo sino conectarla.
+    // Eso solo lo hace el superadmin, asi que el mensaje manda ahi en vez de dejar a quien lo lee
+    // inventando otro correo con un numero pegado, que es como nacieron davidmtz1 y gerardo2.
     const existing = await prisma.user.findUnique({ where: { email } });
-    if (existing) throw new Error("Ya existe un usuario con ese correo.");
+    if (existing) {
+      throw new Error(
+        "Esa persona ya tiene una cuenta. Para darle acceso tambien a este negocio, pideselo a quien administra el sistema: no hace falta crearle otra.",
+      );
+    }
 
     const username = await resolverUsuario(formData);
     const hashedPassword = await hashDeContrasenaNueva(formData, [
@@ -313,6 +322,9 @@ export async function createUser(
         allowedPanels,
         permissions,
         sucursales: { create: sucursalIds.map((sucursalId) => ({ sucursalId })) },
+        // La membresia es lo que de verdad da el acceso; organizationId de arriba ya no se lee.
+        // Se da de alta en el negocio de quien lo esta creando y en ninguno mas.
+        organizaciones: { create: { organizationId: user.organizationId } },
       },
     });
   } catch (error) {

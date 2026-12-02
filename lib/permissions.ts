@@ -126,3 +126,23 @@ export function hasPermission(
   if (tieneTodosLosPermisos(role)) return true;
   return (permissions ?? []).includes(permission);
 }
+
+/**
+ * Cual de los negocios de una persona esta mirando ahorita.
+ *
+ * La eleccion llega en una cookie, y una cookie la escribe quien navega. Por eso aqui no se
+ * pregunta "que trae la cookie" sino "lo que trae la cookie esta en SU lista": teclear el id de
+ * un negocio ajeno tiene que no servir de nada. Sin este filtro, cambiar de restaurante seria
+ * cuestion de editar una cadena en el navegador.
+ *
+ * Vive aqui y no junto a requireOrgSession para poder probarse sin levantar media aplicacion, que
+ * es la misma razon por la que el resto de las preguntas de acceso tambien viven en este archivo.
+ *
+ * Quien no tenga ningun negocio recibe null; a esa persona hay que explicarle, no mandarla a otra
+ * pantalla que la rebote.
+ */
+export function negocioActivo(negocios: string[], elegido: string | undefined | null): string | null {
+  if (negocios.length === 0) return null;
+  if (elegido && negocios.includes(elegido)) return elegido;
+  return negocios[0];
+}

@@ -1,13 +1,29 @@
 import { cookies } from "next/headers";
-import { requireOrgSession } from "@/lib/tenant";
+import { requireOrgSession, COOKIE_SUCURSAL_ACTIVA } from "@/lib/tenant";
 import { signOut } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { PANEL_DEFS, hasPanelAccess, veTodasLasSucursales } from "@/lib/permissions";
 import AppShell from "./AppShell";
 import SucursalSwitcher from "./_components/SucursalSwitcher";
+import OrganizacionSwitcher from "./_components/OrganizacionSwitcher";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireOrgSession();
+
+  // El selector de negocio solo se pinta para quien entra a mas de uno: los socios que son
+  // duenos de unos restaurantes y empleados en los de los otros. Para todos los demas no existe
+  // y la barra se ve igual que siempre.
+  let organizacionSwitcher: React.ReactNode = null;
+  if (user.organizationIds.length > 1) {
+    const organizaciones = await prisma.organization.findMany({
+      where: { id: { in: user.organizationIds } },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true },
+    });
+    organizacionSwitcher = (
+      <OrganizacionSwitcher organizaciones={organizaciones} activeId={user.organizationId} />
+    );
+  }
 
   const navItems = PANEL_DEFS.filter((p) => hasPanelAccess(user.role, user.allowedPanels, p.key)).map(
     (p) => ({ href: p.href, label: p.label }),
@@ -26,7 +42,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   });
   if (sucursales.length > 1) {
     const cookieStore = await cookies();
-    const activeId = cookieStore.get("activeSucursalId")?.value;
+    const activeId = cookieStore.get(COOKIE_SUCURSAL_ACTIVA)?.value;
     const activeExists = sucursales.some((s) => s.id === activeId);
     sucursalSwitcher = (
       <SucursalSwitcher sucursales={sucursales} activeId={activeExists ? activeId! : sucursales[0].id} />
@@ -39,6 +55,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const header = (
     <header className="sticky top-0 z-20 border-b border-neutral-200 bg-white/85 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-[1600px] items-center justify-end gap-4 px-6">
+        {organizacionSwitcher}
         {sucursalSwitcher}
         <div className="hidden h-5 w-px bg-neutral-200 sm:block" />
         <form
