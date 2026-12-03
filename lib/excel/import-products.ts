@@ -13,6 +13,12 @@ export type ParsedProductRow = {
   presentationUnitQty: string | null;
   targetStock: string;
   supplierName: string | null;
+  /**
+   * Precio de compra tal como lo paga el negocio (bruto, sin IVA y sin descontar merma), o
+   * null si la celda venia vacia. Quien guarda es el que le aplica el rendimiento, igual que
+   * hace una compra: aqui no se ajusta nada para que el numero siga siendo el que se capturo.
+   */
+  purchaseUnitCost: string | null;
 };
 
 export type RowError = { excelRow: number; message: string };
@@ -44,14 +50,30 @@ function cellText(value: ExcelJS.CellValue): string {
 
 function parseNumber(raw: string): Decimal | null {
   if (!raw) return null;
-  // Tolera "1,829.50" y "85 %" porque es lo que sale de copiar y pegar de otro archivo.
-  const limpio = raw.replace(/[%\s]/g, "").replace(/,/g, "");
+  // Tolera "1,829.50", "85 %" y "$320.00" porque es lo que sale de copiar y pegar de otro archivo.
+  const limpio = raw.replace(/[%$\s]/g, "").replace(/,/g, "");
   try {
     const n = new Decimal(limpio);
     return n.isFinite() ? n : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * En que columna viene el costo.
+ *
+ * Se busca por encabezado y no por posicion fija, que es como se leen las demas, por una razon
+ * concreta: los archivos que ya estan llenos con la plantilla anterior no traen esa columna. Asi
+ * siguen cargando igual, nada mas sin costo, en vez de tronar o de leer el proveedor como precio.
+ */
+function columnaDeCosto(sheet: ExcelJS.Worksheet): number | null {
+  let encontrada: number | null = null;
+  sheet.getRow(1).eachCell((cell, col) => {
+    if (encontrada !== null) return;
+    if (cellText(cell.value).toUpperCase().includes("COSTO")) encontrada = col;
+  });
+  return encontrada;
 }
 
 /**
@@ -74,6 +96,8 @@ export async function parseProductsWorkbook(buffer: Buffer): Promise<ParseResult
     return { rows: [], errors: [{ excelRow: 0, message: "El archivo no tiene ninguna hoja con datos." }] };
   }
 
+  const colCosto = columnaDeCosto(sheet);
+
   const rows: ParsedProductRow[] = [];
   const errors: RowError[] = [];
   const nombresVistos = new Map<string, number>();
@@ -89,9 +113,11 @@ export async function parseProductsWorkbook(buffer: Buffer): Promise<ParseResult
     const presQtyRaw = cellText(row.getCell(6).value);
     const targetRaw = cellText(row.getCell(7).value);
     const supplierRaw = cellText(row.getCell(8).value);
+    const costRaw = colCosto ? cellText(row.getCell(colCosto).value) : "";
 
     const vacia =
-      !name && !categoryRaw && !unitRaw && !yieldRaw && !presLabelRaw && !presQtyRaw && !targetRaw && !supplierRaw;
+      !name && !categoryRaw && !unitRaw && !yieldRaw && !presLabelRaw && !presQtyRaw && !targetRaw &&
+      !supplierRaw && !costRaw;
     if (vacia) return;
 
     const push = (message: string) => errors.push({ excelRow, message });
@@ -160,6 +186,22 @@ export async function parseProductsWorkbook(buffer: Buffer): Promise<ParseResult
       targetStock = parsed;
     }
 
+    // Un 0 no es un costo, es un dato que falta: se trata igual que la celda vacia para no
+    // dejar el catalogo con un precio de cero, que costearia recetas en cero sin que se note.
+    let purchaseUnitCost: string | null = null;
+    if (costRaw) {
+      const parsed = parseNumber(costRaw);
+      if (!parsed) {
+        push(`Costo de compra "${costRaw}" no es un numero.`);
+        return;
+      }
+      if (parsed.lt(0)) {
+        push("El costo de compra no puede ser negativo.");
+        return;
+      }
+      if (parsed.gt(0)) purchaseUnitCost = parsed.toString();
+    }
+
     rows.push({
       excelRow,
       name,
@@ -170,6 +212,7 @@ export async function parseProductsWorkbook(buffer: Buffer): Promise<ParseResult
       presentationUnitQty,
       targetStock: targetStock.toString(),
       supplierName: supplierRaw || null,
+      purchaseUnitCost,
     });
   });
 

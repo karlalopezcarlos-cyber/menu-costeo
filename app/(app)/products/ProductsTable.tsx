@@ -220,7 +220,7 @@ export default function ProductsTable({
                 </td>
                 <td className="px-4 py-3">
                   {product.currentUnitCost === null ? (
-                    <span className="text-neutral-400">Sin compras</span>
+                    <span className="text-neutral-400">Sin costo</span>
                   ) : (
                     <span className="font-medium text-neutral-900">
                       {formatMoney(product.currentUnitCost, 4)}

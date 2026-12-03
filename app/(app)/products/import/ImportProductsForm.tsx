@@ -10,7 +10,8 @@ export default function ImportProductsForm() {
   const [state, formAction, pending] = useActionState(importProducts, initialState);
 
   if (state.result) {
-    const { creados, actualizados, omitidos, categoriasNuevas, proveedoresNuevos } = state.result;
+    const { creados, actualizados, omitidos, conCosto, categoriasNuevas, proveedoresNuevos } =
+      state.result;
     return (
       <div className="space-y-5">
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
@@ -19,6 +20,12 @@ export default function ImportProductsForm() {
             <li>{creados} {creados === 1 ? "producto creado" : "productos creados"}</li>
             {actualizados > 0 && (
               <li>{actualizados} {actualizados === 1 ? "producto actualizado" : "productos actualizados"}</li>
+            )}
+            {conCosto > 0 && (
+              <li>
+                {conCosto} {conCosto === 1 ? "quedo" : "quedaron"} con costo de arranque, asi que
+                tus recetas ya no costean en cero. Cuando captures una compra, ese precio manda.
+              </li>
             )}
             {categoriasNuevas.length > 0 && (
               <li>{categoriasNuevas.length} categorias creadas: {categoriasNuevas.join(", ")}</li>

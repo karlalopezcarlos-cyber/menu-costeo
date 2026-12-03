@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/tenant";
+import { applyYieldFactor } from "@/lib/units";
 import { parseProductsWorkbook, type RowError } from "@/lib/excel/import-products";
 
 export type ImportState = {
@@ -13,6 +14,8 @@ export type ImportState = {
     creados: number;
     actualizados: number;
     omitidos: { name: string; excelRow: number }[];
+    /** Cuantos quedaron con un costo de arranque, para no tener que hacer una segunda carga. */
+    conCosto: number;
     categoriasNuevas: string[];
     proveedoresNuevos: string[];
   };
@@ -25,6 +28,14 @@ export type ImportState = {
  * errores juntos, para que el usuario corrija una vez y vuelva a subir el mismo archivo en vez
  * de descubrir los problemas de uno en uno. Las categorias y los proveedores que no existen se
  * crean (el proveedor nada mas con el nombre: sus datos de contacto se completan despues).
+ *
+ * El costo de la plantilla se guarda en `Product.currentUnitCost`, que es el costo de catalogo
+ * de TODO el negocio: es el tercer escalon de getSucursalProductCosts, el que se usa justo
+ * cuando una sucursal todavia no tiene compras de ese producto. Por eso sirve para arrancar sin
+ * ceros, y por eso no hay que quitarlo despues: en cuanto una sucursal captura una compra, esa
+ * compra manda sobre el catalogo para esa sucursal, sola. Se guarda ya ajustado por rendimiento,
+ * igual que `computedUnitCost` de una compra, porque si no un producto con merma quedaria
+ * costeando mas barato de la plantilla que de su primera compra al mismo precio.
  *
  * Las altas se hacen con un solo createMany y las actualizaciones en un $transaction por lotes:
  * con un catalogo de cientos de productos, insertarlos uno por uno dentro de una transaccion
@@ -125,8 +136,12 @@ export async function importProducts(
       presentationUnitLabel: string | null;
       presentationUnitQty: string | null;
       defaultSupplierId: string | null;
+      currentUnitCost?: string;
+      currentUnitCostUpdatedAt?: Date;
     }[] = [];
     const porActualizar: { id: string; data: Record<string, unknown> }[] = [];
+    const ahora = new Date();
+    let conCosto = 0;
 
     for (const row of rows) {
       const categoryId = row.categoryName
@@ -139,6 +154,12 @@ export async function importProducts(
         ? (proveedorPorNombre.get(row.supplierName.toUpperCase())?.id ?? null)
         : null;
 
+      // Dejar la celda de costo vacia tampoco borra el costo que ya tenia, por lo mismo que
+      // el proveedor: una celda en blanco es "no lo estoy tocando", no "ponlo en cero".
+      const costoNeto = row.purchaseUnitCost
+        ? applyYieldFactor(row.purchaseUnitCost, row.yieldPercentage).toDecimalPlaces(6).toString()
+        : null;
+
       const datos = {
         categoryId,
         baseUnit: row.baseUnit,
@@ -147,6 +168,7 @@ export async function importProducts(
         presentationUnitLabel: row.presentationUnitLabel,
         presentationUnitQty: row.presentationUnitQty,
         ...(defaultSupplierId ? { defaultSupplierId } : {}),
+        ...(costoNeto ? { currentUnitCost: costoNeto, currentUnitCostUpdatedAt: ahora } : {}),
       };
 
       const existente = existentePorNombre.get(row.name.toUpperCase());
@@ -156,6 +178,7 @@ export async function importProducts(
           continue;
         }
         porActualizar.push({ id: existente.id, data: datos });
+        if (costoNeto) conCosto++;
         continue;
       }
 
@@ -165,6 +188,7 @@ export async function importProducts(
         defaultSupplierId,
         ...datos,
       });
+      if (costoNeto) conCosto++;
     }
 
     if (porCrear.length > 0) {
@@ -182,11 +206,15 @@ export async function importProducts(
 
     revalidatePath("/products");
     revalidatePath("/orders/new");
+    // El costo nuevo cambia lo que cuesta cada receta que use el producto.
+    revalidatePath("/recipes");
+    revalidatePath("/dashboard");
     return {
       result: {
         creados: porCrear.length,
         actualizados: porActualizar.length,
         omitidos,
+        conCosto,
         categoriasNuevas,
         proveedoresNuevos,
       },

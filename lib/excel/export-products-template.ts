@@ -8,6 +8,9 @@ import { UNITS, UNIT_LABELS } from "@/lib/units";
  * de listas que alimenta los menus desplegables de Unidad base, Categoria y Proveedor. Las
  * listas se generan con las categorias y proveedores que ya existen en la organizacion, pero el
  * importador acepta nombres nuevos y los crea, para no obligar a configurarlos antes de la carga.
+ *
+ * El "Costo de compra" va al final y no junto a la unidad, que seria lo logico de leer, porque
+ * mover las demas columnas romperia los archivos que ya estan llenos con la plantilla anterior.
  */
 export async function buildProductsTemplateWorkbook(
   categories: string[],
@@ -26,7 +29,10 @@ export async function buildProductsTemplateWorkbook(
     { header: "Presentacion: contenido", key: "presQty", width: 22 },
     { header: "Stock objetivo", key: "target", width: 15 },
     { header: "Proveedor habitual", key: "supplier", width: 26 },
+    { header: "Costo de compra", key: "cost", width: 18 },
   ];
+
+  sheet.getColumn("cost").numFmt = "#,##0.00";
 
   const header = sheet.getRow(1);
   header.font = { bold: true, color: { argb: "FFF0EDE8" } };
@@ -37,8 +43,8 @@ export async function buildProductsTemplateWorkbook(
 
   // Dos ejemplos, en gris y en cursiva para que se note que hay que borrarlos.
   const ejemplos = [
-    { name: "ACEITE DE OLIVA", category: "ABARROTES", unit: "LT", yield: 100, presLabel: "Botella", presQty: 0.75, target: 12, supplier: "ABARROTERA DEL CENTRO" },
-    { name: "CAMARON", category: "PESCADOS Y MARISCOS", unit: "KG", yield: 100, presLabel: "", presQty: "", target: 8, supplier: "PESCADERIA EL MUELLE" },
+    { name: "ACEITE DE OLIVA", category: "ABARROTES", unit: "LT", yield: 100, presLabel: "Botella", presQty: 0.75, target: 12, supplier: "ABARROTERA DEL CENTRO", cost: 385 },
+    { name: "CAMARON", category: "PESCADOS Y MARISCOS", unit: "KG", yield: 100, presLabel: "", presQty: "", target: 8, supplier: "PESCADERIA EL MUELLE", cost: 320 },
   ];
   for (const ejemplo of ejemplos) {
     const row = sheet.addRow(ejemplo);
@@ -94,6 +100,7 @@ export async function buildProductsTemplateWorkbook(
     ["Presentacion: contenido", "No", "Cuanto trae esa presentacion, EN LA UNIDAD BASE. Una botella de 750 ml con unidad base LT = 0.75. Un pie tabla de madera 2x1 con unidad base M = 1.829."],
     ["Stock objetivo", "No", "Cuanto quieres tener siempre en existencia, en la unidad base. Se usa para sugerir pedidos. Vacio o 0 = sin objetivo."],
     ["Proveedor habitual", "No", "Con quien pides normalmente este producto. El pedido sugerido se desglosa con esto: un pedido por proveedor. Si escribes un proveedor que no existe, el sistema lo crea solo con el nombre y despues le completas telefono y correo en Configuracion > Proveedores."],
+    ["Costo de compra", "No", "Lo que te cuesta HOY una unidad base, sin IVA: si la unidad base es KG, el precio del kilo. Es para que las recetas no costeen en cero mientras no haya compras capturadas. Escribelo tal como lo pagas: si el producto tiene rendimiento menor a 100, el sistema le aplica la merma solo. En cuanto captures una compra de ese producto, manda la compra y este numero deja de usarse. Vacio o 0 = sin costo."],
     ["", "", "Nota: los productos que se obtienen por proceso (ej. CAMARON LIMPIO) no se cargan aqui. Se crean en Productos marcando \"se obtiene por proceso\", porque su costo lo fija cada limpieza y no una compra."],
   ];
   for (const [col, req, desc] of filas) {
