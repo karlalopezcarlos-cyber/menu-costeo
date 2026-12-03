@@ -41,7 +41,7 @@ export default function PaymentsSupplierList({
 
   const hayPeriodo = Boolean(dateFrom || dateTo);
 
-  /** Comprado y pagado de cada proveedor dentro del periodo elegido. */
+  /** Cargado (compras + gastos) y pagado de cada proveedor dentro del periodo elegido. */
   const periodoPorProveedor = useMemo(() => {
     const mapa = new Map<string, { purchased: number; paid: number }>();
     for (const m of movements) {
@@ -144,7 +144,7 @@ export default function PaymentsSupplierList({
             <tr>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Proveedor</th>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-right">
-                {hayPeriodo ? "Comprado en el periodo" : "Total comprado"}
+                {hayPeriodo ? "Cargado en el periodo" : "Total cargado"}
               </th>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-right">
                 {hayPeriodo ? "Pagado en el periodo" : "Total pagado"}

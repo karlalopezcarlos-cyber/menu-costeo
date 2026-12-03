@@ -5,9 +5,10 @@ import { puedeVerCuentas } from "@/lib/cuentas/acceso";
 import { cargarCuentasConSaldo } from "@/lib/cuentas/cuentas";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { computeDueInfo } from "@/lib/payments/credit";
+import { claveDeFolio, claveDeGasto } from "@/lib/payments/documentos";
 import SupplierPaymentsManager, {
   type LegacyAdvanceRow,
-  type FolioRow,
+  type DocumentoRow,
   type OrphanedFolioRow,
 } from "./SupplierPaymentsManager";
 
@@ -19,7 +20,7 @@ export default async function SupplierPaymentsPage({
   const { supplierId } = await params;
   const user = await requireSucursalContext();
 
-  const [supplier, allSuppliers, purchases, payments] = await Promise.all([
+  const [supplier, allSuppliers, purchases, gastos, payments] = await Promise.all([
     prisma.supplier.findFirst({ where: { id: supplierId, organizationId: user.organizationId } }),
     prisma.supplier.findMany({
       where: { organizationId: user.organizationId },
@@ -29,6 +30,20 @@ export default async function SupplierPaymentsPage({
     prisma.purchase.findMany({
       where: { sucursalId: user.sucursalId, supplierId },
       select: { folio: true, purchaseDate: true, totalPrice: true, invoiceFolio: true },
+    }),
+    // Los gastos de este proveedor son documentos por pagar igual que los folios: no pasan
+    // por compras, asi que no tienen folio, y sin esto no aparecian en ningun lado.
+    prisma.expense.findMany({
+      where: { sucursalId: user.sucursalId, supplierId },
+      select: {
+        id: true,
+        date: true,
+        concept: true,
+        amount: true,
+        invoiceFolio: true,
+        // El egreso con que se pago al capturarlo, si se eligio cuenta: ese gasto ya se pago.
+        pago: { select: { amount: true, date: true } },
+      },
     }),
     prisma.supplierPayment.findMany({
       where: { sucursalId: user.sucursalId, supplierId },
@@ -47,6 +62,20 @@ export default async function SupplierPaymentsPage({
     const current = lastPaidDateByFolio.get(payment.folio);
     if (!current || payment.paidDate > current) {
       lastPaidDateByFolio.set(payment.folio, payment.paidDate);
+    }
+  }
+
+  const abonadoByGasto = new Map<string, number>();
+  const lastPaidDateByGasto = new Map<string, Date>();
+  for (const payment of payments) {
+    if (payment.expenseId === null) continue;
+    abonadoByGasto.set(
+      payment.expenseId,
+      (abonadoByGasto.get(payment.expenseId) ?? 0) + Number(payment.amount),
+    );
+    const current = lastPaidDateByGasto.get(payment.expenseId);
+    if (!current || payment.paidDate > current) {
+      lastPaidDateByGasto.set(payment.expenseId, payment.paidDate);
     }
   }
 
@@ -70,7 +99,7 @@ export default async function SupplierPaymentsPage({
     }
   }
 
-  const folioRows: FolioRow[] = [...byFolio.entries()]
+  const folioRows: DocumentoRow[] = [...byFolio.entries()]
     .map(([folio, data]) => {
       const abonado = abonadoByFolio.get(folio) ?? 0;
       const lastPaidDate = lastPaidDateByFolio.get(folio) ?? null;
@@ -78,6 +107,9 @@ export default async function SupplierPaymentsPage({
       // El vencimiento solo interesa mientras el folio siga debiendose.
       const due = isPaid ? null : computeDueInfo(new Date(data.dateValue), supplier.creditDays);
       return {
+        docKey: claveDeFolio(folio),
+        kind: "folio" as const,
+        concepto: null,
         folio,
         folioLabel: formatPurchaseFolio(folio),
         invoiceFolio: data.invoiceFolio,
@@ -91,8 +123,38 @@ export default async function SupplierPaymentsPage({
         dueLabel: due?.label ?? null,
         dueState: due?.state ?? null,
       };
-    })
-    .sort((a, b) => b.folio - a.folio);
+    });
+
+  const gastoRows: DocumentoRow[] = gastos.map((gasto) => {
+    const total = Number(gasto.amount);
+    const abonado = (abonadoByGasto.get(gasto.id) ?? 0) + Number(gasto.pago?.amount ?? 0);
+    const lastPaidDate = lastPaidDateByGasto.get(gasto.id) ?? gasto.pago?.date ?? null;
+    const isPaid = abonado >= total - 0.005;
+    const due = isPaid ? null : computeDueInfo(gasto.date, supplier.creditDays);
+    return {
+      docKey: claveDeGasto(gasto.id),
+      kind: "gasto" as const,
+      concepto: gasto.concept,
+      folio: null,
+      folioLabel: gasto.concept,
+      invoiceFolio: gasto.invoiceFolio,
+      dateLabel: gasto.date.toLocaleDateString("es-MX", { timeZone: "UTC" }),
+      dateValue: gasto.date.getTime(),
+      total,
+      abonado,
+      isPaid,
+      paidDateLabel: lastPaidDate ? lastPaidDate.toLocaleDateString("es-MX", { timeZone: "UTC" }) : null,
+      dueDateLabel: due?.dueDateLabel ?? null,
+      dueLabel: due?.label ?? null,
+      dueState: due?.state ?? null,
+    };
+  });
+
+  // Lo mas reciente primero. Se ordena por fecha y no por folio porque ya no todos los
+  // documentos tienen folio, y un gasto del lunes tiene que caer entre las compras del lunes.
+  const documentos: DocumentoRow[] = [...folioRows, ...gastoRows].sort(
+    (a, b) => b.dateValue - a.dateValue || b.folioLabel.localeCompare(a.folioLabel),
+  );
 
   // Pagos "huerfanos": tienen folio pero ese folio ya no tiene ninguna compra (se elimino la
   // compra sin quitar antes el pago -- ya no se puede prevenir esto para datos viejos, pero se
@@ -102,6 +164,9 @@ export default async function SupplierPaymentsPage({
     .map(([folio, amount]) => {
       const lastPaidDate = lastPaidDateByFolio.get(folio) ?? null;
       return {
+        docKey: claveDeFolio(folio),
+        kind: "folio" as const,
+        concepto: null,
         folio,
         folioLabel: formatPurchaseFolio(folio),
         amount,
@@ -113,7 +178,7 @@ export default async function SupplierPaymentsPage({
   // Abonos antiguos sin folio (de antes de este cambio): ya no se pueden crear nuevos asi, pero
   // se muestran para no esconder dinero que ya se resto del saldo.
   const legacyAdvanceRows: LegacyAdvanceRow[] = payments
-    .filter((p) => p.folio === null)
+    .filter((p) => p.folio === null && p.expenseId === null)
     .map((p) => ({
       id: p.id,
       amount: Number(p.amount),
@@ -122,7 +187,9 @@ export default async function SupplierPaymentsPage({
     }))
     .sort((a, b) => b.paidDateLabel.localeCompare(a.paidDateLabel));
 
-  const totalPurchased = purchases.reduce((sum, p) => sum + Number(p.totalPrice), 0);
+  const totalPurchased =
+    purchases.reduce((sum, p) => sum + Number(p.totalPrice), 0) +
+    gastos.reduce((sum, g) => sum + Number(g.amount), 0);
   const totalPaid = payments.reduce((sum, p) => sum + Number(p.amount), 0);
   const balance = totalPurchased - totalPaid;
 
@@ -139,7 +206,7 @@ export default async function SupplierPaymentsPage({
     <SupplierPaymentsManager
       supplier={{ id: supplier.id, name: supplier.name }}
       allSuppliers={allSuppliers}
-      folioRows={folioRows}
+      documentos={documentos}
       orphanedFolioRows={orphanedFolioRows}
       legacyAdvanceRows={legacyAdvanceRows}
       cuentas={cuentas}

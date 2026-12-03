@@ -2,39 +2,66 @@ import { prisma } from "@/lib/prisma";
 import { computeDueInfo } from "@/lib/payments/credit";
 
 /**
- * El saldo de un proveedor es simplemente lo comprado menos lo pagado: cada folio marcado como
- * pagado genera un SupplierPayment por el total de ese folio, y cada adelanto (folio null) resta
- * directo. No hace falta llevar un booleano "pagado" aparte en Purchase.
+ * Lo que se le debe a un proveedor sale de dos lados, no de uno:
  *
- * Saldo de todos los proveedores de UNA SUCURSAL, en dos consultas agrupadas (sin N+1). Un
- * proveedor compartido por la organizacion puede tener saldo distinto en cada sucursal, porque sus
- * compras y pagos ya son por sucursal (cada una compra/paga de forma independiente).
+ *   - Las COMPRAS, agrupadas por folio. Cada folio marcado como pagado genera un SupplierPayment
+ *     por su total, y cada adelanto (folio null) resta directo.
+ *   - Los GASTOS con proveedor: renta, nomina, el garrafon de agua. No pasan por el flujo de
+ *     compras y por eso no tienen folio; durante un tiempo eso los dejo fuera de esta pantalla
+ *     por completo, asi que un proveedor al que solo se le capturaban gastos aparecia en $0.00.
+ *     Cada gasto cuenta como su propio documento por pagar y se abona con `expenseId`.
+ *
+ * Los gastos SIN proveedor no entran, y no es un olvido: son los renglones de resumen mensual
+ * (gastos de personal, gastos fijos) que no se le deben a nadie en particular. Esta pantalla
+ * esta organizada por proveedor y ahi no tendrian a quien colgarse.
+ *
+ * Una advertencia para quien lea los totales: `Purchase.totalPrice` es el subtotal SIN impuesto
+ * y `Expense.amount` viene CON IVA. Cada documento es consistente consigo mismo -lo que dice que
+ * debes es lo que vas a abonar- pero el gran total de un proveedor mezcla las dos bases.
  */
 export async function computeAllSupplierBalances(
   sucursalId: string,
 ): Promise<Map<string, { totalPurchased: number; totalPaid: number; balance: number }>> {
-  const [purchaseGroups, paymentGroups] = await Promise.all([
+  const [purchaseGroups, expenseGroups, paymentGroups, gastosYaPagados] = await Promise.all([
     prisma.purchase.groupBy({
       by: ["supplierId"],
       where: { sucursalId, supplierId: { not: null } },
       _sum: { totalPrice: true },
+    }),
+    prisma.expense.groupBy({
+      by: ["supplierId"],
+      where: { sucursalId, supplierId: { not: null } },
+      _sum: { amount: true },
     }),
     prisma.supplierPayment.groupBy({
       by: ["supplierId"],
       where: { sucursalId },
       _sum: { amount: true },
     }),
+    // Gastos que se capturaron eligiendo cuenta: ya salio el dinero, no se deben.
+    prisma.expense.findMany({
+      where: { sucursalId, supplierId: { not: null }, pago: { isNot: null } },
+      select: { supplierId: true, pago: { select: { amount: true } } },
+    }),
   ]);
 
-  const purchasedBySupplier = new Map(
-    purchaseGroups.map((g) => [g.supplierId as string, Number(g._sum.totalPrice ?? 0)]),
-  );
-  const paidBySupplier = new Map(paymentGroups.map((g) => [g.supplierId, Number(g._sum.amount ?? 0)]));
+  const cargadoPorProveedor = new Map<string, number>();
+  const sumar = (supplierId: string, monto: number) => {
+    cargadoPorProveedor.set(supplierId, (cargadoPorProveedor.get(supplierId) ?? 0) + monto);
+  };
+  for (const g of purchaseGroups) sumar(g.supplierId as string, Number(g._sum.totalPrice ?? 0));
+  for (const g of expenseGroups) sumar(g.supplierId as string, Number(g._sum.amount ?? 0));
 
-  const supplierIds = new Set([...purchasedBySupplier.keys(), ...paidBySupplier.keys()]);
+  const paidBySupplier = new Map(paymentGroups.map((g) => [g.supplierId, Number(g._sum.amount ?? 0)]));
+  for (const g of gastosYaPagados) {
+    const supplierId = g.supplierId as string;
+    paidBySupplier.set(supplierId, (paidBySupplier.get(supplierId) ?? 0) + Number(g.pago?.amount ?? 0));
+  }
+
+  const supplierIds = new Set([...cargadoPorProveedor.keys(), ...paidBySupplier.keys()]);
   const result = new Map<string, { totalPurchased: number; totalPaid: number; balance: number }>();
   for (const supplierId of supplierIds) {
-    const totalPurchased = purchasedBySupplier.get(supplierId) ?? 0;
+    const totalPurchased = cargadoPorProveedor.get(supplierId) ?? 0;
     const totalPaid = paidBySupplier.get(supplierId) ?? 0;
     result.set(supplierId, { totalPurchased, totalPaid, balance: totalPurchased - totalPaid });
   }
@@ -42,48 +69,88 @@ export async function computeAllSupplierBalances(
 }
 
 /**
- * Folios vencidos y proximo vencimiento por proveedor, para la lista de cuentas por pagar.
+ * Cuanto se ha cubierto de cada gasto. Dos fuentes, y las dos cuentan:
  *
- * Un folio cuenta como vencido cuando ya paso su fecha limite (fecha de compra + dias de
- * credito del proveedor) y todavia le falta por abonar. Se resuelve en dos consultas agrupadas,
- * sin recorrer compra por compra.
+ *   - Los abonos hechos desde Pagos (`SupplierPayment.expenseId`).
+ *   - El egreso que se genero al capturar el gasto, cuando ahi mismo se eligio una cuenta. Ese
+ *     gasto nacio pagado: el dinero ya salio de la caja. Si no se contara aqui, aparecaria
+ *     debiendose en Pagos y alguien lo pagaria por segunda vez.
+ *
+ * Se devuelve en numero y no en Decimal porque todos los que lo usan comparan contra totales que
+ * ya venian en numero; la unica resta que importa lleva su tolerancia de medio centavo.
+ */
+export async function abonosPorGasto(
+  sucursalId: string,
+  expenseIds?: string[],
+): Promise<Map<string, number>> {
+  const filtro = expenseIds ? { id: { in: expenseIds } } : {};
+  const [abonos, conEgresoPropio] = await Promise.all([
+    prisma.supplierPayment.groupBy({
+      by: ["expenseId"],
+      where: { sucursalId, expenseId: expenseIds ? { in: expenseIds } : { not: null } },
+      _sum: { amount: true },
+    }),
+    prisma.expense.findMany({
+      where: { sucursalId, supplierId: { not: null }, pago: { isNot: null }, ...filtro },
+      select: { id: true, pago: { select: { amount: true } } },
+    }),
+  ]);
+
+  const porGasto = new Map<string, number>();
+  const sumar = (id: string, monto: number) => porGasto.set(id, (porGasto.get(id) ?? 0) + monto);
+  for (const a of abonos) {
+    if (a.expenseId) sumar(a.expenseId, Number(a._sum.amount ?? 0));
+  }
+  for (const g of conEgresoPropio) {
+    if (g.pago) sumar(g.id, Number(g.pago.amount));
+  }
+  return porGasto;
+}
+
+/**
+ * Documentos vencidos y proximo vencimiento por proveedor, para la lista de cuentas por pagar.
+ *
+ * Un documento cuenta como vencido cuando ya paso su fecha limite (su fecha + los dias de
+ * credito del proveedor) y todavia le falta por abonar. Cuenta igual un folio de compra que un
+ * gasto: para quien cobra, una renta vencida es tan vencida como una factura.
  */
 export async function computeOverdueBySupplier(
   sucursalId: string,
   creditDaysBySupplier: Map<string, number | null>,
 ): Promise<Map<string, { overdueCount: number; nextDueDays: number | null }>> {
-  const [purchaseGroups, paymentGroups] = await Promise.all([
+  const [purchaseGroups, expenses, folioPayments, gastoPayments] = await Promise.all([
     prisma.purchase.groupBy({
       by: ["supplierId", "folio"],
       where: { sucursalId, supplierId: { not: null } },
       _sum: { totalPrice: true },
       _min: { purchaseDate: true },
     }),
+    prisma.expense.findMany({
+      where: { sucursalId, supplierId: { not: null } },
+      select: { id: true, supplierId: true, date: true, amount: true },
+    }),
     prisma.supplierPayment.groupBy({
       by: ["supplierId", "folio"],
       where: { sucursalId, folio: { not: null } },
       _sum: { amount: true },
     }),
+    abonosPorGasto(sucursalId),
   ]);
 
   const paidByKey = new Map(
-    paymentGroups.map((g) => [`${g.supplierId}:${g.folio}`, Number(g._sum.amount ?? 0)]),
+    folioPayments.map((g) => [`${g.supplierId}:${g.folio}`, Number(g._sum.amount ?? 0)]),
   );
+  const paidByExpense = gastoPayments;
 
   const result = new Map<string, { overdueCount: number; nextDueDays: number | null }>();
-  for (const group of purchaseGroups) {
-    const supplierId = group.supplierId as string;
+
+  const considerar = (supplierId: string, fecha: Date, total: number, abonado: number) => {
     const creditDays = creditDaysBySupplier.get(supplierId);
-    if (creditDays === null || creditDays === undefined) continue;
+    if (creditDays === null || creditDays === undefined) return;
+    if (abonado >= total - 0.005) return; // ya esta cubierto
 
-    const total = Number(group._sum.totalPrice ?? 0);
-    const paid = paidByKey.get(`${supplierId}:${group.folio}`) ?? 0;
-    if (paid >= total - 0.005) continue; // ya esta cubierto
-
-    const purchaseDate = group._min.purchaseDate;
-    if (!purchaseDate) continue;
-    const due = computeDueInfo(purchaseDate, creditDays);
-    if (!due) continue;
+    const due = computeDueInfo(fecha, creditDays);
+    if (!due) return;
 
     const current = result.get(supplierId) ?? { overdueCount: 0, nextDueDays: null };
     if (due.daysLeft < 0) {
@@ -92,7 +159,29 @@ export async function computeOverdueBySupplier(
       current.nextDueDays = due.daysLeft;
     }
     result.set(supplierId, current);
+  };
+
+  for (const group of purchaseGroups) {
+    const supplierId = group.supplierId as string;
+    const purchaseDate = group._min.purchaseDate;
+    if (!purchaseDate) continue;
+    considerar(
+      supplierId,
+      purchaseDate,
+      Number(group._sum.totalPrice ?? 0),
+      paidByKey.get(`${supplierId}:${group.folio}`) ?? 0,
+    );
   }
+
+  for (const gasto of expenses) {
+    considerar(
+      gasto.supplierId as string,
+      gasto.date,
+      Number(gasto.amount),
+      paidByExpense.get(gasto.id) ?? 0,
+    );
+  }
+
   return result;
 }
 
@@ -112,11 +201,16 @@ export type SupplierDailyMovement = {
  * ano de operacion y diez proveedores son unos cuantos cientos de renglones, no miles.
  */
 export async function loadSupplierDailyMovements(sucursalId: string): Promise<SupplierDailyMovement[]> {
-  const [purchaseGroups, paymentGroups] = await Promise.all([
+  const [purchaseGroups, expenseGroups, paymentGroups] = await Promise.all([
     prisma.purchase.groupBy({
       by: ["supplierId", "purchaseDate"],
       where: { sucursalId, supplierId: { not: null } },
       _sum: { totalPrice: true },
+    }),
+    prisma.expense.groupBy({
+      by: ["supplierId", "date"],
+      where: { sucursalId, supplierId: { not: null } },
+      _sum: { amount: true },
     }),
     prisma.supplierPayment.groupBy({
       by: ["supplierId", "paidDate"],
@@ -137,6 +231,9 @@ export async function loadSupplierDailyMovements(sucursalId: string): Promise<Su
 
   for (const g of purchaseGroups) {
     acumular(g.supplierId as string, dia(g.purchaseDate), "purchased", Number(g._sum.totalPrice ?? 0));
+  }
+  for (const g of expenseGroups) {
+    acumular(g.supplierId as string, dia(g.date), "purchased", Number(g._sum.amount ?? 0));
   }
   for (const g of paymentGroups) {
     acumular(g.supplierId, dia(g.paidDate), "paid", Number(g._sum.amount ?? 0));

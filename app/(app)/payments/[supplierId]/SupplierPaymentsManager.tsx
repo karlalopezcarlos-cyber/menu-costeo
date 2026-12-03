@@ -4,9 +4,16 @@ import { Fragment, useActionState, useEffect, useMemo, useState, useTransition }
 import { useRouter } from "next/navigation";
 import SearchableSelect from "../../_components/SearchableSelect";
 import { addFolioPayment, settleFolios, resetFolios, deleteAdvancePayment } from "./actions";
+import { claveDeFolio } from "@/lib/payments/documentos";
 
-export type FolioRow = {
-  folio: number;
+export type DocumentoRow = {
+  /** Clave del documento ("f:12" una compra, "g:<id>" un gasto). Ver lib/payments/documentos. */
+  docKey: string;
+  kind: "folio" | "gasto";
+  /** Lo que se pago, solo en los gastos: renta, nomina, garrafones. Null en una compra. */
+  concepto: string | null;
+  /** Null en un gasto: no pasa por el flujo de compras y por eso no tiene consecutivo. */
+  folio: number | null;
   folioLabel: string;
   /** Folio de la factura del proveedor: el numero que viene en el papel. */
   invoiceFolio: string | null;
@@ -48,14 +55,14 @@ const abonoInitialState: { error?: string } = {};
 
 function AbonoForm({
   supplierId,
-  folio,
+  doc,
   remaining,
   onDone,
   cuentas,
   cuentaId,
 }: {
   supplierId: string;
-  folio: number;
+  doc: string;
   remaining: number;
   onDone: () => void;
   cuentas: { id: string; name: string }[];
@@ -74,7 +81,7 @@ function AbonoForm({
       <td colSpan={8} className="px-4 py-3">
         <form action={formAction} className="flex flex-wrap items-end gap-3">
           <input type="hidden" name="supplierId" value={supplierId} />
-          <input type="hidden" name="folio" value={folio} />
+          <input type="hidden" name="doc" value={doc} />
           <div className="space-y-1">
             <label className="text-xs font-medium text-neutral-500">Monto del abono</label>
             <div className="relative">
@@ -120,7 +127,7 @@ function AbonoForm({
               </select>
             </div>
           )}
-          <p className="text-xs text-neutral-500">Saldo pendiente de este folio: {money(remaining)}</p>
+          <p className="text-xs text-neutral-500">Saldo pendiente de este documento: {money(remaining)}</p>
           <button
             type="submit"
             disabled={pending}
@@ -147,7 +154,7 @@ function FolioPaymentRow({
   cuentaId,
 }: {
   supplierId: string;
-  row: FolioRow;
+  row: DocumentoRow;
   checked: boolean;
   onToggleChecked: (checked: boolean) => void;
   cuentas: { id: string; name: string }[];
@@ -161,7 +168,7 @@ function FolioPaymentRow({
     startTransition(async () => {
       const formData = new FormData();
       formData.set("supplierId", supplierId);
-      formData.set("folios", String(row.folio));
+      formData.set("docs", row.docKey);
       if (checked) {
         formData.set("paidDate", todayInputValue());
         formData.set("accountId", cuentaId);
@@ -191,6 +198,13 @@ function FolioPaymentRow({
             </>
           ) : (
             <span className="font-medium text-neutral-900">{row.folioLabel}</span>
+          )}
+          {/* Sin esto, una renta y una factura se ven igual y no se entiende por que una no
+              tiene consecutivo. */}
+          {row.kind === "gasto" && (
+            <span className="mt-1 inline-block rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+              Gasto
+            </span>
           )}
         </td>
         <td className="px-4 py-3 text-neutral-500">{row.dateLabel}</td>
@@ -248,7 +262,7 @@ function FolioPaymentRow({
       {showAbonoForm && (
         <AbonoForm
           supplierId={supplierId}
-          folio={row.folio}
+          doc={row.docKey}
           remaining={remaining}
           onDone={() => setShowAbonoForm(false)}
           cuentas={cuentas}
@@ -262,7 +276,7 @@ function FolioPaymentRow({
 export default function SupplierPaymentsManager({
   supplier,
   allSuppliers,
-  folioRows,
+  documentos,
   orphanedFolioRows,
   legacyAdvanceRows,
   totalPurchased,
@@ -272,7 +286,7 @@ export default function SupplierPaymentsManager({
 }: {
   supplier: { id: string; name: string };
   allSuppliers: { id: string; name: string }[];
-  folioRows: FolioRow[];
+  documentos: DocumentoRow[];
   orphanedFolioRows: OrphanedFolioRow[];
   legacyAdvanceRows: LegacyAdvanceRow[];
   totalPurchased: number;
@@ -286,7 +300,7 @@ export default function SupplierPaymentsManager({
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [onlyUnpaid, setOnlyUnpaid] = useState(false);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkPending, startBulkTransition] = useTransition();
   // Con que cuenta se esta pagando en esta sesion de la pantalla. Se elige una vez arriba y
   // vale para todo lo que se marque abajo: nadie quiere escogerla factura por factura.
@@ -297,14 +311,15 @@ export default function SupplierPaymentsManager({
   const folioQuery = folioSearch.trim().toLowerCase();
 
   const filteredRows = useMemo(() => {
-    return folioRows.filter((row) => {
+    return documentos.filter((row) => {
       if (fromValue !== null && row.dateValue < fromValue) return false;
       if (toValue !== null && row.dateValue > toValue) return false;
       // La busqueda cubre el folio de la factura y el consecutivo del sistema: el usuario
       // teclea lo que trae en el papel sin saber cual es cual.
       const coincide =
         row.folioLabel.toLowerCase().includes(folioQuery) ||
-        String(row.folio).includes(folioQuery) ||
+        (row.concepto?.toLowerCase().includes(folioQuery) ?? false) ||
+        (row.folio !== null && String(row.folio).includes(folioQuery)) ||
         (row.invoiceFolio?.toLowerCase().includes(folioQuery) ?? false);
       if (folioQuery && !coincide) {
         return false;
@@ -312,7 +327,7 @@ export default function SupplierPaymentsManager({
       if (onlyUnpaid && row.isPaid) return false;
       return true;
     });
-  }, [folioRows, fromValue, toValue, folioQuery, onlyUnpaid]);
+  }, [documentos, fromValue, toValue, folioQuery, onlyUnpaid]);
 
   const hayFiltro = Boolean(folioQuery || dateFrom || dateTo || onlyUnpaid);
 
@@ -325,34 +340,34 @@ export default function SupplierPaymentsManager({
     return { comprado, pagado, saldo: comprado - pagado };
   }, [filteredRows]);
 
-  const allFilteredSelected = filteredRows.length > 0 && filteredRows.every((row) => selected.has(row.folio));
+  const allFilteredSelected = filteredRows.length > 0 && filteredRows.every((row) => selected.has(row.docKey));
 
   function toggleSelectAll() {
     if (allFilteredSelected) {
       setSelected(new Set());
     } else {
-      setSelected(new Set(filteredRows.map((row) => row.folio)));
+      setSelected(new Set(filteredRows.map((row) => row.docKey)));
     }
   }
 
-  function toggleRow(folio: number, checked: boolean) {
+  function toggleRow(docKey: string, checked: boolean) {
     setSelected((prev) => {
       const next = new Set(prev);
-      if (checked) next.add(folio);
-      else next.delete(folio);
+      if (checked) next.add(docKey);
+      else next.delete(docKey);
       return next;
     });
   }
 
-  const selectedRows = folioRows.filter((row) => selected.has(row.folio));
+  const selectedRows = documentos.filter((row) => selected.has(row.docKey));
 
   function bulkPay() {
-    const folios = selectedRows.map((row) => row.folio);
-    if (folios.length === 0) return;
+    const docs = selectedRows.map((row) => row.docKey);
+    if (docs.length === 0) return;
     startBulkTransition(async () => {
       const formData = new FormData();
       formData.set("supplierId", supplier.id);
-      formData.set("folios", folios.join(","));
+      formData.set("docs", docs.join(","));
       formData.set("paidDate", todayInputValue());
       formData.set("accountId", cuentaId);
       await settleFolios(formData);
@@ -361,12 +376,12 @@ export default function SupplierPaymentsManager({
   }
 
   function bulkUnpay() {
-    const folios = selectedRows.map((row) => row.folio);
-    if (folios.length === 0) return;
+    const docs = selectedRows.map((row) => row.docKey);
+    if (docs.length === 0) return;
     startBulkTransition(async () => {
       const formData = new FormData();
       formData.set("supplierId", supplier.id);
-      formData.set("folios", folios.join(","));
+      formData.set("docs", docs.join(","));
       await resetFolios(formData);
       setSelected(new Set());
     });
@@ -395,7 +410,7 @@ export default function SupplierPaymentsManager({
       <div className="grid grid-cols-3 gap-4">
         <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
           <p className="text-xs font-medium text-neutral-500">
-            {hayFiltro ? "Comprado en lo filtrado" : "Total comprado"}
+            {hayFiltro ? "Cargado en lo filtrado" : "Total cargado"}
           </p>
           <p className="mt-1 text-xl font-semibold text-neutral-900">
             {money(hayFiltro ? totales.comprado : totalPurchased)}
@@ -437,7 +452,7 @@ export default function SupplierPaymentsManager({
             type="text"
             value={folioSearch}
             onChange={(e) => setFolioSearch(e.target.value)}
-            placeholder="Buscar factura o folio..."
+            placeholder="Buscar factura, folio o concepto..."
             className="w-full max-w-[10rem] rounded-md border border-neutral-200 px-3 py-2 text-sm"
           />
           <div className="space-y-1">
@@ -523,7 +538,7 @@ export default function SupplierPaymentsManager({
 
         {selected.size > 0 && (
           <div className="flex items-center gap-3 rounded-md bg-neutral-50 px-3 py-2 text-sm">
-            <span className="text-neutral-600">{selected.size} folio(s) seleccionado(s)</span>
+            <span className="text-neutral-600">{selected.size} documento(s) seleccionado(s)</span>
             <button
               type="button"
               onClick={bulkPay}
@@ -562,19 +577,19 @@ export default function SupplierPaymentsManager({
               {filteredRows.length === 0 && (
                 <tr>
                   <td colSpan={8} className="px-4 py-6 text-center text-neutral-400">
-                    {folioRows.length === 0
+                    {documentos.length === 0
                       ? "Este proveedor todavia no tiene compras registradas."
-                      : "Ningun folio coincide con los filtros."}
+                      : "Ningun documento coincide con los filtros."}
                   </td>
                 </tr>
               )}
               {filteredRows.map((row) => (
                 <FolioPaymentRow
-                  key={row.folio}
+                  key={row.docKey}
                   supplierId={supplier.id}
                   row={row}
-                  checked={selected.has(row.folio)}
-                  onToggleChecked={(checked) => toggleRow(row.folio, checked)}
+                  checked={selected.has(row.docKey)}
+                  onToggleChecked={(checked) => toggleRow(row.docKey, checked)}
                   cuentas={cuentas}
                   cuentaId={cuentaId}
                 />
@@ -611,7 +626,7 @@ export default function SupplierPaymentsManager({
                     <td className="px-4 py-3 text-right">
                       <form action={resetFolios}>
                         <input type="hidden" name="supplierId" value={supplier.id} />
-                        <input type="hidden" name="folios" value={row.folio} />
+                        <input type="hidden" name="docs" value={claveDeFolio(row.folio)} />
                         <button type="submit" className="text-sm text-red-600 hover:underline">
                           Quitar pago
                         </button>

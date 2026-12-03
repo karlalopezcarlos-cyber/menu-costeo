@@ -7,6 +7,7 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { formatMoney } from "@/lib/format";
 import { cuentaParaPagar, quitarEgresosDePagos, registrarEgresoDePago } from "@/lib/cuentas/egresos";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
+import { leeClave, leeClaves, type DocumentoPorPagar } from "@/lib/payments/documentos";
 
 async function requireSupplier(organizationId: string, supplierId: string) {
   const supplier = await prisma.supplier.findFirst({ where: { id: supplierId, organizationId } });
@@ -14,55 +15,102 @@ async function requireSupplier(organizationId: string, supplierId: string) {
   return supplier;
 }
 
-function parseFolios(raw: string): number[] {
-  return raw
-    .split(",")
-    .map((v) => Number(v))
-    .filter((n) => Number.isInteger(n));
-}
+type SaldoDeDocumento = {
+  doc: DocumentoPorPagar;
+  /** Como nombrarlo en el egreso de la cuenta: "Compra 00012" o el concepto del gasto. */
+  etiqueta: string;
+  total: Decimal;
+  abonado: Decimal;
+  remaining: Decimal;
+};
 
-async function folioTotals(sucursalId: string, supplierId: string, folio: number) {
-  const [purchaseAgg, paymentAgg] = await Promise.all([
-    prisma.purchase.aggregate({
-      where: { sucursalId, supplierId, folio },
-      _sum: { totalPrice: true },
-    }),
-    prisma.supplierPayment.aggregate({
-      where: { sucursalId, supplierId, folio },
-      _sum: { amount: true },
-    }),
-  ]);
-  const total = new Decimal(purchaseAgg._sum.totalPrice ?? 0);
-  const abonado = new Decimal(paymentAgg._sum.amount ?? 0);
-  return { total, abonado, remaining: total.minus(abonado) };
-}
+/**
+ * Cuanto se debe de uno o varios documentos, sean folios de compra o gastos.
+ *
+ * Todas las consultas van acotadas a la sucursal Y al proveedor, no solo al id del documento.
+ * Esa clave viaja desde el navegador, asi que un gasto de otro proveedor (o de otra sucursal)
+ * tiene que salir de aqui como "no encontrado" y no como algo que se puede abonar: si no,
+ * bastaria con editar la clave para pagarle a quien no era.
+ */
+async function saldosDeDocumentos(
+  sucursalId: string,
+  supplierId: string,
+  docs: DocumentoPorPagar[],
+): Promise<SaldoDeDocumento[]> {
+  const folios = docs.filter((d) => d.tipo === "folio").map((d) => d.folio);
+  const expenseIds = docs.filter((d) => d.tipo === "gasto").map((d) => d.expenseId);
 
-/** Total y saldo pendiente de varios folios a la vez (para liquidar en bloque sin N+1). */
-async function folioTotalsMany(sucursalId: string, supplierId: string, folios: number[]) {
-  const [purchaseGroups, paymentGroups] = await Promise.all([
-    prisma.purchase.groupBy({
-      by: ["folio"],
-      where: { sucursalId, supplierId, folio: { in: folios } },
-      _sum: { totalPrice: true },
-    }),
-    prisma.supplierPayment.groupBy({
-      by: ["folio"],
-      where: { sucursalId, supplierId, folio: { in: folios } },
-      _sum: { amount: true },
-    }),
+  const [purchaseGroups, folioPayments, gastos, gastoPayments] = await Promise.all([
+    folios.length > 0
+      ? prisma.purchase.groupBy({
+          by: ["folio"],
+          where: { sucursalId, supplierId, folio: { in: folios } },
+          _sum: { totalPrice: true },
+        })
+      : Promise.resolve([]),
+    folios.length > 0
+      ? prisma.supplierPayment.groupBy({
+          by: ["folio"],
+          where: { sucursalId, supplierId, folio: { in: folios } },
+          _sum: { amount: true },
+        })
+      : Promise.resolve([]),
+    expenseIds.length > 0
+      ? prisma.expense.findMany({
+          where: { id: { in: expenseIds }, sucursalId, supplierId },
+          select: { id: true, concept: true, amount: true, pago: { select: { amount: true } } },
+        })
+      : Promise.resolve([]),
+    expenseIds.length > 0
+      ? prisma.supplierPayment.groupBy({
+          by: ["expenseId"],
+          where: { sucursalId, supplierId, expenseId: { in: expenseIds } },
+          _sum: { amount: true },
+        })
+      : Promise.resolve([]),
   ]);
+
   const totalByFolio = new Map(purchaseGroups.map((g) => [g.folio, new Decimal(g._sum.totalPrice ?? 0)]));
   const paidByFolio = new Map(
-    paymentGroups.filter((g) => g.folio !== null).map((g) => [g.folio as number, new Decimal(g._sum.amount ?? 0)]),
+    folioPayments
+      .filter((g) => g.folio !== null)
+      .map((g) => [g.folio as number, new Decimal(g._sum.amount ?? 0)]),
   );
-  return folios.map((folio) => {
-    const total = totalByFolio.get(folio) ?? new Decimal(0);
-    const abonado = paidByFolio.get(folio) ?? new Decimal(0);
-    return { folio, total, abonado, remaining: total.minus(abonado) };
-  });
+  const gastoById = new Map(gastos.map((g) => [g.id, g]));
+  const paidByGasto = new Map(
+    gastoPayments.map((g) => [g.expenseId as string, new Decimal(g._sum.amount ?? 0)]),
+  );
+
+  const salida: SaldoDeDocumento[] = [];
+  for (const doc of docs) {
+    if (doc.tipo === "folio") {
+      const total = totalByFolio.get(doc.folio) ?? new Decimal(0);
+      const abonado = paidByFolio.get(doc.folio) ?? new Decimal(0);
+      salida.push({
+        doc,
+        etiqueta: formatPurchaseFolio(doc.folio),
+        total,
+        abonado,
+        remaining: total.minus(abonado),
+      });
+      continue;
+    }
+    const gasto = gastoById.get(doc.expenseId);
+    if (!gasto) continue; // de otro proveedor, de otra sucursal, o ya no existe
+    const total = new Decimal(gasto.amount);
+    // Lo abonado desde Pagos mas, si lo hay, el egreso con que nacio pagado el gasto.
+    const abonado = (paidByGasto.get(gasto.id) ?? new Decimal(0)).plus(gasto.pago?.amount ?? 0);
+    salida.push({ doc, etiqueta: gasto.concept, total, abonado, remaining: total.minus(abonado) });
+  }
+  return salida;
 }
 
-/** Abono parcial (o total, si el monto cubre lo que falta) a un folio especifico. */
+/** Los campos que distinguen a que se aplica un abono. El CHECK de la base exige solo uno. */
+function destinoDelPago(doc: DocumentoPorPagar) {
+  return doc.tipo === "folio" ? { folio: doc.folio } : { expenseId: doc.expenseId };
+}
+
+/** Abono parcial (o total, si el monto cubre lo que falta) a un documento especifico. */
 export async function addFolioPayment(
   _prevState: { error?: string } | undefined,
   formData: FormData,
@@ -70,11 +118,11 @@ export async function addFolioPayment(
   try {
     const user = await requireSucursalContext();
     const supplierId = String(formData.get("supplierId") ?? "");
-    const folio = Number(formData.get("folio"));
+    const doc = leeClave(String(formData.get("doc") ?? ""));
     const amountRaw = String(formData.get("amount") ?? "");
     const paidDateRaw = String(formData.get("paidDate") ?? "");
     const accountId = String(formData.get("accountId") ?? "").trim() || null;
-    if (!supplierId || !Number.isInteger(folio) || !paidDateRaw) {
+    if (!supplierId || !doc || !paidDateRaw) {
       throw new Error("Datos invalidos.");
     }
     const proveedor = await requireSupplier(user.organizationId, supplierId);
@@ -83,10 +131,13 @@ export async function addFolioPayment(
     const amount = new Decimal(amountRaw || "0");
     if (amount.lte(0)) throw new Error("El abono debe ser mayor a cero.");
 
-    const { remaining } = await folioTotals(user.sucursalId, supplierId, folio);
-    if (remaining.lte(0)) throw new Error("Ese folio ya esta completamente pagado.");
-    if (amount.gt(remaining)) {
-      throw new Error(`El abono no puede ser mayor al saldo pendiente de este folio (${formatMoney(remaining.toNumber())}).`);
+    const [saldo] = await saldosDeDocumentos(user.sucursalId, supplierId, [doc]);
+    if (!saldo) throw new Error("Ese documento no es de este proveedor.");
+    if (saldo.remaining.lte(0)) throw new Error("Eso ya esta completamente pagado.");
+    if (amount.gt(saldo.remaining)) {
+      throw new Error(
+        `El abono no puede ser mayor al saldo pendiente (${formatMoney(saldo.remaining.toNumber())}).`,
+      );
     }
 
     const paidDate = new Date(`${paidDateRaw}T00:00:00.000Z`);
@@ -96,7 +147,7 @@ export async function addFolioPayment(
           organizationId: user.organizationId,
           sucursalId: user.sucursalId,
           supplierId,
-          folio,
+          ...destinoDelPago(doc),
           amount: amount.toString(),
           paidDate,
           createdByUserId: user.id,
@@ -110,7 +161,7 @@ export async function addFolioPayment(
           supplierPaymentId: pago.id,
           amount: amount.toString(),
           date: paidDate,
-          concept: `Pago a ${proveedor.name} (${formatPurchaseFolio(folio)})`,
+          concept: `Pago a ${proveedor.name} (${saldo.etiqueta})`,
         });
       }
     });
@@ -125,22 +176,22 @@ export async function addFolioPayment(
 }
 
 /**
- * Liquida de un jalon lo que falte de uno o varios folios (equivalente a marcarlos "Pagado").
+ * Liquida de un jalon lo que falte de uno o varios documentos (equivale a marcarlos "Pagado").
  * Se usa tanto para el checkbox individual como para "Pagar todo lo seleccionado".
  */
 export async function settleFolios(formData: FormData) {
   const user = await requireSucursalContext();
   const supplierId = String(formData.get("supplierId") ?? "");
-  const folios = parseFolios(String(formData.get("folios") ?? ""));
+  const docs = leeClaves(String(formData.get("docs") ?? ""));
   const paidDateRaw = String(formData.get("paidDate") ?? "");
   const accountId = String(formData.get("accountId") ?? "").trim() || null;
-  if (!supplierId || folios.length === 0 || !paidDateRaw) throw new Error("Datos invalidos.");
+  if (!supplierId || docs.length === 0 || !paidDateRaw) throw new Error("Datos invalidos.");
   const proveedor = await requireSupplier(user.organizationId, supplierId);
   const cuenta = await cuentaParaPagar(user, accountId);
 
-  const totals = await folioTotalsMany(user.sucursalId, supplierId, folios);
+  const saldos = await saldosDeDocumentos(user.sucursalId, supplierId, docs);
   const paidDate = new Date(`${paidDateRaw}T00:00:00.000Z`);
-  const toCreate = totals.filter((t) => t.remaining.gt(0));
+  const toCreate = saldos.filter((t) => t.remaining.gt(0));
   if (toCreate.length > 0) {
     await prisma.$transaction(async (tx) => {
       for (const t of toCreate) {
@@ -149,7 +200,7 @@ export async function settleFolios(formData: FormData) {
             organizationId: user.organizationId,
             sucursalId: user.sucursalId,
             supplierId,
-            folio: t.folio,
+            ...destinoDelPago(t.doc),
             amount: t.remaining.toString(),
             paidDate,
             createdByUserId: user.id,
@@ -163,7 +214,7 @@ export async function settleFolios(formData: FormData) {
             supplierPaymentId: pago.id,
             amount: t.remaining.toString(),
             date: paidDate,
-            concept: `Pago a ${proveedor.name} (${formatPurchaseFolio(t.folio)})`,
+            concept: `Pago a ${proveedor.name} (${t.etiqueta})`,
           });
         }
       }
@@ -175,18 +226,30 @@ export async function settleFolios(formData: FormData) {
   revalidatePath("/accounts");
 }
 
-/** Deshace todos los abonos de uno o varios folios (equivalente a desmarcar "Pagado"). */
+/** Deshace todos los abonos de uno o varios documentos (equivale a desmarcar "Pagado"). */
 export async function resetFolios(formData: FormData) {
   const user = await requireSucursalContext();
   const supplierId = String(formData.get("supplierId") ?? "");
-  const folios = parseFolios(String(formData.get("folios") ?? ""));
-  if (!supplierId || folios.length === 0) throw new Error("Datos invalidos.");
+  const docs = leeClaves(String(formData.get("docs") ?? ""));
+  if (!supplierId || docs.length === 0) throw new Error("Datos invalidos.");
   await requireSupplier(user.organizationId, supplierId);
 
+  const folios = docs.filter((d) => d.tipo === "folio").map((d) => d.folio);
+  const expenseIds = docs.filter((d) => d.tipo === "gasto").map((d) => d.expenseId);
+
   const pagos = await prisma.supplierPayment.findMany({
-    where: { sucursalId: user.sucursalId, supplierId, folio: { in: folios } },
+    where: {
+      sucursalId: user.sucursalId,
+      supplierId,
+      OR: [
+        ...(folios.length > 0 ? [{ folio: { in: folios } }] : []),
+        ...(expenseIds.length > 0 ? [{ expenseId: { in: expenseIds } }] : []),
+      ],
+    },
     select: { id: true },
   });
+  if (pagos.length === 0) return;
+
   await prisma.$transaction(async (tx) => {
     // Primero los egresos: si alguno ya esta conciliado, esto revienta y no se borra el pago.
     await quitarEgresosDePagos(tx, { user, supplierPaymentIds: pagos.map((p) => p.id) });
@@ -198,7 +261,7 @@ export async function resetFolios(formData: FormData) {
   revalidatePath("/accounts");
 }
 
-/** Elimina un abono antiguo sin folio asociado (ya no se pueden crear nuevos asi). */
+/** Elimina un abono antiguo que no esta aplicado a nada (ya no se pueden crear nuevos asi). */
 export async function deleteAdvancePayment(formData: FormData) {
   const user = await requireSucursalContext();
   const id = String(formData.get("id") ?? "");
@@ -208,7 +271,7 @@ export async function deleteAdvancePayment(formData: FormData) {
   await prisma.$transaction(async (tx) => {
     await quitarEgresosDePagos(tx, { user, supplierPaymentIds: [id] });
     await tx.supplierPayment.deleteMany({
-      where: { id, sucursalId: user.sucursalId, supplierId, folio: null },
+      where: { id, sucursalId: user.sucursalId, supplierId, folio: null, expenseId: null },
     });
   });
 

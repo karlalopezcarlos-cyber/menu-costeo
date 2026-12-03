@@ -739,7 +739,15 @@ model SupplierPayment {
   sucursal        Sucursal         @relation(fields: [sucursalId], references: [id])
   supplierId      String
   supplier        Supplier         @relation(fields: [supplierId], references: [id])
+  /// A que se abona este pago. Las tres son validas y se excluyen entre si:
+  ///   - `folio`: a un folio de compra.
+  ///   - `expenseId`: a un gasto (renta, nomina, el garrafon de agua). Un gasto no tiene folio
+  ///     porque no pasa por el flujo de compras, y sin esto no habia forma de pagarlo.
+  ///   - ninguno de los dos: un adelanto a cuenta del proveedor.
+  /// El CHECK de la migracion impide que vengan los dos.
   folio           Int?
+  expenseId       String?
+  gasto           Expense?         @relation(fields: [expenseId], references: [id])
   amount          Decimal          @db.Decimal(12, 2)
   paidDate        DateTime         @db.Date
   note            String?
@@ -751,6 +759,7 @@ model SupplierPayment {
 
   @@index([organizationId, supplierId])
   @@index([sucursalId, supplierId])
+  @@index([expenseId])
   @@map("supplier_payments")
 }
 
@@ -1331,36 +1340,38 @@ model ExpenseCategory {
 /// despues ensucian el catalogo, el inventario y los pedidos. Aqui se registran como lo que
 /// son: un concepto y un monto.
 model Expense {
-  id              String           @id @default(cuid())
+  id              String            @id @default(cuid())
   organizationId  String
-  organization    Organization     @relation(fields: [organizationId], references: [id])
+  organization    Organization      @relation(fields: [organizationId], references: [id])
   sucursalId      String
-  sucursal        Sucursal         @relation(fields: [sucursalId], references: [id])
-  date            DateTime         @db.Date
+  sucursal        Sucursal          @relation(fields: [sucursalId], references: [id])
+  date            DateTime          @db.Date
   categoryId      String?
-  category        ExpenseCategory? @relation(fields: [categoryId], references: [id])
+  category        ExpenseCategory?  @relation(fields: [categoryId], references: [id])
   supplierId      String?
-  supplier        Supplier?        @relation(fields: [supplierId], references: [id])
+  supplier        Supplier?         @relation(fields: [supplierId], references: [id])
   /// Que se pago, elegido del catalogo: un producto de una categoria marcada como gasto. Se
   /// guarda tambien el nombre en `concept` para que el historico no cambie si lo renombran.
   productId       String?
-  product         Product?         @relation(fields: [productId], references: [id])
+  product         Product?          @relation(fields: [productId], references: [id])
   concept         String
   /// CON IVA, tal como viene el recibo: es lo que de verdad se pago.
-  amount          Decimal          @db.Decimal(14, 2)
+  amount          Decimal           @db.Decimal(14, 2)
   /// Que parte de `amount` es IVA, en por ciento. Copiada del tipo de gasto al capturar, para
   /// que corregir la tasa de un tipo no cambie recibos viejos. Los gastos anteriores a esta
   /// funcion quedaron en 0 y se tratan como si no trajeran IVA.
-  ivaRate         Decimal          @default(0) @db.Decimal(5, 2)
+  ivaRate         Decimal           @default(0) @db.Decimal(5, 2)
   invoiceFolio    String?
   comment         String?
   createdByUserId String?
-  createdBy       User?            @relation("ExpenseCreatedBy", fields: [createdByUserId], references: [id])
-  createdAt       DateTime         @default(now())
+  createdBy       User?             @relation("ExpenseCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime          @default(now())
   /// El egreso con que se pago, cuando se eligio una cuenta al capturarlo.
   pago            AccountMovement?
   /// Cuando este gasto es la comision de un deposito de venta, el deposito que lo genero.
-  depositoDeVenta SaleDeposit?     @relation("SaleDepositCommission")
+  depositoDeVenta SaleDeposit?      @relation("SaleDepositCommission")
+  /// Abonos que se le han hecho a este gasto desde Pagos a proveedores.
+  abonos          SupplierPayment[]
 
   @@index([sucursalId, date])
   @@index([organizationId, date])
