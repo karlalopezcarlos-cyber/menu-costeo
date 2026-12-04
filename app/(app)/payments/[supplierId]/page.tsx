@@ -6,6 +6,7 @@ import { cargarCuentasConSaldo } from "@/lib/cuentas/cuentas";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { computeDueInfo } from "@/lib/payments/credit";
 import { claveDeFolio, claveDeGasto } from "@/lib/payments/documentos";
+import { loQueSeLeDebe } from "@/lib/payments/deuda";
 import SupplierPaymentsManager, {
   type LegacyAdvanceRow,
   type DocumentoRow,
@@ -29,7 +30,15 @@ export default async function SupplierPaymentsPage({
     }),
     prisma.purchase.findMany({
       where: { sucursalId: user.sucursalId, supplierId },
-      select: { folio: true, purchaseDate: true, totalPrice: true, invoiceFolio: true },
+      select: {
+        folio: true,
+        purchaseDate: true,
+        totalPrice: true,
+        // Las tasas congeladas del renglon: con ellas se sabe cuanto hay que pagarle de verdad.
+        ivaRate: true,
+        iepsRate: true,
+        invoiceFolio: true,
+      },
     }),
     // Los gastos de este proveedor son documentos por pagar igual que los folios: no pasan
     // por compras, asi que no tienen folio, y sin esto no aparecian en ningun lado.
@@ -85,7 +94,7 @@ export default async function SupplierPaymentsPage({
   >();
   for (const purchase of purchases) {
     const existing = byFolio.get(purchase.folio);
-    const amount = Number(purchase.totalPrice);
+    const amount = loQueSeLeDebe([purchase]);
     if (existing) {
       existing.total += amount;
     } else {
@@ -188,8 +197,7 @@ export default async function SupplierPaymentsPage({
     .sort((a, b) => b.paidDateLabel.localeCompare(a.paidDateLabel));
 
   const totalPurchased =
-    purchases.reduce((sum, p) => sum + Number(p.totalPrice), 0) +
-    gastos.reduce((sum, g) => sum + Number(g.amount), 0);
+    loQueSeLeDebe(purchases) + gastos.reduce((sum, g) => sum + Number(g.amount), 0);
   const totalPaid = payments.reduce((sum, p) => sum + Number(p.amount), 0);
   const balance = totalPurchased - totalPaid;
 

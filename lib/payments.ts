@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { computeDueInfo } from "@/lib/payments/credit";
+import { loQueSeLeDebe } from "@/lib/payments/deuda";
 
 /**
  * Lo que se le debe a un proveedor sale de dos lados, no de uno:
@@ -15,16 +16,18 @@ import { computeDueInfo } from "@/lib/payments/credit";
  * (gastos de personal, gastos fijos) que no se le deben a nadie en particular. Esta pantalla
  * esta organizada por proveedor y ahi no tendrian a quien colgarse.
  *
- * Una advertencia para quien lea los totales: `Purchase.totalPrice` es el subtotal SIN impuesto
- * y `Expense.amount` viene CON IVA. Cada documento es consistente consigo mismo -lo que dice que
- * debes es lo que vas a abonar- pero el gran total de un proveedor mezcla las dos bases.
+ * Las dos se miden con la misma vara: lo que dice el papel, con impuesto incluido. Para las
+ * compras eso no es el campo que esta guardado -`totalPrice` es el subtotal- sino el subtotal mas
+ * sus tasas; el porque esta en `loQueSeLeDebe`.
  */
 export async function computeAllSupplierBalances(
   sucursalId: string,
 ): Promise<Map<string, { totalPurchased: number; totalPaid: number; balance: number }>> {
   const [purchaseGroups, expenseGroups, paymentGroups, gastosYaPagados] = await Promise.all([
+    // Se agrupa tambien por tasas porque el impuesto se calcula por tasa y luego se suma: una
+    // misma factura puede traer renglones con IVA distinto.
     prisma.purchase.groupBy({
-      by: ["supplierId"],
+      by: ["supplierId", "ivaRate", "iepsRate"],
       where: { sucursalId, supplierId: { not: null } },
       _sum: { totalPrice: true },
     }),
@@ -49,7 +52,12 @@ export async function computeAllSupplierBalances(
   const sumar = (supplierId: string, monto: number) => {
     cargadoPorProveedor.set(supplierId, (cargadoPorProveedor.get(supplierId) ?? 0) + monto);
   };
-  for (const g of purchaseGroups) sumar(g.supplierId as string, Number(g._sum.totalPrice ?? 0));
+  for (const g of purchaseGroups) {
+    sumar(
+      g.supplierId as string,
+      loQueSeLeDebe([{ totalPrice: g._sum.totalPrice ?? 0, ivaRate: g.ivaRate, iepsRate: g.iepsRate }]),
+    );
+  }
   for (const g of expenseGroups) sumar(g.supplierId as string, Number(g._sum.amount ?? 0));
 
   const paidBySupplier = new Map(paymentGroups.map((g) => [g.supplierId, Number(g._sum.amount ?? 0)]));
@@ -120,7 +128,7 @@ export async function computeOverdueBySupplier(
 ): Promise<Map<string, { overdueCount: number; nextDueDays: number | null }>> {
   const [purchaseGroups, expenses, folioPayments, gastoPayments] = await Promise.all([
     prisma.purchase.groupBy({
-      by: ["supplierId", "folio"],
+      by: ["supplierId", "folio", "ivaRate", "iepsRate"],
       where: { sucursalId, supplierId: { not: null } },
       _sum: { totalPrice: true },
       _min: { purchaseDate: true },
@@ -161,16 +169,25 @@ export async function computeOverdueBySupplier(
     result.set(supplierId, current);
   };
 
+  // Los subgrupos por tasa se vuelven a plegar por folio: un folio es un documento por pagar,
+  // aunque dentro traiga renglones con impuestos distintos.
+  const folios = new Map<string, { supplierId: string; folio: number; fecha: Date; total: number }>();
   for (const group of purchaseGroups) {
     const supplierId = group.supplierId as string;
     const purchaseDate = group._min.purchaseDate;
     if (!purchaseDate) continue;
-    considerar(
-      supplierId,
-      purchaseDate,
-      Number(group._sum.totalPrice ?? 0),
-      paidByKey.get(`${supplierId}:${group.folio}`) ?? 0,
-    );
+    const clave = `${supplierId}:${group.folio}`;
+    const actual =
+      folios.get(clave) ?? { supplierId, folio: group.folio, fecha: purchaseDate, total: 0 };
+    actual.total += loQueSeLeDebe([
+      { totalPrice: group._sum.totalPrice ?? 0, ivaRate: group.ivaRate, iepsRate: group.iepsRate },
+    ]);
+    if (purchaseDate < actual.fecha) actual.fecha = purchaseDate;
+    folios.set(clave, actual);
+  }
+
+  for (const f of folios.values()) {
+    considerar(f.supplierId, f.fecha, f.total, paidByKey.get(`${f.supplierId}:${f.folio}`) ?? 0);
   }
 
   for (const gasto of expenses) {
@@ -203,7 +220,7 @@ export type SupplierDailyMovement = {
 export async function loadSupplierDailyMovements(sucursalId: string): Promise<SupplierDailyMovement[]> {
   const [purchaseGroups, expenseGroups, paymentGroups] = await Promise.all([
     prisma.purchase.groupBy({
-      by: ["supplierId", "purchaseDate"],
+      by: ["supplierId", "purchaseDate", "ivaRate", "iepsRate"],
       where: { sucursalId, supplierId: { not: null } },
       _sum: { totalPrice: true },
     }),
@@ -230,7 +247,12 @@ export async function loadSupplierDailyMovements(sucursalId: string): Promise<Su
   };
 
   for (const g of purchaseGroups) {
-    acumular(g.supplierId as string, dia(g.purchaseDate), "purchased", Number(g._sum.totalPrice ?? 0));
+    acumular(
+      g.supplierId as string,
+      dia(g.purchaseDate),
+      "purchased",
+      loQueSeLeDebe([{ totalPrice: g._sum.totalPrice ?? 0, ivaRate: g.ivaRate, iepsRate: g.iepsRate }]),
+    );
   }
   for (const g of expenseGroups) {
     acumular(g.supplierId as string, dia(g.date), "purchased", Number(g._sum.amount ?? 0));

@@ -8,6 +8,7 @@ import { formatMoney } from "@/lib/format";
 import { cuentaParaPagar, quitarEgresosDePagos, registrarEgresoDePago } from "@/lib/cuentas/egresos";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { leeClave, leeClaves, type DocumentoPorPagar } from "@/lib/payments/documentos";
+import { loQueSeLeDebe } from "@/lib/payments/deuda";
 
 async function requireSupplier(organizationId: string, supplierId: string) {
   const supplier = await prisma.supplier.findFirst({ where: { id: supplierId, organizationId } });
@@ -43,7 +44,9 @@ async function saldosDeDocumentos(
   const [purchaseGroups, folioPayments, gastos, gastoPayments] = await Promise.all([
     folios.length > 0
       ? prisma.purchase.groupBy({
-          by: ["folio"],
+          // Por tasas tambien: el impuesto se calcula por tasa y los subgrupos se pliegan por
+          // folio mas abajo. Lo que se abona es el total de la factura, no su subtotal.
+          by: ["folio", "ivaRate", "iepsRate"],
           where: { sucursalId, supplierId, folio: { in: folios } },
           _sum: { totalPrice: true },
         })
@@ -70,7 +73,13 @@ async function saldosDeDocumentos(
       : Promise.resolve([]),
   ]);
 
-  const totalByFolio = new Map(purchaseGroups.map((g) => [g.folio, new Decimal(g._sum.totalPrice ?? 0)]));
+  const totalByFolio = new Map<number, Decimal>();
+  for (const g of purchaseGroups) {
+    const parcial = loQueSeLeDebe([
+      { totalPrice: g._sum.totalPrice ?? 0, ivaRate: g.ivaRate, iepsRate: g.iepsRate },
+    ]);
+    totalByFolio.set(g.folio, (totalByFolio.get(g.folio) ?? new Decimal(0)).plus(parcial));
+  }
   const paidByFolio = new Map(
     folioPayments
       .filter((g) => g.folio !== null)
