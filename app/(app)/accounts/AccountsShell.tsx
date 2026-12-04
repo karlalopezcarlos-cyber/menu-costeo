@@ -143,6 +143,11 @@ function TablaCuentas({ activas, archivadas }: { activas: CuentaConSaldo[]; arch
                       {c.sinConciliar} sin conciliar
                     </span>
                   )}
+                  {c.saldoInicial !== 0 && (
+                    <p className="mt-0.5 text-[11px] text-neutral-400">
+                      {c.conciliados === 0 ? "es el saldo inicial" : "incluye el saldo inicial"}
+                    </p>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-right">
                   <form action={archivarCuenta} className="inline">

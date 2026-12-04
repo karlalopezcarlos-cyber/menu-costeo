@@ -22,10 +22,20 @@ export type CuentaConSaldo = {
   activa: boolean;
   saldoInicial: number;
   saldo: number;
-  /** El saldo contando solo lo conciliado: es contra este que se compara el estado de cuenta. */
+  /**
+   * El saldo contando solo lo conciliado: es contra este que se compara el estado de cuenta.
+   *
+   * Incluye el saldo inicial, y tiene que incluirlo: asi la resta `saldo - saldoConciliado` es
+   * exactamente lo que falta por verificar. El precio de eso es que una cuenta sin nada
+   * conciliado no muestra cero, muestra su saldo inicial, y eso se leyo como que la pantalla se
+   * quedaba con una conciliacion que ya se habia quitado. Por eso viaja tambien `conciliados`:
+   * quien lo pinta tiene que poder decir de que esta hecho el numero.
+   */
   saldoConciliado: number;
   /** Cuantos movimientos siguen sin marcar contra el estado de cuenta. */
   sinConciliar: number;
+  /** Cuantos si estan marcados. Cero con un saldoConciliado distinto de cero = es el inicial. */
+  conciliados: number;
 };
 
 /**
@@ -116,6 +126,7 @@ export async function cargarCuentasConSaldo(
       saldo: inicial + n.saldo,
       saldoConciliado: inicial + k.saldo,
       sinConciliar: n.movimientos - k.movimientos,
+      conciliados: k.movimientos,
     };
   });
 }

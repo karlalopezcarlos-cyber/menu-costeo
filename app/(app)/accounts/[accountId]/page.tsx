@@ -109,6 +109,15 @@ export default async function AccountPage({
               {formatMoney(saldo?.saldoConciliado ?? 0)} conciliado
               {(saldo?.sinConciliar ?? 0) > 0 ? ` · ${saldo?.sinConciliar} sin conciliar` : ""}
             </p>
+            {/* De que esta hecho ese numero. Sin esto, una cuenta con saldo inicial y nada
+                conciliado muestra el inicial y se lee como una conciliacion que no se quito. */}
+            {Number(cuenta.openingBalance) !== 0 && (
+              <p className="text-[11px] text-neutral-400">
+                {(saldo?.conciliados ?? 0) === 0
+                  ? "es el saldo inicial: todavia no hay ningun movimiento conciliado"
+                  : "incluye el saldo inicial"}
+              </p>
+            )}
           </div>
         </div>
       </div>
