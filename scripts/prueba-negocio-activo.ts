@@ -1,5 +1,5 @@
 /**
- * Cual negocio queda activo, y sobre todo cual NO.
+ * Cual negocio y cual sucursal quedan activos, y sobre todo cuales NO.
  *
  * Esto se prueba por la misma razon que los permisos por rol: si falla, nada truena. La pantalla
  * se pinta igual de bonita, solo que con los numeros de otro restaurante. Es exactamente lo que
@@ -9,7 +9,7 @@
  * El caso que importa es el tercero: una cookie que apunta a un negocio ajeno no debe servir de
  * nada. Si alguien borra ese filtro, esta prueba se pone roja.
  */
-import { negocioActivo } from "@/lib/permissions";
+import { negocioActivo, sucursalActiva } from "@/lib/permissions";
 
 let mal = 0;
 
@@ -49,6 +49,25 @@ console.error("\n=== Sin ningun negocio ===");
 // esta conectada, no meterla al primer negocio que haya.
 esperado("lista vacia, sin cookie", negocioActivo([], undefined), null);
 esperado("lista vacia, con cookie", negocioActivo([], MOMA), null);
+
+console.error("\n=== Sucursal activa: misma regla, un piso abajo ===");
+// La lista que recibe ya viene filtrada por negocio (eso lo hace la consulta de requireSucursalContext).
+// Aqui se prueba que, dada esa lista, nunca se escoja algo que no este en ella.
+const SUC_A = "suc_lafayette";
+const SUC_B = "suc_prestamos";
+const SUC_AJENA = "suc_de_otro_negocio";
+
+esperado("sin cookie            ", sucursalActiva([SUC_A], undefined), SUC_A);
+esperado("cookie con la suya    ", sucursalActiva([SUC_A, SUC_B], SUC_B), SUC_B);
+esperado("sin cookie -> primera ", sucursalActiva([SUC_A, SUC_B], undefined), SUC_A);
+
+// El caso que provoco este arreglo: el encargado cambia de negocio y la cookie todavia apunta a
+// la sucursal del negocio anterior. Si eso se tomara, la pantalla diria un restaurante y mostraria
+// los numeros de otro, que es exactamente lo que estaba pasando en produccion.
+esperado("sucursal de otro negocio", sucursalActiva([SUC_A], SUC_AJENA), SUC_A);
+esperado("sin ninguna en el negocio", sucursalActiva([], SUC_AJENA), null);
+esperado("sin ninguna, sin cookie ", sucursalActiva([], undefined), null);
+esperado("cadena basura         ", sucursalActiva([SUC_A], "'; drop table users;--"), SUC_A);
 
 console.error(mal === 0 ? "\nTodo bien." : `\n${mal} mal.`);
 process.exit(mal === 0 ? 0 : 1);

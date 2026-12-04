@@ -34,9 +34,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   let sucursalSwitcher: React.ReactNode = null;
   const isOwnerLike = veTodasLasSucursales(user.role);
   const sucursales = await prisma.sucursal.findMany({
+    // organizationId va en las DOS ramas: las sucursales asignadas a alguien pueden ser de
+    // varios negocios desde que una persona puede pertenecer a varios, y ofrecerle en el menu
+    // la sucursal de otro restaurante es ensenarle una puerta que no es suya.
     where: isOwnerLike
       ? { organizationId: user.organizationId, isActive: true }
-      : { id: { in: user.sucursalIds }, isActive: true },
+      : { id: { in: user.sucursalIds }, organizationId: user.organizationId, isActive: true },
     orderBy: [{ isCentral: "desc" }, { name: "asc" }],
     select: { id: true, name: true },
   });

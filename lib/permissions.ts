@@ -146,3 +146,19 @@ export function negocioActivo(negocios: string[], elegido: string | undefined | 
   if (elegido && negocios.includes(elegido)) return elegido;
   return negocios[0];
 }
+
+/**
+ * Cual sucursal queda activa de entre las que esta persona SI puede ver en el negocio activo.
+ *
+ * Misma regla que negocioActivo y por la misma razon: la eleccion llega en una cookie que quien
+ * navega puede escribir a mano, asi que se valida contra una lista, nunca se toma tal cual.
+ *
+ * La lista que recibe ya viene filtrada por negocio, y ahi esta el punto: mientras una persona
+ * pertenecia a un solo negocio, sus sucursales no podian ser de otro y bastaba con mirar sus
+ * asignaciones. Desde que puede pertenecer a varios, esa suposicion dejo de ser cierta.
+ */
+export function sucursalActiva(permitidas: string[], elegida: string | undefined | null): string | null {
+  if (permitidas.length === 0) return null;
+  if (elegida && permitidas.includes(elegida)) return elegida;
+  return permitidas[0];
+}

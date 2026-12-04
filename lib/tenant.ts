@@ -2,7 +2,13 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { veTodasLasSucursales, hasPanelAccess, panelDeInicio, negocioActivo } from "@/lib/permissions";
+import {
+  veTodasLasSucursales,
+  hasPanelAccess,
+  panelDeInicio,
+  negocioActivo,
+  sucursalActiva,
+} from "@/lib/permissions";
 import type { Panel, Role } from "@/generated/prisma/client";
 
 /** Cookie con el negocio que esta mirando ahorita quien tiene mas de uno. */
@@ -46,11 +52,16 @@ export async function requireOrgSession() {
  * sucursalIds) usando la cookie "activeSucursalId" que pone el selector del layout; si no hay
  * cookie o apunta a una que ya no existe/esta inactiva, se cae a la sucursal central.
  *
- * STAFF y MANAGER (el encargado de sucursal) estan restringidos a las sucursales listadas en
- * user.sucursalIds (pueden tener una o varias). Con una sola, se usa directo sin necesitar
- * cookie. Con varias, usa la misma cookie "activeSucursalId" pero validada contra SU PROPIA
- * lista (nunca contra todas las de la organizacion) para que no puedan acceder a una sucursal
- * ajena manipulando la cookie a mano.
+ * STAFF y MANAGER (el encargado de sucursal) estan restringidos a la interseccion de dos cosas:
+ * las sucursales que tienen asignadas (user.sucursalIds) Y las del negocio activo. Las dos, no
+ * una. La cookie "activeSucursalId" se valida contra esa interseccion, para que no puedan entrar
+ * a una sucursal ajena escribiendo la cookie a mano.
+ *
+ * El filtro por negocio no es adorno. user.sucursalIds trae TODAS las asignaciones de la persona,
+ * y desde que una persona puede pertenecer a varios negocios, esas asignaciones pueden ser de
+ * negocios distintos. Sin ese filtro, un encargado que cambiaba de negocio se quedaba operando la
+ * sucursal del anterior: arriba decia un restaurante y abajo se veian las recetas y los numeros
+ * de otro.
  *
  * El encargado tiene todos los paneles, pero eso es otra pregunta: lo que ve dentro de ellos se
  * decide aqui, y aqui esta encerrado igual que el STAFF.
@@ -59,32 +70,32 @@ export async function requireSucursalContext() {
   const user = await requireOrgSession();
 
   if (!veTodasLasSucursales(user.role)) {
-    if (user.sucursalIds.length === 0) {
-      throw new Error("Tu usuario no tiene ninguna sucursal asignada. Contacta al dueno de la cuenta.");
-    }
+    if (user.sucursalIds.length === 0) redirect("/sin-sucursal");
 
-    if (user.sucursalIds.length === 1) {
-      return { ...user, sucursalId: user.sucursalIds[0] };
-    }
-
-    const cookieStore = await cookies();
-    const activeId = cookieStore.get(COOKIE_SUCURSAL_ACTIVA)?.value;
-
-    if (activeId && user.sucursalIds.includes(activeId)) {
-      const active = await prisma.sucursal.findFirst({
-        where: { id: activeId, isActive: true },
-        select: { id: true },
-      });
-      if (active) return { ...user, sucursalId: active.id };
-    }
-
-    const fallback = await prisma.sucursal.findFirst({
-      where: { id: { in: user.sucursalIds }, isActive: true },
+    // Las suyas, PERO SOLO LAS DE ESTE NEGOCIO. El filtro por organizationId es el candado, y es
+    // nuevo: antes sobraba, porque una persona pertenecia a un solo negocio y sus sucursales no
+    // podian ser de otro. Al poder cambiar de negocio eso dejo de ser cierto, y sin este filtro
+    // un encargado conectado a varios negocios se quedaba con la sucursal del anterior: la
+    // pantalla decia un restaurante arriba y mostraba las recetas y los numeros de otro.
+    const propias = await prisma.sucursal.findMany({
+      where: { id: { in: user.sucursalIds }, organizationId: user.organizationId, isActive: true },
       orderBy: [{ isCentral: "desc" }, { name: "asc" }],
       select: { id: true },
     });
-    if (!fallback) throw new Error("Ninguna de tus sucursales asignadas esta activa.");
-    return { ...user, sucursalId: fallback.id };
+
+    // Estar conectado a un negocio y no tener sucursal ahi es un estado legitimo, no una falla,
+    // y por eso se manda a una pantalla que lo explica en vez de tronar. Lo que no se vale es
+    // caer en la sucursal de otro negocio, que es justo lo que pasaba.
+    if (propias.length === 0) redirect("/sin-sucursal");
+
+    const cookieStore = await cookies();
+    const elegida = cookieStore.get(COOKIE_SUCURSAL_ACTIVA)?.value;
+    const sucursalId = sucursalActiva(
+      propias.map((s) => s.id),
+      elegida,
+    );
+    if (!sucursalId) redirect("/sin-sucursal");
+    return { ...user, sucursalId };
   }
 
   const cookieStore = await cookies();

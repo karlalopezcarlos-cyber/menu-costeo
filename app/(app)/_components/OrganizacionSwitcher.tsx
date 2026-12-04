@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { setActiveOrganizacion } from "../actions";
 
@@ -8,8 +7,14 @@ import { setActiveOrganizacion } from "../actions";
  * Cambiar de negocio.
  *
  * Mismo molde que SucursalSwitcher, un piso mas arriba: solo aparece para quien entra a mas de
- * uno, y como el cambio se guarda en una cookie que lee el servidor, basta con refrescar el arbol
- * para que toda la pantalla se vuelva a pintar con los datos del negocio nuevo.
+ * uno, y el cambio se guarda en una cookie que lee el servidor.
+ *
+ * A diferencia del de sucursal, aqui NO se refresca el arbol: se sale al inicio con una carga
+ * completa. Por dos razones. La pantalla donde estabas suele ser de algo que en el negocio nuevo
+ * no existe -una receta, una compra, un folio son de un restaurante, no del sistema- y refrescar
+ * ahi deja una pagina rota o, peor, a medias. Y una carga completa tira de paso lo que el
+ * navegador tenga guardado de las demas pantallas del negocio anterior, que es justo lo que no
+ * queremos que se mezcle.
  *
  * Se distingue del de sucursal con un punto y letra mas marcada, porque los dos son <select> uno
  * junto al otro y equivocarse de cual es cual seria facil.
@@ -21,13 +26,12 @@ export default function OrganizacionSwitcher({
   organizaciones: { id: string; name: string }[];
   activeId: string;
 }) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
 
   function handleChange(organizationId: string) {
     startTransition(async () => {
       await setActiveOrganizacion(organizationId);
-      router.refresh();
+      window.location.assign("/");
     });
   }
 
