@@ -10,13 +10,17 @@ import OrganizacionSwitcher from "./_components/OrganizacionSwitcher";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireOrgSession();
 
-  // El selector de negocio solo se pinta para quien entra a mas de uno: los socios que son
-  // duenos de unos restaurantes y empleados en los de los otros. Para todos los demas no existe
-  // y la barra se ve igual que siempre.
+  // El selector de negocio solo se pinta para quien puede trabajar en mas de uno: los socios que
+  // son duenos de unos restaurantes y empleados en los de los otros. Para todos los demas no
+  // existe y la barra se ve igual que siempre.
+  //
+  // Se usa negociosDisponibles y no organizationIds, que es mas largo: estar conectada a un
+  // negocio no basta, hace falta tener donde trabajar ahi. Ofrecerle a un encargado un
+  // restaurante donde no tiene ninguna sucursal asignada es ensenarle una puerta que no abre.
   let organizacionSwitcher: React.ReactNode = null;
-  if (user.organizationIds.length > 1) {
+  if (user.negociosDisponibles.length > 1) {
     const organizaciones = await prisma.organization.findMany({
-      where: { id: { in: user.organizationIds } },
+      where: { id: { in: user.negociosDisponibles } },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     });

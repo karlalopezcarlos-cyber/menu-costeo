@@ -28,6 +28,9 @@ export const COOKIE_SUCURSAL_ACTIVA = "activeSucursalId";
  *
  * Que esto devuelva `organizationId` igual que antes no es casualidad: es lo que deja que las
  * ~130 pantallas que lo consumen no se enteren de nada y sigan filtrando por el negocio correcto.
+ *
+ * Devuelve ademas `negociosDisponibles`, que es un subconjunto: los negocios donde la persona
+ * ademas de estar conectada tiene donde trabajar. Solo lo usa el selector de arriba.
  */
 export async function requireOrgSession() {
   const session = await auth();
@@ -38,11 +41,54 @@ export async function requireOrgSession() {
   // puede explicarselo en vez de mandarlo de regreso.
   if (session.user.organizationIds.length === 0) redirect("/");
 
+  const disponibles = await negociosDondePuedeTrabajar(session.user);
   const elegido = (await cookies()).get(COOKIE_NEGOCIO_ACTIVO)?.value;
-  const organizationId = negocioActivo(session.user.organizationIds, elegido);
+
+  // Si no puede trabajar en ninguno se sigue adelante con la lista completa: quien decide que
+  // hacer con eso es requireSucursalContext, que lo manda a una pantalla que lo explica. Aqui
+  // dejarlo sin negocio activo solo lo sacaria de la app sin decirle nada.
+  const lista = disponibles.length > 0 ? disponibles : session.user.organizationIds;
+  const organizationId = negocioActivo(lista, elegido);
   if (!organizationId) redirect("/");
 
-  return { ...session.user, organizationId };
+  return { ...session.user, organizationId, negociosDisponibles: disponibles };
+}
+
+/**
+ * De los negocios a los que esta conectada, en cuales puede de verdad trabajar hoy.
+ *
+ * "Conectada" y "puede trabajar" no son lo mismo. A un encargado se le conecta a un negocio y
+ * ademas se le asignan sucursales ahi; si lo segundo falta, entrar a ese negocio no le muestra
+ * nada. Esta lista es la que alimenta el selector de arriba, para que no le ofrezca un
+ * restaurante donde no tiene nada que hacer.
+ *
+ * Para el dueno basta con que el negocio tenga una sucursal activa, porque las ve todas sin que
+ * nadie se las asigne. Para el encargado y el personal, tiene que ser una de las suyas.
+ *
+ * La consulta se salta cuando la persona tiene un solo negocio, que es el caso de casi todos:
+ * no hay nada que elegir y no vale la pena pagar una consulta en cada pantalla de la app.
+ */
+async function negociosDondePuedeTrabajar(user: {
+  organizationIds: string[];
+  sucursalIds: string[];
+  role: Role;
+}): Promise<string[]> {
+  if (user.organizationIds.length <= 1) return user.organizationIds;
+
+  const sucursales = await prisma.sucursal.findMany({
+    where: {
+      organizationId: { in: user.organizationIds },
+      isActive: true,
+      ...(veTodasLasSucursales(user.role) ? {} : { id: { in: user.sucursalIds } }),
+    },
+    select: { organizationId: true },
+    distinct: ["organizationId"],
+  });
+
+  // Se filtra la lista original en vez de devolver la de la consulta, para conservar el orden:
+  // el primero de la lista es el negocio al que entra cuando no ha elegido ninguno.
+  const conAcceso = new Set(sucursales.map((s) => s.organizationId));
+  return user.organizationIds.filter((id) => conAcceso.has(id));
 }
 
 /**
