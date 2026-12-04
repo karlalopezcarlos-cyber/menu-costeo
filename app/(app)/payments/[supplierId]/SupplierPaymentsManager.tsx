@@ -1,6 +1,7 @@
 "use client";
 
-import { Fragment, useActionState, useEffect, useMemo, useState, useTransition } from "react";
+import { Fragment, useActionState, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import SearchableSelect from "../../_components/SearchableSelect";
 import { addFolioPayment, settleFolios, resetFolios, deleteAdvancePayment } from "./actions";
@@ -47,6 +48,21 @@ function todayInputValue(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/**
+ * "Pagado, pero sin decir de donde salio el dinero."
+ *
+ * Es una opcion legitima -no todo pago sale de una cuenta capturada aqui- pero tiene que
+ * elegirse a proposito. Antes era el valor por omision del selector, asi que la mayoria de los
+ * pagos se registraban sin su salida y la cuenta del banco nunca cuadraba. Ahora el selector
+ * arranca vacio y esto es una opcion mas, no lo que pasa cuando nadie eligio nada.
+ */
+const SIN_CUENTA = "sin-cuenta";
+
+/** Lo que viaja al servidor: vacio es "sin cuenta", porque alla el campo es opcional. */
+function cuentaQueSeManda(id: string): string {
+  return id === SIN_CUENTA ? "" : id;
+}
+
 function money(n: number): string {
   return `$${n.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
@@ -60,6 +76,7 @@ function AbonoForm({
   onDone,
   cuentas,
   cuentaId,
+  fechaDePago,
 }: {
   supplierId: string;
   doc: string;
@@ -67,8 +84,11 @@ function AbonoForm({
   onDone: () => void;
   cuentas: { id: string; name: string }[];
   cuentaId: string;
+  fechaDePago: string;
 }) {
   const [state, formAction, pending] = useActionState(addFolioPayment, abonoInitialState);
+  // Arranca con lo que se eligio arriba, pero se puede cambiar para este abono en particular.
+  const [cuentaDelAbono, setCuentaDelAbono] = useState(cuentaId);
 
   useEffect(() => {
     if (state === abonoInitialState) return;
@@ -106,24 +126,29 @@ function AbonoForm({
               name="paidDate"
               type="date"
               required
-              defaultValue={todayInputValue()}
+              defaultValue={fechaDePago}
               className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
             />
           </div>
           {cuentas.length > 0 && (
             <div className="space-y-1">
               <label className="text-xs font-medium text-neutral-500">Con que cuenta</label>
+              {/* El id de la cuenta se manda por aparte: el selector guarda tambien la opcion
+                  de no registrar la salida, y esa viaja como vacio. */}
+              <input type="hidden" name="accountId" value={cuentaQueSeManda(cuentaDelAbono)} />
               <select
-                name="accountId"
-                defaultValue={cuentaId}
+                required
+                value={cuentaDelAbono}
+                onChange={(e) => setCuentaDelAbono(e.target.value)}
                 className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
               >
-                <option value="">Sin registrar la salida</option>
+                <option value="">Elige la cuenta...</option>
                 {cuentas.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
                 ))}
+                <option value={SIN_CUENTA}>Sin registrar la salida</option>
               </select>
             </div>
           )}
@@ -152,6 +177,8 @@ function FolioPaymentRow({
   onToggleChecked,
   cuentas,
   cuentaId,
+  fechaDePago,
+  faltaDecidirCuenta,
 }: {
   supplierId: string;
   row: DocumentoRow;
@@ -159,19 +186,24 @@ function FolioPaymentRow({
   onToggleChecked: (checked: boolean) => void;
   cuentas: { id: string; name: string }[];
   cuentaId: string;
+  fechaDePago: string;
+  /** Avisa y devuelve true cuando todavia no se ha dicho de donde sale el dinero. */
+  faltaDecidirCuenta: () => boolean;
 }) {
   const [pending, startTransition] = useTransition();
   const [showAbonoForm, setShowAbonoForm] = useState(false);
   const remaining = Math.max(row.total - row.abonado, 0);
 
   function togglePagado(checked: boolean) {
+    // Quitar un pago no necesita cuenta; ponerlo si, aunque sea para decir que no se registra.
+    if (checked && faltaDecidirCuenta()) return;
     startTransition(async () => {
       const formData = new FormData();
       formData.set("supplierId", supplierId);
       formData.set("docs", row.docKey);
       if (checked) {
-        formData.set("paidDate", todayInputValue());
-        formData.set("accountId", cuentaId);
+        formData.set("paidDate", fechaDePago);
+        formData.set("accountId", cuentaQueSeManda(cuentaId));
         await settleFolios(formData);
       } else {
         await resetFolios(formData);
@@ -267,6 +299,7 @@ function FolioPaymentRow({
           onDone={() => setShowAbonoForm(false)}
           cuentas={cuentas}
           cuentaId={cuentaId}
+          fechaDePago={fechaDePago}
         />
       )}
     </Fragment>
@@ -304,7 +337,31 @@ export default function SupplierPaymentsManager({
   const [bulkPending, startBulkTransition] = useTransition();
   // Con que cuenta se esta pagando en esta sesion de la pantalla. Se elige una vez arriba y
   // vale para todo lo que se marque abajo: nadie quiere escogerla factura por factura.
+  // Arranca vacio a proposito: vacio significa "todavia no lo has dicho", no "sin cuenta".
   const [cuentaId, setCuentaId] = useState("");
+  // Con que fecha se registran los pagos que se marquen abajo. Antes era siempre hoy, lo que
+  // obligaba a capturar el mismo dia o a quedarse con una fecha falsa en el movimiento de la
+  // cuenta; la conciliacion contra el banco se hace por fecha, asi que esa mentira estorbaba.
+  const [fechaDePago, setFechaDePago] = useState(todayInputValue());
+  const [faltaCuenta, setFaltaCuenta] = useState(false);
+  const selectorDeCuenta = useRef<HTMLSelectElement>(null);
+
+  /**
+   * El candado de la cuenta: no se marca nada como pagado sin haber dicho de donde sale.
+   *
+   * Solo aplica cuando hay cuentas que elegir. Quien no tiene el panel de Cuentas no las ve
+   * siquiera, y bloquearle el pago seria dejarlo sin poder trabajar por un permiso que no tiene.
+   */
+  function faltaDecidirCuenta(): boolean {
+    if (cuentas.length === 0 || cuentaId !== "") {
+      setFaltaCuenta(false);
+      return false;
+    }
+    setFaltaCuenta(true);
+    selectorDeCuenta.current?.focus();
+    selectorDeCuenta.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    return true;
+  }
 
   const fromValue = dateFrom ? new Date(`${dateFrom}T00:00:00.000Z`).getTime() : null;
   const toValue = dateTo ? new Date(`${dateTo}T23:59:59.999Z`).getTime() : null;
@@ -364,12 +421,13 @@ export default function SupplierPaymentsManager({
   function bulkPay() {
     const docs = selectedRows.map((row) => row.docKey);
     if (docs.length === 0) return;
+    if (faltaDecidirCuenta()) return;
     startBulkTransition(async () => {
       const formData = new FormData();
       formData.set("supplierId", supplier.id);
       formData.set("docs", docs.join(","));
-      formData.set("paidDate", todayInputValue());
-      formData.set("accountId", cuentaId);
+      formData.set("paidDate", fechaDePago);
+      formData.set("accountId", cuentaQueSeManda(cuentaId));
       await settleFolios(formData);
       setSelected(new Set());
     });
@@ -402,9 +460,9 @@ export default function SupplierPaymentsManager({
             placeholder="Buscar proveedor..."
           />
         </div>
-        <a href="/payments" className="text-sm text-neutral-500 hover:underline">
+        <Link href="/payments" className="text-sm text-neutral-500 hover:underline">
           ← Todos los proveedores
-        </a>
+        </Link>
       </div>
 
       <div className="grid grid-cols-3 gap-4">
@@ -510,31 +568,65 @@ export default function SupplierPaymentsManager({
           </button>
         </div>
 
-        {cuentas.length > 0 && (
-          <div className="flex flex-wrap items-center gap-3 rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm">
-            <label htmlFor="cuentaDePago" className="font-medium text-neutral-700">
-              Pagando con
-            </label>
-            <select
-              id="cuentaDePago"
-              value={cuentaId}
-              onChange={(e) => setCuentaId(e.target.value)}
-              className="rounded-md border border-neutral-200 px-3 py-1.5 text-sm"
-            >
-              <option value="">Sin registrar la salida</option>
-              {cuentas.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <span className="text-xs text-neutral-500">
-              {cuentaId
-                ? "Lo que marques como pagado aqui abajo sale de esa cuenta."
-                : "Se registra el pago al proveedor, pero no de donde salio el dinero."}
-            </span>
-          </div>
-        )}
+        {/* Con que fecha y de que cuenta. Vale para todo lo que se marque abajo, una vez y no
+            documento por documento. La fecha va primero porque es la que casi siempre hay que
+            cambiar: se captura el lunes lo que se pago el viernes. */}
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm">
+          <label htmlFor="fechaDePago" className="font-medium text-neutral-700">
+            Fecha de pago
+          </label>
+          <input
+            id="fechaDePago"
+            type="date"
+            value={fechaDePago}
+            onChange={(e) => setFechaDePago(e.target.value || todayInputValue())}
+            className="rounded-md border border-neutral-200 px-3 py-1.5 text-sm"
+          />
+          {cuentas.length > 0 && (
+            <>
+              <label htmlFor="cuentaDePago" className="font-medium text-neutral-700">
+                Pagando con
+              </label>
+              <select
+                id="cuentaDePago"
+                ref={selectorDeCuenta}
+                value={cuentaId}
+                onChange={(e) => {
+                  setCuentaId(e.target.value);
+                  setFaltaCuenta(false);
+                }}
+                className={
+                  faltaCuenta
+                    ? "rounded-md border-2 border-red-400 px-3 py-1.5 text-sm"
+                    : "rounded-md border border-neutral-200 px-3 py-1.5 text-sm"
+                }
+              >
+                <option value="">Elige la cuenta...</option>
+                {cuentas.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+                <option value={SIN_CUENTA}>Sin registrar la salida</option>
+              </select>
+            </>
+          )}
+          <span className="text-xs text-neutral-500">
+            {cuentas.length === 0
+              ? "Se registra el pago al proveedor con esa fecha."
+              : cuentaId === SIN_CUENTA
+                ? "Se registra el pago al proveedor, pero no de donde salio el dinero."
+                : cuentaId
+                  ? "Lo que marques como pagado sale de esa cuenta, con esa fecha."
+                  : "Elige de donde sale el dinero antes de marcar algo como pagado."}
+          </span>
+          {faltaCuenta && (
+            <p className="w-full text-xs font-medium text-red-600">
+              Falta decir con que cuenta se pago. Si no quieres registrar de donde salio el
+              dinero, elige &laquo;Sin registrar la salida&raquo;.
+            </p>
+          )}
+        </div>
 
         {selected.size > 0 && (
           <div className="flex items-center gap-3 rounded-md bg-neutral-50 px-3 py-2 text-sm">
@@ -592,6 +684,8 @@ export default function SupplierPaymentsManager({
                   onToggleChecked={(checked) => toggleRow(row.docKey, checked)}
                   cuentas={cuentas}
                   cuentaId={cuentaId}
+                  fechaDePago={fechaDePago}
+                  faltaDecidirCuenta={faltaDecidirCuenta}
                 />
               ))}
             </tbody>
