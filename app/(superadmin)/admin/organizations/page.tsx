@@ -2,6 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { toggleOrganizationActive } from "./actions";
 import DeleteOrganizationButton from "./DeleteOrganizationButton";
+import OrganizationNameCell from "./OrganizationNameCell";
 
 export default async function OrganizationsPage() {
   const organizations = await prisma.organization.findMany({
@@ -37,9 +38,7 @@ export default async function OrganizationsPage() {
             {organizations.map((org) => (
               <tr key={org.id} className="border-t border-neutral-100 transition-colors hover:bg-neutral-50">
                 <td className="px-4 py-3">
-                  <Link href={`/admin/organizations/${org.id}`} className="text-neutral-900 hover:underline">
-                    {org.name}
-                  </Link>
+                  <OrganizationNameCell organizationId={org.id} name={org.name} />
                 </td>
                 <td className="px-4 py-3 text-neutral-500">{org._count.users}</td>
                 <td className="px-4 py-3 text-neutral-500">{org._count.products}</td>

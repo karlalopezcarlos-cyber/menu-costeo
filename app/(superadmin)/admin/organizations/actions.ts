@@ -69,6 +69,40 @@ export async function toggleOrganizationActive(organizationId: string, isActive:
 }
 
 /**
+ * Cambia el nombre con el que se ve un cliente. Solo el nombre: no mueve datos ni accesos.
+ *
+ * Se rechaza un nombre que ya tenga otro cliente, y no por pulcritud: el boton de Eliminar pide
+ * escribir el nombre exacto para confirmar. Con dos clientes llamados igual, esa confirmacion
+ * deja de distinguir cual de los dos se esta borrando.
+ */
+export async function renameOrganization(
+  organizationId: string,
+  nombre: string,
+): Promise<{ error?: string }> {
+  try {
+    await requireRole(["SUPERADMIN"]);
+
+    const limpio = nombre.trim();
+    if (!limpio) return { error: "El nombre no puede quedar vacio." };
+    if (limpio.length > 120) return { error: "El nombre es demasiado largo." };
+
+    const repetido = await prisma.organization.findFirst({
+      where: { id: { not: organizationId }, name: { equals: limpio, mode: "insensitive" } },
+      select: { id: true },
+    });
+    if (repetido) return { error: "Ya hay otro cliente con ese nombre." };
+
+    await prisma.organization.update({ where: { id: organizationId }, data: { name: limpio } });
+
+    revalidatePath("/admin/organizations");
+    revalidatePath(`/admin/organizations/${organizationId}`);
+    return {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo cambiar el nombre." };
+  }
+}
+
+/**
  * El candado: que la lista de arriba siga completa.
  *
  * Esta lista ya se quedo corta una vez. Se escribio con 18 tablas, al sistema le crecieron 20
