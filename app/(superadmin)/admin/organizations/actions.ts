@@ -3,7 +3,9 @@
 import { revalidatePath } from "next/cache";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { requireRole } from "@/lib/tenant";
+import { HIJAS_SIN_NEGOCIO, TABLAS_DEL_NEGOCIO } from "./listas-de-borrado";
 
 export type CreateOrganizationState = {
   error?: string;
@@ -67,43 +69,102 @@ export async function toggleOrganizationActive(organizationId: string, isActive:
 }
 
 /**
+ * El candado: que la lista de arriba siga completa.
+ *
+ * Esta lista ya se quedo corta una vez. Se escribio con 18 tablas, al sistema le crecieron 20
+ * encima, y el boton de Eliminar dejo de funcionar con CUALQUIER cliente sin que nadie se
+ * enterara, porque el error que salia era el de Postgres: ilegible y sobre una tabla al azar.
+ *
+ * Asi que antes de borrar nada se le pregunta a la base cuales tablas cuelgan del negocio y se
+ * compara. Si falta alguna, se truena ANTES de empezar y diciendo su nombre, que es justo lo que
+ * la proxima persona necesita leer para arreglarlo en un minuto.
+ */
+async function revisarQueNoFalteNinguna(tx: Prisma.TransactionClient) {
+  const [delNegocio, hijas] = await Promise.all([
+    // Tablas con llave propia al negocio.
+    tx.$queryRawUnsafe<Array<{ tabla: string }>>(`
+      SELECT DISTINCT c.conrelid::regclass::text AS tabla
+      FROM pg_constraint c
+      WHERE c.contype = 'f'
+        AND c.confrelid = 'organizations'::regclass
+        AND c.confdeltype <> 'c'
+    `),
+    // Tablas que cuelgan de una de esas y no tienen llave al negocio: las hijas.
+    tx.$queryRawUnsafe<Array<{ tabla: string }>>(
+      `
+      SELECT DISTINCT c.conrelid::regclass::text AS tabla
+      FROM pg_constraint c
+      WHERE c.contype = 'f'
+        AND c.confdeltype <> 'c'
+        AND c.conrelid <> c.confrelid
+        AND c.confrelid::regclass::text = ANY($1::text[])
+        AND c.conrelid::regclass::text <> ALL($1::text[])
+    `,
+      TABLAS_DEL_NEGOCIO,
+    ),
+  ]);
+
+  const enLaLista = new Set(TABLAS_DEL_NEGOCIO);
+  const hijasEnLaLista = new Set(HIJAS_SIN_NEGOCIO.map((h) => h.tabla));
+
+  const faltan = [
+    ...delNegocio.map((f) => f.tabla).filter((t) => t !== "organizations" && !enLaLista.has(t)),
+    ...hijas.map((f) => f.tabla).filter((t) => !hijasEnLaLista.has(t)),
+  ].sort();
+
+  if (faltan.length > 0) {
+    throw new Error(
+      `No se puede borrar: al sistema le crecieron tablas que este borrado no conoce (${faltan.join(", ")}). ` +
+        "Hay que agregarlas a listas-de-borrado.ts, en el orden que les toque, antes de poder borrar clientes.",
+    );
+  }
+}
+
+/**
  * Borra permanentemente un cliente (organizacion) y absolutamente todos sus datos: usuarios,
  * sucursales, catalogo, y todo lo capturado. A diferencia de desactivar, esto no se puede
- * deshacer. El orden respeta las FK sin onDelete: Cascade del schema (ver Recipe/RecipeItem:
- * borrar recipe_items explicitamente antes de las recetas evita violar el CHECK
- * "recipe_item_exactly_one_target" que la cascada por si sola dispararia).
+ * deshacer.
+ *
+ * Se vacian las tablas una por una en lugar de dejar que la base lo haga en cascada, porque las
+ * llaves son RESTRICT a proposito: fuera de aqui, borrar un producto NO debe llevarse callado los
+ * renglones de un pedido. El precio de esa decision es esta lista, y el candado de arriba es lo
+ * que impide que vuelva a quedarse corta.
  */
-export async function deleteOrganization(organizationId: string) {
-  await requireRole(["SUPERADMIN"]);
+/**
+ * Devuelve el error en texto en vez de tronar, a proposito: en produccion Next esconde el mensaje
+ * de un server action que lanza una excepcion y en pantalla solo queda un error generico. El
+ * candado de arriba vive justamente en su mensaje -el nombre de la tabla que falta-, asi que
+ * tenia que llegar hasta el boton para servir de algo.
+ */
+export async function deleteOrganization(organizationId: string): Promise<{ error?: string }> {
+  try {
+    await requireRole(["SUPERADMIN"]);
 
-  await prisma.$transaction(
-    async (tx) => {
-      await tx.dailySale.deleteMany({ where: { organizationId } });
-      await tx.dishAlias.deleteMany({ where: { organizationId } });
-      await tx.productionEntry.deleteMany({ where: { organizationId } });
-      await tx.inventoryCount.deleteMany({ where: { organizationId } });
-      await tx.wasteEntry.deleteMany({ where: { organizationId } });
-      await tx.purchaseOrder.deleteMany({ where: { organizationId } });
-      await tx.purchase.deleteMany({ where: { organizationId } });
-      await tx.supplierPayment.deleteMany({ where: { organizationId } });
-      await tx.requisicion.deleteMany({ where: { organizationId } });
-      await tx.importBatch.deleteMany({ where: { organizationId } });
+    await prisma.$transaction(
+      async (tx) => {
+        await revisarQueNoFalteNinguna(tx);
 
-      await tx.recipeItem.deleteMany({ where: { recipe: { organizationId } } });
-      await tx.recipe.deleteMany({ where: { organizationId } });
-      await tx.product.deleteMany({ where: { organizationId } });
+        for (const h of HIJAS_SIN_NEGOCIO) {
+          await tx.$executeRawUnsafe(
+            `DELETE FROM "${h.tabla}" WHERE "${h.columna}" IN (SELECT "id" FROM "${h.padre}" WHERE "organizationId" = $1)`,
+            organizationId,
+          );
+        }
 
-      await tx.productCategory.deleteMany({ where: { organizationId } });
-      await tx.recipeCategory.deleteMany({ where: { organizationId } });
-      await tx.supplier.deleteMany({ where: { organizationId } });
+        for (const tabla of TABLAS_DEL_NEGOCIO) {
+          await tx.$executeRawUnsafe(`DELETE FROM "${tabla}" WHERE "organizationId" = $1`, organizationId);
+        }
 
-      await tx.sucursal.deleteMany({ where: { organizationId } });
-      await tx.user.deleteMany({ where: { organizationId } });
+        await tx.$executeRawUnsafe(`DELETE FROM "organizations" WHERE "id" = $1`, organizationId);
+      },
+      // Un cliente con un ano de operacion son decenas de miles de renglones repartidos en 49
+      // consultas. Con 30 segundos, el borrado de un cliente grande se quedaba a medias.
+      { timeout: 120000 },
+    );
 
-      await tx.organization.delete({ where: { id: organizationId } });
-    },
-    { timeout: 30000 },
-  );
-
-  revalidatePath("/admin/organizations");
+    revalidatePath("/admin/organizations");
+    return {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo borrar el cliente." };
+  }
 }

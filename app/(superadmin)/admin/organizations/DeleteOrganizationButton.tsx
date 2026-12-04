@@ -24,11 +24,10 @@ export default function DeleteOrganizationButton({
       return;
     }
     startTransition(async () => {
-      try {
-        await deleteOrganization(organizationId);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "No se pudo borrar el cliente.");
-      }
+      // El error llega de regreso como texto, no como excepcion: asi se alcanza a leer el
+      // mensaje del candado -que nombra la tabla que falta- en vez de un error generico.
+      const r = await deleteOrganization(organizationId);
+      if (r?.error) setError(r.error);
     });
   }
 
