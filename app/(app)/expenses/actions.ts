@@ -28,7 +28,7 @@ export async function createExpense(
 
     const dateRaw = String(formData.get("date") ?? "").trim();
     const productId = String(formData.get("productId") ?? "").trim();
-    const categoryId = String(formData.get("categoryId") ?? "").trim() || null;
+    const categoryCapturado = String(formData.get("categoryId") ?? "").trim() || null;
     const supplierId = String(formData.get("supplierId") ?? "").trim() || null;
     const invoiceFolio = String(formData.get("invoiceFolio") ?? "").trim() || null;
     const accountId = String(formData.get("accountId") ?? "").trim() || null;
@@ -50,6 +50,11 @@ export async function createExpense(
         error: `"${product.name}" no esta en una categoria marcada como gasto. Marcala en Configuracion > Categorias o elige otro concepto.`,
       };
     }
+
+    // El tipo lo manda el concepto cuando ya lo tiene definido: es un dato del catalogo, no de
+    // esta captura, y asi no depende de lo que venga en el formulario. Solo cuando el concepto
+    // no lo trae se usa lo que se eligio en pantalla.
+    const categoryId = product.expenseCategoryId ?? categoryCapturado;
 
     const amount = new Decimal(String(formData.get("amount") ?? "0") || "0");
     if (amount.lte(0)) return { error: "El monto debe ser mayor a cero." };

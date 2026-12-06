@@ -556,6 +556,12 @@ model Product {
   /// proveedor) y se puede cambiar en el momento, y una compra puede capturarse con otro.
   defaultSupplierId        String?
   defaultSupplier          Supplier?        @relation("ProductDefaultSupplier", fields: [defaultSupplierId], references: [id])
+  /// Solo para conceptos de gasto (los de una categoria con isExpense): en que tipo de gasto
+  /// cae este concepto. La renta es "Renta", el agua es "Servicios". Vive en el producto y no
+  /// se elige en cada captura: el tipo de un concepto no cambia de un recibo a otro, y
+  /// preguntarlo cada vez es ofrecer quince opciones de las que catorce no aplican.
+  expenseCategoryId        String?
+  expenseCategory          ExpenseCategory? @relation(fields: [expenseCategoryId], references: [id])
   archivedAt               DateTime?
   createdAt                DateTime         @default(now())
   updatedAt                DateTime         @updatedAt
@@ -586,6 +592,7 @@ model Product {
   @@index([organizationId])
   @@index([defaultSupplierId])
   @@index([defaultSourceProductId])
+  @@index([expenseCategoryId])
   @@map("products")
 }
 
@@ -1327,6 +1334,8 @@ model ExpenseCategory {
   createdAt      DateTime      @default(now())
 
   expenses Expense[]
+  /// Los conceptos del catalogo que caen en este tipo de gasto.
+  productos Product[]
 
   @@unique([organizationId, name])
   @@index([organizationId])

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import Link from "next/link";
 import TaxFields from "../TaxFields";
 import { UNITS, UNIT_LABELS } from "@/lib/units";
@@ -11,11 +11,16 @@ const initialState: { error?: string } = {};
 export default function NewProductForm({
   categories,
   suppliers,
+  tiposDeGasto,
 }: {
-  categories: { id: string; name: string }[];
+  categories: { id: string; name: string; isExpense: boolean }[];
   suppliers: { id: string; name: string }[];
+  /** Los tipos de gasto de la organizacion, para los conceptos de una categoria de gasto. */
+  tiposDeGasto: { id: string; name: string }[];
 }) {
   const [state, formAction, pending] = useActionState(createProduct, initialState);
+  const [categoryId, setCategoryId] = useState("");
+  const categoriaEsDeGasto = categories.find((c) => c.id === categoryId)?.isExpense ?? false;
 
   return (
     <form action={formAction} className="space-y-4 rounded-xl border border-neutral-200 bg-white shadow-sm p-5">
@@ -39,7 +44,8 @@ export default function NewProductForm({
         <select
           id="categoryId"
           name="categoryId"
-          defaultValue=""
+          value={categoryId}
+          onChange={(e) => setCategoryId(e.target.value)}
           className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
         >
           <option value="">Sin categoria</option>
@@ -53,6 +59,33 @@ export default function NewProductForm({
           Administrar categorias
         </Link>
       </div>
+
+      {/* El tipo de gasto vive aqui y no en cada captura: la renta siempre es "Renta". Solo
+          aparece cuando la categoria es de gasto, porque en un insumo no significa nada. */}
+      {categoriaEsDeGasto && (
+        <div className="space-y-1">
+          <label htmlFor="expenseCategoryId" className="text-sm font-medium text-neutral-700">
+            Tipo de gasto
+          </label>
+          <select
+            id="expenseCategoryId"
+            name="expenseCategoryId"
+            defaultValue={""}
+            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
+          >
+            <option value="">Sin tipo</option>
+            {tiposDeGasto.map((tipo) => (
+              <option key={tipo.id} value={tipo.id}>
+                {tipo.name}
+              </option>
+            ))}
+          </select>
+          <p className="text-xs text-neutral-500">
+            En que renglon del Estado de Resultados cae este concepto. Al registrar un gasto se
+            toma de aqui y ya no se pregunta.
+          </p>
+        </div>
+      )}
 
       <div className="space-y-1">
         <label htmlFor="defaultSupplierId" className="text-sm font-medium text-neutral-700">

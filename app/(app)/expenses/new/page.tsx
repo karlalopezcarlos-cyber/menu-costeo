@@ -25,7 +25,14 @@ export default async function NewExpensePage() {
         category: { isExpense: true },
       },
       orderBy: { name: "asc" },
-      select: { id: true, name: true, category: { select: { name: true } } },
+      select: {
+        id: true,
+        name: true,
+        category: { select: { name: true } },
+        // El tipo de gasto del concepto, cuando ya esta definido en el producto. Con el, la
+        // captura deja de preguntarlo.
+        expenseCategory: { select: { id: true, name: true, ivaRate: true } },
+      },
     }),
   ]);
 
@@ -57,6 +64,13 @@ export default async function NewExpensePage() {
           id: p.id,
           name: p.name,
           categoryName: p.category?.name ?? null,
+          tipo: p.expenseCategory
+            ? {
+                id: p.expenseCategory.id,
+                name: p.expenseCategory.name,
+                ivaRate: p.expenseCategory.ivaRate.toString(),
+              }
+            : null,
         }))}
         cuentas={cuentas}
       />

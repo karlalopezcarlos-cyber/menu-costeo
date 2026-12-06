@@ -99,6 +99,36 @@ function duplicateNameError(name: string, archivedAt: Date | null): string {
   return `Ya existe un producto activo llamado "${name}".`;
 }
 
+/**
+ * El tipo de gasto del concepto, validado y acotado a su categoria.
+ *
+ * Devuelve null cuando la categoria del producto no es de gasto, y a proposito: si alguien
+ * mueve un concepto de "GASTOS DE OPERACION" a "ABARROTES", el tipo que traia deja de tener
+ * sentido y arrastrarlo escondido es peor que perderlo.
+ */
+async function parseExpenseCategoryId(
+  organizationId: string,
+  categoryId: string | null,
+  crudo: FormDataEntryValue | null,
+): Promise<string | null> {
+  const id = String(crudo ?? "").trim();
+  if (!id) return null;
+  if (!categoryId) return null;
+
+  const categoria = await prisma.productCategory.findFirst({
+    where: { id: categoryId, organizationId },
+    select: { isExpense: true },
+  });
+  if (!categoria?.isExpense) return null;
+
+  const tipo = await prisma.expenseCategory.findFirst({
+    where: { id, organizationId },
+    select: { id: true },
+  });
+  if (!tipo) throw new Error("Tipo de gasto no encontrado.");
+  return tipo.id;
+}
+
 export async function createProduct(
   _prevState: { error?: string } | undefined,
   formData: FormData,
@@ -128,6 +158,11 @@ export async function createProduct(
     }
 
     await assertSupplierBelongsToOrg(user.organizationId, defaultSupplierId);
+    const expenseCategoryId = await parseExpenseCategoryId(
+      user.organizationId,
+      categoryId,
+      formData.get("expenseCategoryId"),
+    );
 
     await prisma.product.create({
       data: {
@@ -141,6 +176,7 @@ export async function createProduct(
         presentationUnitLabel: presentation.label,
         presentationUnitQty: presentation.qty,
         defaultSupplierId,
+        expenseCategoryId,
         isProcessed: formData.get("isProcessed") === "on",
       },
     });
@@ -186,6 +222,11 @@ export async function updateProduct(
     }
 
     await assertSupplierBelongsToOrg(user.organizationId, defaultSupplierId);
+    const expenseCategoryId = await parseExpenseCategoryId(
+      user.organizationId,
+      categoryId,
+      formData.get("expenseCategoryId"),
+    );
 
     const baseUnitChanged = baseUnit !== existing.baseUnit;
     const yieldChanged = !yieldPercentage.equals(new Decimal(existing.yieldPercentage.toString()));
@@ -246,6 +287,7 @@ export async function updateProduct(
         presentationUnitLabel: presentation.label,
         presentationUnitQty: presentation.qty,
         defaultSupplierId,
+        expenseCategoryId,
       },
     });
 

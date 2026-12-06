@@ -14,7 +14,7 @@ export default async function EditProductPage({
   const { productId } = await params;
   const user = await requireOrgSession();
 
-  const [product, categories, presentations, suppliers] = await Promise.all([
+  const [product, categories, presentations, suppliers, tiposDeGasto] = await Promise.all([
     prisma.product.findFirst({ where: { id: productId, organizationId: user.organizationId } }),
     prisma.productCategory.findMany({
       where: { organizationId: user.organizationId },
@@ -25,6 +25,11 @@ export default async function EditProductPage({
       orderBy: { createdAt: "asc" },
     }),
     listSuppliersForCapture(user.organizationId),
+    prisma.expenseCategory.findMany({
+      where: { organizationId: user.organizationId },
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      select: { id: true, name: true },
+    }),
   ]);
   if (!product) notFound();
 
@@ -43,9 +48,11 @@ export default async function EditProductPage({
           presentationUnitLabel: product.presentationUnitLabel,
           presentationUnitQty: product.presentationUnitQty ? product.presentationUnitQty.toString() : null,
           defaultSupplierId: product.defaultSupplierId,
+          expenseCategoryId: product.expenseCategoryId,
         }}
         categories={categories}
         suppliers={suppliers}
+        tiposDeGasto={tiposDeGasto}
       />
       <ProductPresentationsManager
         productId={product.id}

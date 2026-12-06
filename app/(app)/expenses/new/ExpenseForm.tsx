@@ -21,7 +21,13 @@ export default function ExpenseForm({
   categories: { id: string; name: string; ivaRate: string }[];
   suppliers: { id: string; name: string }[];
   /** Productos de categorias marcadas como gasto: lo unico que se puede pagar aqui. */
-  conceptos: { id: string; name: string; categoryName: string | null }[];
+  conceptos: {
+    id: string;
+    name: string;
+    categoryName: string | null;
+    /** El tipo de gasto que trae definido el concepto, cuando ya lo tiene. */
+    tipo: { id: string; name: string; ivaRate: string } | null;
+  }[];
   /** Cuentas donde hay dinero. Vacio para quien no tiene el panel de Cuentas. */
   cuentas: { id: string; name: string }[];
 }) {
@@ -43,7 +49,17 @@ export default function ExpenseForm({
   const hayVariasCategorias =
     new Set(conceptos.map((c) => c.categoryName).filter(Boolean)).size > 1;
 
-  const tipo = categories.find((c) => c.id === categoryId) ?? null;
+  const concepto = conceptos.find((c) => c.id === productId) ?? null;
+
+  /**
+   * El tipo sale del concepto cuando este lo trae, y solo se pregunta cuando no.
+   *
+   * La renta siempre es "Renta" y el agua siempre es "Servicios": el tipo es del concepto, no
+   * del recibo. Preguntarlo en cada captura era ofrecer quince opciones de las que catorce no
+   * aplican, y bastaba un despiste para que la renta cayera en "Otros gastos" y el Estado de
+   * Resultados dejara de cuadrar. Para cambiarlo se va al producto, que es donde vive.
+   */
+  const tipo = concepto?.tipo ?? categories.find((c) => c.id === categoryId) ?? null;
   const tasa = ivaOverride ?? tipo?.ivaRate ?? "0";
 
   // El monto es lo que dice el recibo, con el IVA ya dentro, asi que el impuesto se saca
@@ -102,7 +118,10 @@ export default function ExpenseForm({
           <SearchableSelect
             name="productId"
             value={productId}
-            onChange={setProductId}
+            onChange={(id) => {
+              setProductId(id);
+              setIvaOverride(null);
+            }}
             placeholder="Escribe para buscar: luz, renta, nomina..."
             options={conceptos.map((concepto) => ({
               id: concepto.id,
@@ -120,24 +139,43 @@ export default function ExpenseForm({
           <label htmlFor="categoryId" className="text-sm font-medium text-neutral-700">
             Tipo de gasto
           </label>
-          <select
-            id="categoryId"
-            name="categoryId"
-            value={categoryId}
-            onChange={(e) => {
-              setCategoryId(e.target.value);
-              // Cambiar de tipo vuelve a proponer su tasa: lo tecleado era para el tipo anterior.
-              setIvaOverride(null);
-            }}
-            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-          >
-            <option value="">Sin tipo</option>
-            {categories.map((category) => (
-              <option key={category.id} value={category.id}>
-                {category.name}
-              </option>
-            ))}
-          </select>
+          {concepto?.tipo ? (
+            <>
+              <input type="hidden" name="categoryId" value={concepto.tipo.id} />
+              <div className="flex items-center justify-between gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-700">
+                <span>{concepto.tipo.name}</span>
+                {/* En otra pestana y no en esta: cambiarlo no puede costar perder el gasto
+                    que se esta capturando. */}
+                <a
+                  href={`/products/${concepto.id}/edit`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="shrink-0 text-xs text-neutral-500 underline-offset-2 hover:underline"
+                >
+                  Cambiar ↗
+                </a>
+              </div>
+            </>
+          ) : (
+            <select
+              id="categoryId"
+              name="categoryId"
+              value={categoryId}
+              onChange={(e) => {
+                setCategoryId(e.target.value);
+                // Cambiar de tipo vuelve a proponer su tasa: lo tecleado era del tipo anterior.
+                setIvaOverride(null);
+              }}
+              className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
+            >
+              <option value="">Sin tipo</option>
+              {categories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         <div className="space-y-1">
           <label htmlFor="amount" className="text-sm font-medium text-neutral-700">
