@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { puedeVerCuentas } from "@/lib/cuentas/acceso";
-import { cargarCuentasConSaldo } from "@/lib/cuentas/cuentas";
+import { cargarCuentasConSaldo, etiquetaDeCuenta } from "@/lib/cuentas/cuentas";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { computeDueInfo } from "@/lib/payments/credit";
 import { claveDeFolio, claveDeGasto } from "@/lib/payments/documentos";
@@ -51,11 +51,16 @@ export default async function SupplierPaymentsPage({
         amount: true,
         invoiceFolio: true,
         // El egreso con que se pago al capturarlo, si se eligio cuenta: ese gasto ya se pago.
-        pago: { select: { amount: true, date: true } },
+        pago: {
+          select: { amount: true, date: true, account: { select: { name: true, last4: true } } },
+        },
       },
     }),
     prisma.supplierPayment.findMany({
       where: { sucursalId: user.sucursalId, supplierId },
+      // Con que cuenta se pago. Viene del egreso, que es donde de verdad vive ese dato: el
+      // pago solo dice cuanto y cuando.
+      include: { egreso: { select: { account: { select: { name: true, last4: true } } } } },
     }),
   ]);
   if (!supplier) notFound();
@@ -86,6 +91,35 @@ export default async function SupplierPaymentsPage({
     if (!current || payment.paidDate > current) {
       lastPaidDateByGasto.set(payment.expenseId, payment.paidDate);
     }
+  }
+
+  /**
+   * Con que cuenta se pago cada documento.
+   *
+   * Es un conjunto y no un nombre porque un folio puede llevar varios abonos, y nada obliga a
+   * que salgan todos del mismo lado: la mitad del efectivo y la mitad del banco es normal.
+   * Un pago sin egreso no aporta nada aqui: quedo registrado sin decir de donde salio.
+   */
+  const cuentasByFolio = new Map<number, Set<string>>();
+  const cuentasByGasto = new Map<string, Set<string>>();
+  for (const payment of payments) {
+    const cuenta = payment.egreso?.account;
+    if (!cuenta) continue;
+    const etiqueta = etiquetaDeCuenta({ nombre: cuenta.name, ultimos4: cuenta.last4 });
+    if (payment.folio !== null) {
+      cuentasByFolio.set(payment.folio, (cuentasByFolio.get(payment.folio) ?? new Set()).add(etiqueta));
+    } else if (payment.expenseId !== null) {
+      cuentasByGasto.set(
+        payment.expenseId,
+        (cuentasByGasto.get(payment.expenseId) ?? new Set()).add(etiqueta),
+      );
+    }
+  }
+
+  /** Varias cuentas en un mismo documento se listan; ninguna se queda sin decir. */
+  function nombresDeCuenta(cuentas: Set<string> | undefined): string | null {
+    if (!cuentas || cuentas.size === 0) return null;
+    return [...cuentas].sort().join(" + ");
   }
 
   const byFolio = new Map<
@@ -128,6 +162,7 @@ export default async function SupplierPaymentsPage({
         abonado,
         isPaid,
         paidDateLabel: lastPaidDate ? lastPaidDate.toLocaleDateString("es-MX", { timeZone: "UTC" }) : null,
+        cuentaLabel: nombresDeCuenta(cuentasByFolio.get(folio)),
         dueDateLabel: due?.dueDateLabel ?? null,
         dueLabel: due?.label ?? null,
         dueState: due?.state ?? null,
@@ -153,6 +188,16 @@ export default async function SupplierPaymentsPage({
       abonado,
       isPaid,
       paidDateLabel: lastPaidDate ? lastPaidDate.toLocaleDateString("es-MX", { timeZone: "UTC" }) : null,
+      // El gasto puede traer su cuenta por dos caminos: el egreso con que nacio pagado, o los
+      // abonos que se le hicieron despues desde esta pantalla.
+      cuentaLabel: nombresDeCuenta(
+        new Set([
+          ...(cuentasByGasto.get(gasto.id) ?? []),
+          ...(gasto.pago?.account
+            ? [etiquetaDeCuenta({ nombre: gasto.pago.account.name, ultimos4: gasto.pago.account.last4 })]
+            : []),
+        ]),
+      ),
       dueDateLabel: due?.dueDateLabel ?? null,
       dueLabel: due?.label ?? null,
       dueState: due?.state ?? null,

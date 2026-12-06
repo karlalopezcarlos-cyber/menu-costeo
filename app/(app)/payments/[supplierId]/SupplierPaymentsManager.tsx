@@ -24,6 +24,8 @@ export type DocumentoRow = {
   abonado: number;
   isPaid: boolean;
   paidDateLabel: string | null;
+  /** Con que cuenta se pago. Null cuando el pago se registro sin decir de donde salio. */
+  cuentaLabel: string | null;
   /** Vencimiento segun los dias de credito del proveedor. Null si no tiene credito configurado. */
   dueDateLabel: string | null;
   dueLabel: string | null;
@@ -98,7 +100,7 @@ function AbonoForm({
 
   return (
     <tr className="border-t border-neutral-100 bg-neutral-50">
-      <td colSpan={8} className="px-4 py-3">
+      <td colSpan={10} className="px-4 py-3">
         <form action={formAction} className="flex flex-wrap items-end gap-3">
           <input type="hidden" name="supplierId" value={supplierId} />
           <input type="hidden" name="doc" value={doc} />
@@ -265,6 +267,17 @@ function FolioPaymentRow({
           )}
         </td>
         <td className="px-4 py-3 text-neutral-500">{row.paidDateLabel ?? "-"}</td>
+        {/* De donde salio el dinero. "Sin cuenta" no es un error: el pago quedo registrado,
+            solo que sin su salida, asi que no hay que buscarlo en ninguna cuenta. */}
+        <td className="px-4 py-3">
+          {row.cuentaLabel ? (
+            <span className="text-neutral-600">{row.cuentaLabel}</span>
+          ) : row.abonado > 0 ? (
+            <span className="text-xs text-neutral-400">Sin cuenta</span>
+          ) : (
+            <span className="text-neutral-400">-</span>
+          )}
+        </td>
         <td className="px-4 py-3 text-center">
           <label className="inline-flex items-center gap-1.5">
             <input
@@ -661,6 +674,7 @@ export default function SupplierPaymentsManager({
                 <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-right">Abonado</th>
                 <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Vence</th>
                 <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Fecha de pago</th>
+                <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Cuenta</th>
                 <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-center">Pagado</th>
                 <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-center">Abonar</th>
               </tr>
@@ -668,7 +682,7 @@ export default function SupplierPaymentsManager({
             <tbody>
               {filteredRows.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-6 text-center text-neutral-400">
+                  <td colSpan={10} className="px-4 py-6 text-center text-neutral-400">
                     {documentos.length === 0
                       ? "Este proveedor todavia no tiene compras registradas."
                       : "Ningun documento coincide con los filtros."}
