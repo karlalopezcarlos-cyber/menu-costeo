@@ -13,7 +13,9 @@ export default async function NewExpensePage() {
     prisma.expenseCategory.findMany({
       where: { organizationId: user.organizationId },
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-      select: { id: true, name: true },
+      // La tasa viaja al formulario para proponerla al elegir el tipo; la que se guarda es la
+      // que quede en pantalla, no esta.
+      select: { id: true, name: true, ivaRate: true },
     }),
     listSuppliersForCapture(user.organizationId),
     prisma.product.findMany({
@@ -45,7 +47,11 @@ export default async function NewExpensePage() {
         </Link>
       </div>
       <ExpenseForm
-        categories={categories}
+        categories={categories.map((c) => ({
+          id: c.id,
+          name: c.name,
+          ivaRate: c.ivaRate.toString(),
+        }))}
         suppliers={suppliers}
         conceptos={conceptos.map((p) => ({
           id: p.id,

@@ -42,6 +42,7 @@ export default async function ExpensesPage({
     supplierName: expense.supplier?.name ?? null,
     invoiceFolio: expense.invoiceFolio,
     amount: Number(expense.amount),
+    ivaRate: Number(expense.ivaRate),
     capturedBy: expense.createdBy?.name ?? expense.createdBy?.email ?? null,
     comment: expense.comment,
     cuenta: expense.pago?.account.name ?? null,

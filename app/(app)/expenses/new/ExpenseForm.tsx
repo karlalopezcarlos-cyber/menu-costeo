@@ -1,8 +1,11 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useMemo, useState } from "react";
 import Link from "next/link";
+import Decimal from "decimal.js";
 import { blockEnterSubmit } from "@/lib/ui/block-enter-submit";
+import { formatMoney } from "@/lib/format";
+import { sinIva } from "@/lib/taxes";
 import { createExpense, type ExpenseState } from "../actions";
 
 const initialState: ExpenseState = {};
@@ -13,7 +16,8 @@ export default function ExpenseForm({
   conceptos,
   cuentas,
 }: {
-  categories: { id: string; name: string }[];
+  /** `ivaRate` es la tasa que propone cada tipo de gasto, en por ciento: 16, no 0.16. */
+  categories: { id: string; name: string; ivaRate: string }[];
   suppliers: { id: string; name: string }[];
   /** Productos de categorias marcadas como gasto: lo unico que se puede pagar aqui. */
   conceptos: { id: string; name: string; categoryName: string | null }[];
@@ -21,6 +25,34 @@ export default function ExpenseForm({
   cuentas: { id: string; name: string }[];
 }) {
   const [state, formAction, pending] = useActionState(createExpense, initialState);
+  const [categoryId, setCategoryId] = useState("");
+  const [amount, setAmount] = useState("");
+  /**
+   * La tasa tecleada para ESTE gasto, o null para usar la que propone el tipo.
+   *
+   * Igual que en compras, donde la tasa viene del producto y se puede corregir renglon por
+   * renglon. Antes aqui mandaba el tipo de gasto y punto, asi que un recibo sin factura -que no
+   * trae IVA acreditable- se guardaba con el 16% de su tipo y el Estado de Resultados le
+   * descontaba un impuesto que nadie puede acreditar.
+   */
+  const [ivaOverride, setIvaOverride] = useState<string | null>(null);
+
+  const tipo = categories.find((c) => c.id === categoryId) ?? null;
+  const tasa = ivaOverride ?? tipo?.ivaRate ?? "0";
+
+  // El monto es lo que dice el recibo, con el IVA ya dentro, asi que el impuesto se saca
+  // dividiendo y no multiplicando. Es al reves que en compras, donde se captura el subtotal.
+  const desglose = useMemo(() => {
+    const total = new Decimal(amount || 0);
+    const puntos = Number(tasa);
+    if (total.lte(0) || !Number.isFinite(puntos) || puntos <= 0) return null;
+    const subtotal = sinIva(total, puntos);
+    return {
+      total: total.toNumber(),
+      subtotal: subtotal.toNumber(),
+      iva: total.minus(subtotal).toNumber(),
+    };
+  }, [amount, tasa]);
 
   return (
     <form
@@ -79,7 +111,7 @@ export default function ExpenseForm({
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-[1fr_1fr_5rem_1fr]">
         <div className="space-y-1">
           <label htmlFor="categoryId" className="text-sm font-medium text-neutral-700">
             Tipo de gasto
@@ -87,7 +119,12 @@ export default function ExpenseForm({
           <select
             id="categoryId"
             name="categoryId"
-            defaultValue=""
+            value={categoryId}
+            onChange={(e) => {
+              setCategoryId(e.target.value);
+              // Cambiar de tipo vuelve a proponer su tasa: lo tecleado era para el tipo anterior.
+              setIvaOverride(null);
+            }}
             className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
           >
             <option value="">Sin tipo</option>
@@ -110,6 +147,25 @@ export default function ExpenseForm({
             min="0"
             required
             placeholder="0.00"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="ivaRate" className="text-sm font-medium text-neutral-700">
+            IVA %
+          </label>
+          <input
+            id="ivaRate"
+            name="ivaRate"
+            type="number"
+            step="0.01"
+            min="0"
+            max="100"
+            value={tasa}
+            onChange={(e) => setIvaOverride(e.target.value)}
+            title="IVA de este gasto, en por ciento. Lo propone el tipo de gasto y se puede corregir."
             className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
           />
         </div>
@@ -125,6 +181,27 @@ export default function ExpenseForm({
           />
         </div>
       </div>
+
+      {/* El mismo desglose que en compras, al reves: alla se captura el subtotal y el impuesto
+          se suma; aqui se captura lo que dice el recibo y el impuesto ya viene dentro. El
+          subtotal es el numero que entra al Estado de Resultados. */}
+      {desglose ? (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600">
+          <span>
+            Subtotal: <b className="text-neutral-900">{formatMoney(desglose.subtotal)}</b>
+          </span>
+          <span>
+            IVA ({tasa}%): <b className="text-neutral-900">{formatMoney(desglose.iva)}</b>
+          </span>
+          <span>
+            Total del recibo: <b className="text-neutral-900">{formatMoney(desglose.total)}</b>
+          </span>
+        </div>
+      ) : (
+        <p className="text-xs text-neutral-500">
+          El monto es lo que dice el recibo, con el IVA ya incluido.
+        </p>
+      )}
 
       <div className="space-y-1">
         <label htmlFor="supplierId" className="text-sm font-medium text-neutral-700">

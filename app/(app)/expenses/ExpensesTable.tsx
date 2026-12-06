@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { formatMoney } from "@/lib/format";
+import { sinIva } from "@/lib/taxes";
 import { deleteExpense } from "./actions";
 
 export type ExpenseRow = {
@@ -13,7 +14,10 @@ export type ExpenseRow = {
   concept: string;
   supplierName: string | null;
   invoiceFolio: string | null;
+  /** Lo que dice el recibo, con el IVA ya dentro. */
   amount: number;
+  /** La tasa congelada al capturar, en por ciento. Cero en los gastos sin IVA. */
+  ivaRate: number;
   capturedBy: string | null;
   comment: string | null;
   /** La cuenta de la que salio el dinero, cuando se eligio una al capturarlo. */
@@ -53,6 +57,11 @@ export default function ExpensesTable({ rows }: { rows: ExpenseRow[] }) {
   // El total sigue a los filtros: filtrar "Renta" y ver cuanto se va en renta es justo para lo
   // que sirve esta pantalla.
   const total = visibles.reduce((sum, row) => sum + row.amount, 0);
+  // Cuanto de ese total es IVA. Es la pregunta que sigue siempre a "cuanto se gasto en esto".
+  const totalIva = visibles.reduce(
+    (sum, row) => sum + (row.ivaRate > 0 ? row.amount - sinIva(row.amount, row.ivaRate).toNumber() : 0),
+    0,
+  );
 
   return (
     <div className="space-y-3">
@@ -92,6 +101,11 @@ export default function ExpensesTable({ rows }: { rows: ExpenseRow[] }) {
         <div className="ml-auto text-right">
           <p className="text-xs font-medium text-neutral-500">Filtrado</p>
           <p className="text-lg font-semibold tabular-nums text-neutral-900">{formatMoney(total)}</p>
+          {totalIva > 0 && (
+            <p className="text-xs text-neutral-500">
+              {formatMoney(totalIva)} de IVA · {formatMoney(total - totalIva)} sin IVA
+            </p>
+          )}
         </div>
       </div>
 
@@ -141,6 +155,11 @@ export default function ExpensesTable({ rows }: { rows: ExpenseRow[] }) {
                 <td className="px-4 py-3 text-neutral-500">{row.invoiceFolio ?? "—"}</td>
                 <td className="px-4 py-3 text-right font-medium tabular-nums text-neutral-900">
                   {formatMoney(row.amount)}
+                  {row.ivaRate > 0 && (
+                    <p className="text-xs font-normal text-neutral-400">
+                      IVA {row.ivaRate}%: {formatMoney(row.amount - sinIva(row.amount, row.ivaRate).toNumber())}
+                    </p>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-neutral-500">{row.capturedBy ?? "—"}</td>
                 <td className="px-4 py-3 text-right">

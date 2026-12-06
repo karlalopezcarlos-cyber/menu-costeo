@@ -54,9 +54,10 @@ export async function createExpense(
     const amount = new Decimal(String(formData.get("amount") ?? "0") || "0");
     if (amount.lte(0)) return { error: "El monto debe ser mayor a cero." };
 
-    // La tasa del tipo de gasto se copia aqui y no se vuelve a leer: corregir manana el IVA
-    // de "Servicios" no puede cambiar lo que decia un recibo de hace seis meses. Un gasto sin
-    // tipo se queda en 0 y se lee como si no trajera IVA, que es lo que se puede afirmar.
+    // La tasa se congela en el gasto y no se vuelve a leer del tipo: corregir manana el IVA de
+    // "Servicios" no puede cambiar lo que decia un recibo de hace seis meses. Un gasto sin tipo
+    // y sin tasa tecleada se queda en 0 y se lee como si no trajera IVA, que es lo unico que se
+    // puede afirmar de el.
     let ivaRate = "0";
     if (categoryId) {
       const category = await prisma.expenseCategory.findFirst({
@@ -64,6 +65,18 @@ export async function createExpense(
       });
       if (!category) return { error: "Tipo de gasto no encontrado." };
       ivaRate = category.ivaRate.toString();
+    }
+
+    // Lo que se tecleo gana sobre lo que propone el tipo, igual que en compras: la tasa es del
+    // papel que se esta capturando, no de la categoria. Un recibo sin factura no trae IVA
+    // acreditable aunque su tipo normalmente si.
+    const ivaCapturado = String(formData.get("ivaRate") ?? "").trim();
+    if (ivaCapturado !== "") {
+      const puntos = Number(ivaCapturado);
+      if (!Number.isFinite(puntos) || puntos < 0 || puntos > 100) {
+        return { error: "El IVA debe ser un porcentaje entre 0 y 100." };
+      }
+      ivaRate = new Decimal(ivaCapturado).toString();
     }
     if (supplierId) {
       const supplier = await prisma.supplier.findFirst({
