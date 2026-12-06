@@ -1,4 +1,5 @@
 import Link from "next/link";
+import BotonDeEnvio from "../../_components/BotonDeEnvio";
 import { createImportBatch } from "./actions";
 
 export default function ImportSalesPage() {
@@ -33,12 +34,9 @@ export default function ImportSalesPage() {
         </div>
 
         <div className="flex items-center gap-3 pt-2">
-          <button
-            type="submit"
-            className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800"
-          >
+          <BotonDeEnvio trabajando="Leyendo el archivo..." aviso="No cierres la pantalla.">
             Subir y continuar
-          </button>
+          </BotonDeEnvio>
           <Link href="/sales" className="text-sm text-neutral-500 hover:underline">
             Cancelar
           </Link>

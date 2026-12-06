@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import BotonDeEnvio from "../../../../_components/BotonDeEnvio";
 import { processImportBatch } from "../../actions";
 
 export default async function ImportMappingPage({
@@ -105,12 +106,15 @@ export default async function ImportMappingPage({
           </div>
         </div>
 
-        <button
-          type="submit"
-          className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800"
+        {/* Procesar un reporte de ventas tarda: hay que emparejar cada renglon contra el
+            catalogo. Sin esta senal la pantalla se ve igual que antes del clic, parece trabada
+            y la gente vuelve a darle, que es procesar el mismo lote otra vez. */}
+        <BotonDeEnvio
+          trabajando="Procesando el archivo..."
+          aviso={`Son ${rawRows.length} filas: puede tardar un poco. No cierres la pantalla ni vuelvas a darle.`}
         >
           Procesar archivo
-        </button>
+        </BotonDeEnvio>
       </form>
 
       <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white shadow-sm">
