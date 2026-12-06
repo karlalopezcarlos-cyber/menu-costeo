@@ -13,6 +13,7 @@
  */
 import Decimal from "decimal.js";
 import { sinIva } from "@/lib/taxes";
+import { desgloseDeRecibo } from "@/lib/gastos/desglose";
 
 let mal = 0;
 
@@ -62,6 +63,32 @@ for (const [total, tasa] of [
   const suma = new Decimal(d.subtotal.toFixed(2)).plus(d.iva.toFixed(2));
   esperado(`${total} al ${tasa}% vuelve a sumar`, suma.toFixed(2), new Decimal(total).toFixed(2));
 }
+
+console.error("Un ticket con varios conceptos: el impuesto se saca renglon por renglon");
+{
+  // Cloro y fabuloso causan IVA; la nomina del renglon de abajo no. Sacar el 16% del total
+  // seria cobrarle impuesto a la nomina.
+  const d = desgloseDeRecibo([
+    { amount: 116, ivaRate: 16 },
+    { amount: 232, ivaRate: 16 },
+    { amount: 1000, ivaRate: 0 },
+  ]);
+  esperado("tres renglones, total", d.total.toFixed(2), "1348.00");
+  esperado("tres renglones, IVA", d.iva.toFixed(2), "48.00");
+  esperado("tres renglones, subtotal", d.subtotal.toFixed(2), "1300.00");
+}
+
+console.error("Los renglones a medio llenar no suman: son los que todavia no se capturan");
+{
+  const d = desgloseDeRecibo([
+    { amount: 116, ivaRate: 16 },
+    { amount: "", ivaRate: 16 },
+    { amount: 0, ivaRate: 16 },
+  ]);
+  esperado("solo cuenta el lleno, total", d.total.toFixed(2), "116.00");
+  esperado("solo cuenta el lleno, IVA", d.iva.toFixed(2), "16.00");
+}
+esperado("recibo vacio", desgloseDeRecibo([]).total.toFixed(2), "0.00");
 
 if (mal > 0) {
   console.error(`\n${mal} fallas`);

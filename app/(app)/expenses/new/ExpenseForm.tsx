@@ -2,79 +2,111 @@
 
 import { useActionState, useMemo, useState } from "react";
 import Link from "next/link";
-import Decimal from "decimal.js";
 import { blockEnterSubmit } from "@/lib/ui/block-enter-submit";
 import SearchableSelect from "../../_components/SearchableSelect";
 import { formatMoney } from "@/lib/format";
-import { sinIva } from "@/lib/taxes";
+import { desgloseDeRecibo } from "@/lib/gastos/desglose";
 import { createExpense, type ExpenseState } from "../actions";
 
 const initialState: ExpenseState = {};
+
+type Concepto = {
+  id: string;
+  name: string;
+  categoryName: string | null;
+  /** El tipo de gasto que trae definido el concepto, cuando ya lo tiene. */
+  tipo: { id: string; name: string; ivaRate: string } | null;
+};
+
+type Renglon = {
+  key: string;
+  productId: string;
+  amount: string;
+  /** La tasa tecleada para ESTE renglon, o null para usar la que propone su tipo. */
+  ivaOverride: string | null;
+  /** Solo se usa cuando el concepto todavia no trae su tipo definido en el producto. */
+  categoryId: string;
+};
+
+let contador = 0;
+function renglonVacio(): Renglon {
+  contador += 1;
+  return { key: `r${contador}`, productId: "", amount: "", ivaOverride: null, categoryId: "" };
+}
 
 export default function ExpenseForm({
   categories,
   suppliers,
   conceptos,
   cuentas,
+  proveedorSugerido,
 }: {
   /** `ivaRate` es la tasa que propone cada tipo de gasto, en por ciento: 16, no 0.16. */
   categories: { id: string; name: string; ivaRate: string }[];
   suppliers: { id: string; name: string }[];
   /** Productos de categorias marcadas como gasto: lo unico que se puede pagar aqui. */
-  conceptos: {
-    id: string;
-    name: string;
-    categoryName: string | null;
-    /** El tipo de gasto que trae definido el concepto, cuando ya lo tiene. */
-    tipo: { id: string; name: string; ivaRate: string } | null;
-  }[];
+  conceptos: Concepto[];
   /** Cuentas donde hay dinero. Vacio para quien no tiene el panel de Cuentas. */
   cuentas: { id: string; name: string }[];
+  /** A quien se le pago la ultima vez cada concepto, para proponerlo sin obligar a nada. */
+  proveedorSugerido: Record<string, string>;
 }) {
   const [state, formAction, pending] = useActionState(createExpense, initialState);
-  const [productId, setProductId] = useState("");
+  const [renglones, setRenglones] = useState<Renglon[]>([renglonVacio()]);
   const [supplierId, setSupplierId] = useState("");
-  const [categoryId, setCategoryId] = useState("");
-  const [amount, setAmount] = useState("");
-  /**
-   * La tasa tecleada para ESTE gasto, o null para usar la que propone el tipo.
-   *
-   * Igual que en compras, donde la tasa viene del producto y se puede corregir renglon por
-   * renglon. Antes aqui mandaba el tipo de gasto y punto, asi que un recibo sin factura -que no
-   * trae IVA acreditable- se guardaba con el 16% de su tipo y el Estado de Resultados le
-   * descontaba un impuesto que nadie puede acreditar.
-   */
-  const [ivaOverride, setIvaOverride] = useState<string | null>(null);
+  // Una vez que alguien elige proveedor a mano, la sugerencia deja de pisarlo.
+  const [proveedorElegidoAMano, setProveedorElegidoAMano] = useState(false);
 
+  const conceptoPorId = useMemo(() => new Map(conceptos.map((c) => [c.id, c])), [conceptos]);
+  const tipoPorId = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const hayVariasCategorias =
     new Set(conceptos.map((c) => c.categoryName).filter(Boolean)).size > 1;
 
-  const concepto = conceptos.find((c) => c.id === productId) ?? null;
-
   /**
-   * El tipo sale del concepto cuando este lo trae, y solo se pregunta cuando no.
+   * La tasa que le toca a un renglon: la tecleada, o la que propone su tipo.
    *
-   * La renta siempre es "Renta" y el agua siempre es "Servicios": el tipo es del concepto, no
-   * del recibo. Preguntarlo en cada captura era ofrecer quince opciones de las que catorce no
-   * aplican, y bastaba un despiste para que la renta cayera en "Otros gastos" y el Estado de
-   * Resultados dejara de cuadrar. Para cambiarlo se va al producto, que es donde vive.
+   * El tipo sale del concepto cuando este lo trae, y solo se pregunta cuando no. La renta
+   * siempre es "Renta" y el agua siempre es "Servicios": el tipo es del concepto, no del
+   * recibo, y preguntarlo en cada captura era ofrecer quince opciones de las que catorce no
+   * aplican. Para cambiarlo se va al producto, que es donde vive.
    */
-  const tipo = concepto?.tipo ?? categories.find((c) => c.id === categoryId) ?? null;
-  const tasa = ivaOverride ?? tipo?.ivaRate ?? "0";
+  function tasaDe(renglon: Renglon): string {
+    if (renglon.ivaOverride !== null) return renglon.ivaOverride;
+    const concepto = conceptoPorId.get(renglon.productId);
+    if (concepto?.tipo) return concepto.tipo.ivaRate;
+    return tipoPorId.get(renglon.categoryId)?.ivaRate ?? "0";
+  }
 
-  // El monto es lo que dice el recibo, con el IVA ya dentro, asi que el impuesto se saca
-  // dividiendo y no multiplicando. Es al reves que en compras, donde se captura el subtotal.
-  const desglose = useMemo(() => {
-    const total = new Decimal(amount || 0);
-    const puntos = Number(tasa);
-    if (total.lte(0) || !Number.isFinite(puntos) || puntos <= 0) return null;
-    const subtotal = sinIva(total, puntos);
-    return {
-      total: total.toNumber(),
-      subtotal: subtotal.toNumber(),
-      iva: total.minus(subtotal).toNumber(),
-    };
-  }, [amount, tasa]);
+  function cambiar(key: string, cambios: Partial<Renglon>) {
+    setRenglones((previos) => previos.map((r) => (r.key === key ? { ...r, ...cambios } : r)));
+  }
+
+  function elegirConcepto(key: string, productId: string) {
+    // Lo tecleado era de otro concepto: ni la tasa ni el tipo elegido a mano siguen valiendo.
+    cambiar(key, { productId, ivaOverride: null, categoryId: "" });
+
+    // El proveedor se propone, no se impone: solo cuando esta vacio y nadie lo ha tocado.
+    const sugerido = proveedorSugerido[productId];
+    if (sugerido && !proveedorElegidoAMano && !supplierId) setSupplierId(sugerido);
+  }
+
+  const totales = useMemo(
+    () =>
+      desgloseDeRecibo(renglones.map((r) => ({ amount: r.amount || 0, ivaRate: tasaDe(r) }))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [renglones, conceptoPorId, tipoPorId],
+  );
+
+  const cargaUtil = JSON.stringify(
+    renglones
+      .filter((r) => r.productId)
+      .map((r) => ({
+        productId: r.productId,
+        amount: r.amount,
+        ivaRate: tasaDe(r),
+        categoryId: r.categoryId || null,
+      })),
+  );
 
   return (
     <form
@@ -82,6 +114,9 @@ export default function ExpenseForm({
       onKeyDown={blockEnterSubmit}
       className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5 shadow-sm"
     >
+      <input type="hidden" name="renglones" value={cargaUtil} />
+      <input type="hidden" name="supplierId" value={supplierId} />
+
       {conceptos.length === 0 && (
         <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
           No hay conceptos de gasto en tu catalogo. Se dan de alta como productos (LUZ, RENTA,
@@ -112,106 +147,6 @@ export default function ExpenseForm({
           />
         </div>
         <div className="space-y-1">
-          <label htmlFor="productId" className="text-sm font-medium text-neutral-700">
-            Concepto
-          </label>
-          <SearchableSelect
-            name="productId"
-            value={productId}
-            onChange={(id) => {
-              setProductId(id);
-              setIvaOverride(null);
-            }}
-            placeholder="Escribe para buscar: luz, renta, nomina..."
-            options={conceptos.map((concepto) => ({
-              id: concepto.id,
-              label: concepto.name,
-              // La categoria solo cuando hay mas de una. Con una sola, repetirla en los veinte
-              // renglones no distingue nada y solo tapa el nombre, que es lo que se lee.
-              hint: hayVariasCategorias ? (concepto.categoryName ?? undefined) : undefined,
-            }))}
-          />
-        </div>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-[1fr_1fr_5rem_1fr]">
-        <div className="space-y-1">
-          <label htmlFor="categoryId" className="text-sm font-medium text-neutral-700">
-            Tipo de gasto
-          </label>
-          {concepto?.tipo ? (
-            <>
-              <input type="hidden" name="categoryId" value={concepto.tipo.id} />
-              <div className="flex items-center justify-between gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-700">
-                <span>{concepto.tipo.name}</span>
-                {/* En otra pestana y no en esta: cambiarlo no puede costar perder el gasto
-                    que se esta capturando. */}
-                <a
-                  href={`/products/${concepto.id}/edit`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="shrink-0 text-xs text-neutral-500 underline-offset-2 hover:underline"
-                >
-                  Cambiar ↗
-                </a>
-              </div>
-            </>
-          ) : (
-            <select
-              id="categoryId"
-              name="categoryId"
-              value={categoryId}
-              onChange={(e) => {
-                setCategoryId(e.target.value);
-                // Cambiar de tipo vuelve a proponer su tasa: lo tecleado era del tipo anterior.
-                setIvaOverride(null);
-              }}
-              className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-            >
-              <option value="">Sin tipo</option>
-              {categories.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-        <div className="space-y-1">
-          <label htmlFor="amount" className="text-sm font-medium text-neutral-700">
-            Monto
-          </label>
-          <input
-            id="amount"
-            name="amount"
-            type="number"
-            step="0.01"
-            min="0"
-            required
-            placeholder="0.00"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-          />
-        </div>
-        <div className="space-y-1">
-          <label htmlFor="ivaRate" className="text-sm font-medium text-neutral-700">
-            IVA %
-          </label>
-          <input
-            id="ivaRate"
-            name="ivaRate"
-            type="number"
-            step="0.01"
-            min="0"
-            max="100"
-            value={tasa}
-            onChange={(e) => setIvaOverride(e.target.value)}
-            title="IVA de este gasto, en por ciento. Lo propone el tipo de gasto y se puede corregir."
-            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-          />
-        </div>
-        <div className="space-y-1">
           <label htmlFor="invoiceFolio" className="text-sm font-medium text-neutral-700">
             Folio de factura (opcional)
           </label>
@@ -224,35 +159,151 @@ export default function ExpenseForm({
         </div>
       </div>
 
-      {/* El mismo desglose que en compras, al reves: alla se captura el subtotal y el impuesto
-          se suma; aqui se captura lo que dice el recibo y el impuesto ya viene dentro. El
-          subtotal es el numero que entra al Estado de Resultados. */}
-      {desglose ? (
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600">
-          <span>
-            Subtotal: <b className="text-neutral-900">{formatMoney(desglose.subtotal)}</b>
-          </span>
-          <span>
-            IVA ({tasa}%): <b className="text-neutral-900">{formatMoney(desglose.iva)}</b>
-          </span>
-          <span>
-            Total del recibo: <b className="text-neutral-900">{formatMoney(desglose.total)}</b>
-          </span>
-        </div>
-      ) : (
-        <p className="text-xs text-neutral-500">
-          El monto es lo que dice el recibo, con el IVA ya incluido.
-        </p>
-      )}
+      {/* Varios renglones porque un ticket de limpieza trae cloro, fabuloso y fibras en el mismo
+          papel. Cada uno se guarda como su propio gasto, con su tipo y su renglon del Estado de
+          Resultados; lo que comparten -fecha, folio, proveedor, cuenta- se captura una sola vez. */}
+      <div className="overflow-x-auto rounded-md border border-neutral-200">
+        <table className="w-full min-w-[46rem] text-sm">
+          <thead className="bg-neutral-50 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500">
+            <tr>
+              <th className="px-3 py-2">Concepto</th>
+              <th className="px-3 py-2">Tipo de gasto</th>
+              <th className="px-3 py-2 text-right">Monto</th>
+              <th className="w-24 px-3 py-2 text-right">IVA %</th>
+              <th className="w-16 px-3 py-2" />
+            </tr>
+          </thead>
+          <tbody>
+            {renglones.map((renglon) => {
+              const concepto = conceptoPorId.get(renglon.productId);
+              return (
+                <tr key={renglon.key} className="border-t border-neutral-100 align-top">
+                  <td className="px-3 py-2">
+                    <SearchableSelect
+                      name={`concepto-${renglon.key}`}
+                      value={renglon.productId}
+                      onChange={(id) => elegirConcepto(renglon.key, id)}
+                      placeholder="Busca: cloro, luz, renta..."
+                      options={conceptos.map((c) => ({
+                        id: c.id,
+                        label: c.name,
+                        // La categoria solo cuando hay mas de una. Con una sola, repetirla en
+                        // todos los renglones no distingue nada y solo tapa el nombre.
+                        hint: hayVariasCategorias ? (c.categoryName ?? undefined) : undefined,
+                      }))}
+                    />
+                  </td>
+                  <td className="px-3 py-2">
+                    {concepto?.tipo ? (
+                      <div className="flex items-center justify-between gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-700">
+                        <span>{concepto.tipo.name}</span>
+                        {/* En otra pestana y no en esta: cambiarlo no puede costar perder lo
+                            que se esta capturando. */}
+                        <a
+                          href={`/products/${concepto.id}/edit`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="shrink-0 text-xs text-neutral-500 underline-offset-2 hover:underline"
+                        >
+                          Cambiar ↗
+                        </a>
+                      </div>
+                    ) : (
+                      <select
+                        value={renglon.categoryId}
+                        onChange={(e) =>
+                          cambiar(renglon.key, { categoryId: e.target.value, ivaOverride: null })
+                        }
+                        disabled={!renglon.productId}
+                        className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm disabled:bg-neutral-50"
+                      >
+                        <option value="">Sin tipo</option>
+                        {categories.map((category) => (
+                          <option key={category.id} value={category.id}>
+                            {category.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </td>
+                  <td className="px-3 py-2">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="0.00"
+                      value={renglon.amount}
+                      onChange={(e) => cambiar(renglon.key, { amount: e.target.value })}
+                      className="w-full rounded-md border border-neutral-200 px-3 py-2 text-right text-sm"
+                    />
+                  </td>
+                  <td className="px-3 py-2">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="100"
+                      value={tasaDe(renglon)}
+                      // Se selecciona al entrar: el campo trae un 0 y, sin esto, teclear 20
+                      // dejaba "020" en pantalla.
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => cambiar(renglon.key, { ivaOverride: e.target.value })}
+                      title="IVA de este renglon, en por ciento. Lo propone el tipo de gasto y se puede corregir."
+                      className="w-full rounded-md border border-neutral-200 px-2 py-2 text-right text-sm"
+                    />
+                  </td>
+                  <td className="px-3 py-2 text-right">
+                    {renglones.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRenglones((previos) => previos.filter((r) => r.key !== renglon.key))
+                        }
+                        className="text-xs text-neutral-400 transition-colors hover:text-red-600"
+                      >
+                        Quitar
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => setRenglones((previos) => [...previos, renglonVacio()])}
+          className="rounded-md border border-neutral-200 px-3 py-1.5 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
+        >
+          Agregar concepto
+        </button>
+        {totales.total > 0 && (
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600">
+            <span>
+              Subtotal: <b className="text-neutral-900">{formatMoney(totales.subtotal)}</b>
+            </span>
+            <span>
+              IVA: <b className="text-neutral-900">{formatMoney(totales.iva)}</b>
+            </span>
+            <span>
+              Total del recibo: <b className="text-neutral-900">{formatMoney(totales.total)}</b>
+            </span>
+          </div>
+        )}
+      </div>
 
       <div className="space-y-1">
-        <label htmlFor="supplierId" className="text-sm font-medium text-neutral-700">
-          Proveedor (opcional)
-        </label>
+        <label className="text-sm font-medium text-neutral-700">Proveedor (opcional)</label>
         <SearchableSelect
-          name="supplierId"
+          name="proveedor-visible"
           value={supplierId}
-          onChange={setSupplierId}
+          onChange={(id) => {
+            setSupplierId(id);
+            setProveedorElegidoAMano(true);
+          }}
           placeholder="Escribe para buscar al proveedor..."
           // "Sin proveedor" va como una opcion mas y no como un boton aparte: es la unica forma
           // de volver a dejarlo vacio despues de haber elegido uno por equivocacion.
@@ -262,8 +313,8 @@ export default function ExpenseForm({
           ]}
         />
         <p className="text-xs text-neutral-500">
-          Un gasto no genera cuenta por pagar: se registra lo que se pago, no lo que se debe. El
-          proveedor es solo para saber a quien se le pago.
+          Se propone solo el ultimo al que se le pago ese concepto. Un gasto no genera cuenta por
+          pagar: se registra lo que se pago, no lo que se debe.
         </p>
       </div>
 
@@ -286,8 +337,8 @@ export default function ExpenseForm({
             ))}
           </select>
           <p className="text-xs text-neutral-500">
-            Al elegir una, la salida de dinero se registra sola en esa cuenta. Dejalo en blanco
-            si el gasto ya se capturo pero todavia no se paga.
+            Al elegir una, la salida de dinero se registra sola en esa cuenta, una por renglon.
+            Dejalo en blanco si el gasto ya se capturo pero todavia no se paga.
           </p>
         </div>
       )}
@@ -321,7 +372,7 @@ export default function ExpenseForm({
           disabled={pending}
           className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800 disabled:opacity-50"
         >
-          {pending ? "Guardando..." : "Guardar gasto"}
+          {pending ? "Guardando..." : renglones.length > 1 ? "Guardar gastos" : "Guardar gasto"}
         </button>
         <Link href="/expenses" className="text-sm text-neutral-500 hover:underline">
           Cancelar

@@ -36,6 +36,27 @@ export default async function NewExpensePage() {
     }),
   ]);
 
+  /**
+   * A quien se le pago la ultima vez cada concepto.
+   *
+   * Es una sugerencia, no una regla: el agua siempre se le paga a SIAPA y el cloro al mismo
+   * abarrotero, asi que volver a elegirlo cada vez es trabajo que la pantalla puede ahorrar.
+   * Se mira solo esta sucursal, porque el proveedor de un concepto cambia de plaza en plaza.
+   */
+  const ultimosGastos = await prisma.expense.findMany({
+    where: { sucursalId: user.sucursalId, productId: { not: null }, supplierId: { not: null } },
+    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+    select: { productId: true, supplierId: true },
+    take: 400,
+  });
+  const proveedorSugerido: Record<string, string> = {};
+  for (const gasto of ultimosGastos) {
+    // El primero que aparece es el mas reciente; los de atras ya no lo pisan.
+    if (gasto.productId && gasto.supplierId && !proveedorSugerido[gasto.productId]) {
+      proveedorSugerido[gasto.productId] = gasto.supplierId;
+    }
+  }
+
   // Quien no tiene el panel de Cuentas captura el gasto igual, pero sin poder sacar dinero de
   // una cuenta: ese permiso es justo lo que separa registrar de pagar.
   const cuentas = puedeVerCuentas(user)
@@ -46,7 +67,7 @@ export default async function NewExpensePage() {
     : [];
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="max-w-4xl space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Registrar gasto</h1>
         <Link href="/expenses" className="text-sm text-neutral-500 hover:underline">
@@ -73,6 +94,7 @@ export default async function NewExpensePage() {
             : null,
         }))}
         cuentas={cuentas}
+        proveedorSugerido={proveedorSugerido}
       />
     </div>
   );
