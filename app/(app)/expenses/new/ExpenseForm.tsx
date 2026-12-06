@@ -10,6 +10,9 @@ import { createExpense, type ExpenseState } from "../actions";
 
 const initialState: ExpenseState = {};
 
+/** Una sola definicion para el encabezado y los renglones: si se separan, dejan de alinearse. */
+const COLUMNAS = "sm:grid-cols-[minmax(0,2fr)_minmax(0,1.7fr)_7rem_5rem_4rem]";
+
 type Concepto = {
   id: string;
   name: string;
@@ -161,115 +164,113 @@ export default function ExpenseForm({
 
       {/* Varios renglones porque un ticket de limpieza trae cloro, fabuloso y fibras en el mismo
           papel. Cada uno se guarda como su propio gasto, con su tipo y su renglon del Estado de
-          Resultados; lo que comparten -fecha, folio, proveedor, cuenta- se captura una sola vez. */}
-      <div className="overflow-x-auto rounded-md border border-neutral-200">
-        <table className="w-full min-w-[46rem] text-sm">
-          <thead className="bg-neutral-50 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500">
-            <tr>
-              <th className="px-3 py-2">Concepto</th>
-              <th className="px-3 py-2">Tipo de gasto</th>
-              <th className="px-3 py-2 text-right">Monto</th>
-              <th className="w-24 px-3 py-2 text-right">IVA %</th>
-              <th className="w-16 px-3 py-2" />
-            </tr>
-          </thead>
-          <tbody>
-            {renglones.map((renglon) => {
-              const concepto = conceptoPorId.get(renglon.productId);
-              return (
-                <tr key={renglon.key} className="border-t border-neutral-100 align-top">
-                  <td className="px-3 py-2">
-                    <SearchableSelect
-                      name={`concepto-${renglon.key}`}
-                      value={renglon.productId}
-                      onChange={(id) => elegirConcepto(renglon.key, id)}
-                      placeholder="Busca: cloro, luz, renta..."
-                      options={conceptos.map((c) => ({
-                        id: c.id,
-                        label: c.name,
-                        // La categoria solo cuando hay mas de una. Con una sola, repetirla en
-                        // todos los renglones no distingue nada y solo tapa el nombre.
-                        hint: hayVariasCategorias ? (c.categoryName ?? undefined) : undefined,
-                      }))}
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    {concepto?.tipo ? (
-                      <div className="flex items-center justify-between gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-700">
-                        <span>{concepto.tipo.name}</span>
-                        {/* En otra pestana y no en esta: cambiarlo no puede costar perder lo
-                            que se esta capturando. */}
-                        <a
-                          href={`/products/${concepto.id}/edit`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="shrink-0 text-xs text-neutral-500 underline-offset-2 hover:underline"
-                        >
-                          Cambiar ↗
-                        </a>
-                      </div>
-                    ) : (
-                      <select
-                        value={renglon.categoryId}
-                        onChange={(e) =>
-                          cambiar(renglon.key, { categoryId: e.target.value, ivaOverride: null })
-                        }
-                        disabled={!renglon.productId}
-                        className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm disabled:bg-neutral-50"
-                      >
-                        <option value="">Sin tipo</option>
-                        {categories.map((category) => (
-                          <option key={category.id} value={category.id}>
-                            {category.name}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </td>
-                  <td className="px-3 py-2">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      placeholder="0.00"
-                      value={renglon.amount}
-                      onChange={(e) => cambiar(renglon.key, { amount: e.target.value })}
-                      className="w-full rounded-md border border-neutral-200 px-3 py-2 text-right text-sm"
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      max="100"
-                      value={tasaDe(renglon)}
-                      // Se selecciona al entrar: el campo trae un 0 y, sin esto, teclear 20
-                      // dejaba "020" en pantalla.
-                      onFocus={(e) => e.target.select()}
-                      onChange={(e) => cambiar(renglon.key, { ivaOverride: e.target.value })}
-                      title="IVA de este renglon, en por ciento. Lo propone el tipo de gasto y se puede corregir."
-                      className="w-full rounded-md border border-neutral-200 px-2 py-2 text-right text-sm"
-                    />
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    {renglones.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setRenglones((previos) => previos.filter((r) => r.key !== renglon.key))
-                        }
-                        className="text-xs text-neutral-400 transition-colors hover:text-red-600"
-                      >
-                        Quitar
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+          Resultados; lo que comparten -fecha, folio, proveedor, cuenta- se captura una sola vez.
+
+          Es una rejilla y no una tabla con scroll, como en compras y en mermas: un contenedor
+          con overflow recorta la lista del buscador, que es justo lo que hay que poder leer. */}
+      <div className="space-y-2">
+        <div className={`hidden gap-2 px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500 sm:grid ${COLUMNAS}`}>
+          <span>Concepto</span>
+          <span>Tipo de gasto</span>
+          <span className="text-right">Monto</span>
+          <span className="text-right">IVA %</span>
+          <span />
+        </div>
+
+        {renglones.map((renglon) => {
+          const concepto = conceptoPorId.get(renglon.productId);
+          return (
+            <div key={renglon.key} className={`grid items-start gap-2 ${COLUMNAS}`}>
+              <SearchableSelect
+                name={`concepto-${renglon.key}`}
+                value={renglon.productId}
+                onChange={(id) => elegirConcepto(renglon.key, id)}
+                placeholder="Busca: cloro, luz, renta..."
+                options={conceptos.map((c) => ({
+                  id: c.id,
+                  label: c.name,
+                  // La categoria solo cuando hay mas de una. Con una sola, repetirla en todos
+                  // los renglones no distingue nada y solo tapa el nombre.
+                  hint: hayVariasCategorias ? (c.categoryName ?? undefined) : undefined,
+                }))}
+              />
+
+              {concepto?.tipo ? (
+                <div className="flex items-center justify-between gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-700">
+                  <span className="truncate" title={concepto.tipo.name}>
+                    {concepto.tipo.name}
+                  </span>
+                  {/* En otra pestana y no en esta: cambiarlo no puede costar perder lo que se
+                      esta capturando. */}
+                  <a
+                    href={`/products/${concepto.id}/edit`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 text-xs text-neutral-500 underline-offset-2 hover:underline"
+                  >
+                    Cambiar ↗
+                  </a>
+                </div>
+              ) : (
+                <select
+                  value={renglon.categoryId}
+                  onChange={(e) =>
+                    cambiar(renglon.key, { categoryId: e.target.value, ivaOverride: null })
+                  }
+                  disabled={!renglon.productId}
+                  className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm disabled:bg-neutral-50"
+                >
+                  <option value="">Sin tipo</option>
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="0.00"
+                aria-label="Monto"
+                value={renglon.amount}
+                onChange={(e) => cambiar(renglon.key, { amount: e.target.value })}
+                className="w-full rounded-md border border-neutral-200 px-3 py-2 text-right text-sm"
+              />
+
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                aria-label="IVA en por ciento"
+                value={tasaDe(renglon)}
+                // Se selecciona al entrar: el campo trae un 0 y, sin esto, teclear 20 dejaba
+                // "020" en pantalla.
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => cambiar(renglon.key, { ivaOverride: e.target.value })}
+                title="IVA de este renglon, en por ciento. Lo propone el tipo de gasto y se puede corregir."
+                className="w-full rounded-md border border-neutral-200 px-2 py-2 text-right text-sm"
+              />
+
+              <div className="py-2 text-right">
+                {renglones.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRenglones((previos) => previos.filter((r) => r.key !== renglon.key))
+                    }
+                    className="text-xs text-neutral-400 transition-colors hover:text-red-600"
+                  >
+                    Quitar
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
