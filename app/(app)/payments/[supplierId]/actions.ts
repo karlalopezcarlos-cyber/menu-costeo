@@ -9,6 +9,7 @@ import { cuentaParaPagar, quitarEgresosDePagos, registrarEgresoDePago } from "@/
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { leeClave, leeClaves, type DocumentoPorPagar } from "@/lib/payments/documentos";
 import { loQueSeLeDebe } from "@/lib/payments/deuda";
+import { totalDeGasto } from "@/lib/gastos/desglose";
 
 async function requireSupplier(organizationId: string, supplierId: string) {
   const supplier = await prisma.supplier.findFirst({ where: { id: supplierId, organizationId } });
@@ -61,7 +62,13 @@ async function saldosDeDocumentos(
     expenseIds.length > 0
       ? prisma.expense.findMany({
           where: { id: { in: expenseIds }, sucursalId, supplierId },
-          select: { id: true, concept: true, amount: true, pago: { select: { amount: true } } },
+          select: {
+            id: true,
+            concept: true,
+            amount: true,
+            ivaRate: true,
+            pago: { select: { amount: true } },
+          },
         })
       : Promise.resolve([]),
     expenseIds.length > 0
@@ -106,7 +113,8 @@ async function saldosDeDocumentos(
     }
     const gasto = gastoById.get(doc.expenseId);
     if (!gasto) continue; // de otro proveedor, de otra sucursal, o ya no existe
-    const total = new Decimal(gasto.amount);
+    // Con IVA: el gasto guarda el subtotal y al proveedor se le debe el recibo completo.
+    const total = new Decimal(totalDeGasto(gasto.amount, Number(gasto.ivaRate)));
     // Lo abonado desde Pagos mas, si lo hay, el egreso con que nacio pagado el gasto.
     const abonado = (paidByGasto.get(gasto.id) ?? new Decimal(0)).plus(gasto.pago?.amount ?? 0);
     salida.push({ doc, etiqueta: gasto.concept, total, abonado, remaining: total.minus(abonado) });

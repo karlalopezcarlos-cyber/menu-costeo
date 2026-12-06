@@ -13,6 +13,7 @@ import {
   type RenglonDeposito,
 } from "@/lib/cuentas/deposito";
 import { formatMoney } from "@/lib/format";
+import { sinIva } from "@/lib/taxes";
 
 /**
  * Mandar la venta de un dia a las cuentas.
@@ -121,7 +122,9 @@ export async function depositarVentaDelDia(
             date: fecha,
             categoryId: categoria.id,
             concept: `Comision sobre la venta del ${diaLargo}`,
-            amount: comision,
+            // La comision que tecleo el usuario es lo que se quedo el banco, con IVA dentro.
+            // El gasto guarda el monto sin impuesto, como todos, y su `ivaRate` lo reconstruye.
+            amount: sinIva(comision, Number(categoria.ivaRate)),
             ivaRate: categoria.ivaRate,
             createdByUserId: user.id,
           },

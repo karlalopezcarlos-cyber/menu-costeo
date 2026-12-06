@@ -7,6 +7,7 @@ import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { computeDueInfo } from "@/lib/payments/credit";
 import { claveDeFolio, claveDeGasto } from "@/lib/payments/documentos";
 import { loQueSeLeDebe } from "@/lib/payments/deuda";
+import { totalDeGasto } from "@/lib/gastos/desglose";
 import SupplierPaymentsManager, {
   type LegacyAdvanceRow,
   type DocumentoRow,
@@ -49,6 +50,7 @@ export default async function SupplierPaymentsPage({
         date: true,
         concept: true,
         amount: true,
+        ivaRate: true,
         invoiceFolio: true,
         // El egreso con que se pago al capturarlo, si se eligio cuenta: ese gasto ya se pago.
         pago: {
@@ -170,7 +172,8 @@ export default async function SupplierPaymentsPage({
     });
 
   const gastoRows: DocumentoRow[] = gastos.map((gasto) => {
-    const total = Number(gasto.amount);
+    // Lo que se le debe es el monto con su IVA: el gasto guarda el subtotal.
+    const total = totalDeGasto(gasto.amount, Number(gasto.ivaRate));
     const abonado = (abonadoByGasto.get(gasto.id) ?? 0) + Number(gasto.pago?.amount ?? 0);
     const lastPaidDate = lastPaidDateByGasto.get(gasto.id) ?? gasto.pago?.date ?? null;
     const isPaid = abonado >= total - 0.005;
@@ -242,7 +245,8 @@ export default async function SupplierPaymentsPage({
     .sort((a, b) => b.paidDateLabel.localeCompare(a.paidDateLabel));
 
   const totalPurchased =
-    loQueSeLeDebe(purchases) + gastos.reduce((sum, g) => sum + Number(g.amount), 0);
+    loQueSeLeDebe(purchases) +
+    gastos.reduce((sum, g) => sum + totalDeGasto(g.amount, Number(g.ivaRate)), 0);
   const totalPaid = payments.reduce((sum, p) => sum + Number(p.amount), 0);
   const balance = totalPurchased - totalPaid;
 

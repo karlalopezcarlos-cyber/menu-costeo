@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { computeDueInfo } from "@/lib/payments/credit";
 import { loQueSeLeDebe } from "@/lib/payments/deuda";
+import { totalDeGasto } from "@/lib/gastos/desglose";
 
 /**
  * Lo que se le debe a un proveedor sale de dos lados, no de uno:
@@ -31,8 +32,10 @@ export async function computeAllSupplierBalances(
       where: { sucursalId, supplierId: { not: null } },
       _sum: { totalPrice: true },
     }),
+    // Por tasa tambien: el gasto guarda el monto sin impuesto y lo que se le debe al proveedor
+    // es ese monto con su IVA encima, igual que en compras.
     prisma.expense.groupBy({
-      by: ["supplierId"],
+      by: ["supplierId", "ivaRate"],
       where: { sucursalId, supplierId: { not: null } },
       _sum: { amount: true },
     }),
@@ -58,7 +61,9 @@ export async function computeAllSupplierBalances(
       loQueSeLeDebe([{ totalPrice: g._sum.totalPrice ?? 0, ivaRate: g.ivaRate, iepsRate: g.iepsRate }]),
     );
   }
-  for (const g of expenseGroups) sumar(g.supplierId as string, Number(g._sum.amount ?? 0));
+  for (const g of expenseGroups) {
+    sumar(g.supplierId as string, totalDeGasto(g._sum.amount ?? 0, Number(g.ivaRate)));
+  }
 
   const paidBySupplier = new Map(paymentGroups.map((g) => [g.supplierId, Number(g._sum.amount ?? 0)]));
   for (const g of gastosYaPagados) {
@@ -135,7 +140,7 @@ export async function computeOverdueBySupplier(
     }),
     prisma.expense.findMany({
       where: { sucursalId, supplierId: { not: null } },
-      select: { id: true, supplierId: true, date: true, amount: true },
+      select: { id: true, supplierId: true, date: true, amount: true, ivaRate: true },
     }),
     prisma.supplierPayment.groupBy({
       by: ["supplierId", "folio"],
@@ -194,7 +199,7 @@ export async function computeOverdueBySupplier(
     considerar(
       gasto.supplierId as string,
       gasto.date,
-      Number(gasto.amount),
+      totalDeGasto(gasto.amount, Number(gasto.ivaRate)),
       paidByExpense.get(gasto.id) ?? 0,
     );
   }
@@ -225,7 +230,7 @@ export async function loadSupplierDailyMovements(sucursalId: string): Promise<Su
       _sum: { totalPrice: true },
     }),
     prisma.expense.groupBy({
-      by: ["supplierId", "date"],
+      by: ["supplierId", "date", "ivaRate"],
       where: { sucursalId, supplierId: { not: null } },
       _sum: { amount: true },
     }),
@@ -255,7 +260,12 @@ export async function loadSupplierDailyMovements(sucursalId: string): Promise<Su
     );
   }
   for (const g of expenseGroups) {
-    acumular(g.supplierId as string, dia(g.date), "purchased", Number(g._sum.amount ?? 0));
+    acumular(
+      g.supplierId as string,
+      dia(g.date),
+      "purchased",
+      totalDeGasto(g._sum.amount ?? 0, Number(g.ivaRate)),
+    );
   }
   for (const g of paymentGroups) {
     acumular(g.supplierId, dia(g.paidDate), "paid", Number(g._sum.amount ?? 0));

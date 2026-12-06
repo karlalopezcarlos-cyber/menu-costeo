@@ -5,13 +5,13 @@ import Link from "next/link";
 import { blockEnterSubmit } from "@/lib/ui/block-enter-submit";
 import SearchableSelect from "../../_components/SearchableSelect";
 import { formatMoney } from "@/lib/format";
-import { desgloseDeRecibo } from "@/lib/gastos/desglose";
+import { desgloseDeRecibo, totalDeGasto } from "@/lib/gastos/desglose";
 import { createExpense, type ExpenseState } from "../actions";
 
 const initialState: ExpenseState = {};
 
 /** Una sola definicion para el encabezado y los renglones: si se separan, dejan de alinearse. */
-const COLUMNAS = "sm:grid-cols-[minmax(0,2fr)_minmax(0,1.7fr)_7rem_5rem_4rem]";
+const COLUMNAS = "sm:grid-cols-[minmax(0,2fr)_minmax(0,1.5fr)_7.5rem_4.5rem_7rem_4rem]";
 
 type Concepto = {
   id: string;
@@ -172,8 +172,9 @@ export default function ExpenseForm({
         <div className={`hidden gap-2 px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500 sm:grid ${COLUMNAS}`}>
           <span>Concepto</span>
           <span>Tipo de gasto</span>
-          <span className="text-right">Monto</span>
+          <span className="text-right">Monto sin IVA</span>
           <span className="text-right">IVA %</span>
+          <span className="text-right">Total</span>
           <span />
         </div>
 
@@ -234,7 +235,7 @@ export default function ExpenseForm({
                 step="0.01"
                 min="0"
                 placeholder="0.00"
-                aria-label="Monto"
+                aria-label="Monto sin IVA"
                 value={renglon.amount}
                 onChange={(e) => cambiar(renglon.key, { amount: e.target.value })}
                 className="w-full rounded-md border border-neutral-200 px-3 py-2 text-right text-sm"
@@ -254,6 +255,16 @@ export default function ExpenseForm({
                 title="IVA de este renglon, en por ciento. Lo propone el tipo de gasto y se puede corregir."
                 className="w-full rounded-md border border-neutral-200 px-2 py-2 text-right text-sm"
               />
+
+              {/* Monto mas su IVA: lo que de verdad se paga por ese renglon. Sin esto habia
+                  que sacarlo de cabeza para cotejar contra el papel. */}
+              <div className="py-2 text-right text-sm tabular-nums text-neutral-700">
+                {Number(renglon.amount) > 0 ? (
+                  formatMoney(totalDeGasto(renglon.amount || 0, tasaDe(renglon)))
+                ) : (
+                  <span className="text-neutral-300">—</span>
+                )}
+              </div>
 
               <div className="py-2 text-right">
                 {renglones.length > 1 && (

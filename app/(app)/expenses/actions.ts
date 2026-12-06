@@ -9,6 +9,7 @@ import { puedeVerCuentas } from "@/lib/cuentas/acceso";
 import { anotarEnCuenta } from "@/lib/cuentas/bitacora";
 import { cuentasVisibles, etiquetaDeCuenta } from "@/lib/cuentas/cuentas";
 import { formatMoney } from "@/lib/format";
+import { totalDeGasto } from "@/lib/gastos/desglose";
 
 export type ExpenseState = { error?: string };
 
@@ -182,6 +183,10 @@ export async function createExpense(
 
         if (!cuenta) continue;
 
+        // De la cuenta sale el monto CON su IVA: el gasto guarda el subtotal porque es lo que
+        // entra al Estado de Resultados, pero lo que se paga es lo que dice el recibo.
+        const pagado = totalDeGasto(renglon.amount, renglon.ivaRate);
+
         // El egreso nace aqui y no se captura aparte: un gasto y su salida de dinero son el
         // mismo hecho, y capturarlos por separado garantiza que tarde o temprano no coincidan.
         // Va uno por renglon y no uno por el total: cada gasto se paga, se concilia y se borra
@@ -193,7 +198,7 @@ export async function createExpense(
             accountId: cuenta.id,
             date: fecha,
             direction: "EGRESO",
-            amount: renglon.amount.toString(),
+            amount: pagado.toFixed(2),
             origin: "GASTO",
             concept: renglon.product.name,
             expenseId: gasto.id,
@@ -205,7 +210,7 @@ export async function createExpense(
           sucursalId: user.sucursalId,
           accountId: cuenta.id,
           type: "MOVIMIENTO_CREADO",
-          message: `Pago el gasto "${renglon.product.name}" por ${formatMoney(renglon.amount.toNumber())} desde ${etiquetaDeCuenta({ nombre: cuenta.name, ultimos4: cuenta.last4 })}.`,
+          message: `Pago el gasto "${renglon.product.name}" por ${formatMoney(pagado)} desde ${etiquetaDeCuenta({ nombre: cuenta.name, ultimos4: cuenta.last4 })}.`,
           createdByUserId: user.id,
         });
       }

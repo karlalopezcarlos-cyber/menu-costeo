@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { computeTaxes, sinIva } from "@/lib/taxes";
+import { totalDeGasto } from "@/lib/gastos/desglose";
 import { ZONA_HORARIA } from "@/lib/format";
 import { loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
 import type { CostBehavior, ExpenseGroup } from "@/generated/prisma/client";
@@ -880,12 +881,12 @@ export async function computeIncomeStatement(
     }
     addTo(compras, purchase.product.category?.costGroupId ?? null, new Decimal(purchase.totalPrice));
   }
-  // El monto del gasto se captura con IVA, tal como viene el recibo. Cada gasto trae su propia
-  // tasa congelada porque no todos lo causan: la renta si, la nomina no.
+  // El gasto se captura sin impuesto, igual que una compra, asi que aqui se le suma. Cada uno
+  // trae su propia tasa congelada porque no todos lo causan: la renta si, la nomina no.
   for (const gasto of gastos) {
     const monto =
-      ivaView === "sinIva"
-        ? sinIva(gasto.amount, Number(gasto.ivaRate)).toNumber()
+      ivaView === "conIva"
+        ? totalDeGasto(gasto.amount, Number(gasto.ivaRate))
         : Number(gasto.amount);
     gastosDeModulo += monto;
     gastosDeOperacion.consolidado += monto;
