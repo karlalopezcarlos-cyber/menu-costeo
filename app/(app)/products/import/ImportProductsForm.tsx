@@ -118,7 +118,8 @@ export default function ImportProductsForm() {
             Actualizar los productos que ya existen
             <span className="block text-xs text-neutral-500">
               Reemplaza categoria, unidad base, rendimiento, presentacion y stock objetivo de los que coincidan por nombre.
-              Sin marcar, esos productos se omiten y te los reporto.
+              El costo y el IVA solo cambian si traes esas celdas llenas. Sin marcar, esos
+              productos se omiten y te los reporto.
             </span>
           </span>
         </label>
