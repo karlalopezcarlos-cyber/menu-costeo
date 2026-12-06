@@ -19,6 +19,12 @@ export type ParsedProductRow = {
    * hace una compra: aqui no se ajusta nada para que el numero siga siendo el que se capturo.
    */
   purchaseUnitCost: string | null;
+  /**
+   * IVA del producto en por ciento (16, no 0.16), o null si la celda venia vacia. Null es "no
+   * lo estoy tocando", igual que el costo: un producto que ya tenia 16 no se va a cero porque
+   * alguien subio un archivo sin esa columna.
+   */
+  ivaRate: string | null;
 };
 
 export type RowError = { excelRow: number; message: string };
@@ -61,17 +67,26 @@ function parseNumber(raw: string): Decimal | null {
 }
 
 /**
- * En que columna viene el costo.
+ * En que columna viene algo, buscandolo por su encabezado.
  *
- * Se busca por encabezado y no por posicion fija, que es como se leen las demas, por una razon
- * concreta: los archivos que ya estan llenos con la plantilla anterior no traen esa columna. Asi
- * siguen cargando igual, nada mas sin costo, en vez de tronar o de leer el proveedor como precio.
+ * Las columnas que se fueron agregando despues (costo, IVA) se buscan asi y no por posicion
+ * fija, que es como se leen las primeras, por una razon concreta: los archivos que ya estan
+ * llenos con una plantilla anterior no las traen. Asi siguen cargando igual, nada mas sin ese
+ * dato, en vez de tronar o de leer el proveedor como precio.
  */
-function columnaDeCosto(sheet: ExcelJS.Worksheet): number | null {
+function columnaPorEncabezado(
+  sheet: ExcelJS.Worksheet,
+  trae: string,
+  pero_no?: string,
+): number | null {
   let encontrada: number | null = null;
   sheet.getRow(1).eachCell((cell, col) => {
     if (encontrada !== null) return;
-    if (cellText(cell.value).toUpperCase().includes("COSTO")) encontrada = col;
+    const texto = cellText(cell.value).toUpperCase();
+    if (!texto.includes(trae)) return;
+    // "Costo de compra (sin IVA)" es una columna de costo, no de IVA: quien busca IVA la salta.
+    if (pero_no && texto.includes(pero_no)) return;
+    encontrada = col;
   });
   return encontrada;
 }
@@ -96,7 +111,8 @@ export async function parseProductsWorkbook(buffer: Buffer): Promise<ParseResult
     return { rows: [], errors: [{ excelRow: 0, message: "El archivo no tiene ninguna hoja con datos." }] };
   }
 
-  const colCosto = columnaDeCosto(sheet);
+  const colCosto = columnaPorEncabezado(sheet, "COSTO");
+  const colIva = columnaPorEncabezado(sheet, "IVA", "COSTO");
 
   const rows: ParsedProductRow[] = [];
   const errors: RowError[] = [];
@@ -114,10 +130,11 @@ export async function parseProductsWorkbook(buffer: Buffer): Promise<ParseResult
     const targetRaw = cellText(row.getCell(7).value);
     const supplierRaw = cellText(row.getCell(8).value);
     const costRaw = colCosto ? cellText(row.getCell(colCosto).value) : "";
+    const ivaRaw = colIva ? cellText(row.getCell(colIva).value) : "";
 
     const vacia =
       !name && !categoryRaw && !unitRaw && !yieldRaw && !presLabelRaw && !presQtyRaw && !targetRaw &&
-      !supplierRaw && !costRaw;
+      !supplierRaw && !costRaw && !ivaRaw;
     if (vacia) return;
 
     const push = (message: string) => errors.push({ excelRow, message });
@@ -202,6 +219,23 @@ export async function parseProductsWorkbook(buffer: Buffer): Promise<ParseResult
       if (parsed.gt(0)) purchaseUnitCost = parsed.toString();
     }
 
+    // Vacio es "no lo estoy tocando"; un 0 escrito a proposito si es una tasa y se guarda.
+    let ivaRate: string | null = null;
+    if (ivaRaw) {
+      const parsed = parseNumber(ivaRaw);
+      if (!parsed) {
+        push(`IVA "${ivaRaw}" no es un numero. Escribe 0, 8 o 16.`);
+        return;
+      }
+      // Tolera que venga como porcentaje de Excel (0.16) en vez de como 16.
+      const puntos = parsed.gt(0) && parsed.lte(1) ? parsed.times(100) : parsed;
+      if (puntos.lt(0) || puntos.gt(100)) {
+        push("El IVA debe ser un porcentaje entre 0 y 100.");
+        return;
+      }
+      ivaRate = puntos.toString();
+    }
+
     rows.push({
       excelRow,
       name,
@@ -213,6 +247,7 @@ export async function parseProductsWorkbook(buffer: Buffer): Promise<ParseResult
       targetStock: targetStock.toString(),
       supplierName: supplierRaw || null,
       purchaseUnitCost,
+      ivaRate,
     });
   });
 

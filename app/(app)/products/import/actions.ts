@@ -135,6 +135,7 @@ export async function importProducts(
       targetStock: string;
       presentationUnitLabel: string | null;
       presentationUnitQty: string | null;
+      ivaRate?: string;
       defaultSupplierId: string | null;
       currentUnitCost?: string;
       currentUnitCostUpdatedAt?: Date;
@@ -167,6 +168,9 @@ export async function importProducts(
         targetStock: row.targetStock,
         presentationUnitLabel: row.presentationUnitLabel,
         presentationUnitQty: row.presentationUnitQty,
+        // Vacio no pone 0: un producto que ya estaba en 16 no se va a cero porque alguien
+        // subio un archivo hecho con la plantilla de antes.
+        ...(row.ivaRate !== null ? { ivaRate: row.ivaRate } : {}),
         ...(defaultSupplierId ? { defaultSupplierId } : {}),
         ...(costoNeto ? { currentUnitCost: costoNeto, currentUnitCostUpdatedAt: ahora } : {}),
       };

@@ -9,8 +9,9 @@ import { UNITS, UNIT_LABELS } from "@/lib/units";
  * listas se generan con las categorias y proveedores que ya existen en la organizacion, pero el
  * importador acepta nombres nuevos y los crea, para no obligar a configurarlos antes de la carga.
  *
- * El "Costo de compra" va al final y no junto a la unidad, que seria lo logico de leer, porque
- * mover las demas columnas romperia los archivos que ya estan llenos con la plantilla anterior.
+ * El "Costo de compra" y el "IVA %" van al final y no junto a la unidad, que seria lo logico de
+ * leer, porque mover las demas columnas romperia los archivos que ya estan llenos con una
+ * plantilla anterior. Por eso tambien el importador los busca por encabezado y no por posicion.
  */
 export async function buildProductsTemplateWorkbook(
   categories: string[],
@@ -30,6 +31,7 @@ export async function buildProductsTemplateWorkbook(
     { header: "Stock objetivo", key: "target", width: 15 },
     { header: "Proveedor habitual", key: "supplier", width: 26 },
     { header: "Costo de compra", key: "cost", width: 18 },
+    { header: "IVA %", key: "iva", width: 10 },
   ];
 
   sheet.getColumn("cost").numFmt = "#,##0.00";
@@ -43,8 +45,8 @@ export async function buildProductsTemplateWorkbook(
 
   // Dos ejemplos, en gris y en cursiva para que se note que hay que borrarlos.
   const ejemplos = [
-    { name: "ACEITE DE OLIVA", category: "ABARROTES", unit: "LT", yield: 100, presLabel: "Botella", presQty: 0.75, target: 12, supplier: "ABARROTERA DEL CENTRO", cost: 385 },
-    { name: "CAMARON", category: "PESCADOS Y MARISCOS", unit: "KG", yield: 100, presLabel: "", presQty: "", target: 8, supplier: "PESCADERIA EL MUELLE", cost: 320 },
+    { name: "ACEITE DE OLIVA", category: "ABARROTES", unit: "LT", yield: 100, presLabel: "Botella", presQty: 0.75, target: 12, supplier: "ABARROTERA DEL CENTRO", cost: 385, iva: 0 },
+    { name: "CLORO", category: "LIMPIEZA", unit: "LT", yield: 100, presLabel: "Garrafa", presQty: 5, target: 4, supplier: "ABARROTERA DEL CENTRO", cost: 38, iva: 16 },
   ];
   for (const ejemplo of ejemplos) {
     const row = sheet.addRow(ejemplo);
@@ -70,6 +72,13 @@ export async function buildProductsTemplateWorkbook(
         showErrorMessage: false, // se permite escribir una categoria nueva
       };
     }
+    // 0, 8 y 16 son las tres tasas que existen, pero se puede teclear otra: no se marca error.
+    sheet.getCell(`J${i}`).dataValidation = {
+      type: "list",
+      allowBlank: true,
+      formulae: ['"0,8,16"'],
+      showErrorMessage: false,
+    };
     if (suppliers.length > 0) {
       sheet.getCell(`H${i}`).dataValidation = {
         type: "list",
@@ -101,6 +110,7 @@ export async function buildProductsTemplateWorkbook(
     ["Stock objetivo", "No", "Cuanto quieres tener siempre en existencia, en la unidad base. Se usa para sugerir pedidos. Vacio o 0 = sin objetivo."],
     ["Proveedor habitual", "No", "Con quien pides normalmente este producto. El pedido sugerido se desglosa con esto: un pedido por proveedor. Si escribes un proveedor que no existe, el sistema lo crea solo con el nombre y despues le completas telefono y correo en Configuracion > Proveedores."],
     ["Costo de compra", "No", "Lo que te cuesta HOY una unidad base, sin IVA: si la unidad base es KG, el precio del kilo. Es para que las recetas no costeen en cero mientras no haya compras capturadas. Escribelo tal como lo pagas: si el producto tiene rendimiento menor a 100, el sistema le aplica la merma solo. En cuanto captures una compra de ese producto, manda la compra y este numero deja de usarse. Vacio o 0 = sin costo."],
+    ["IVA %", "No", "El IVA que causa este producto al comprarlo, en por ciento: 0, 8 o 16. En un restaurante casi todo el almacen es alimento sin procesar y va en 0; el 16 es para limpieza, desechables, refrescos y cosas asi. No cambia el costo: el costo se captura sin IVA y el impuesto es acreditable, no es gasto del negocio. Sirve para que la compra cuadre contra la factura del proveedor y para saber cuanto hay que pagarle. Vacio = no se toca (0 en un producto nuevo)."],
     ["", "", "Nota: los productos que se obtienen por proceso (ej. CAMARON LIMPIO) no se cargan aqui. Se crean en Productos marcando \"se obtiene por proceso\", porque su costo lo fija cada limpieza y no una compra."],
   ];
   for (const [col, req, desc] of filas) {
