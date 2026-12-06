@@ -36,7 +36,17 @@ export async function createImportBatch(formData: FormData) {
 export async function processImportBatch(batchId: string, formData: FormData) {
   const user = await requireSucursalContext();
 
+  // La fecha puede venir en una columna o ser una sola para todo el archivo.
+  const modoFecha = String(formData.get("modoFecha") ?? "columna");
   const dateHeader = String(formData.get("dateHeader") ?? "");
+  const fechaFijaRaw = String(formData.get("fechaFija") ?? "").trim();
+  let fechaFija: Date | null = null;
+  if (modoFecha === "fija") {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaFijaRaw)) {
+      throw new Error("Elige el dia al que pertenece el archivo.");
+    }
+    fechaFija = new Date(`${fechaFijaRaw}T00:00:00.000Z`);
+  }
   const nameHeader = String(formData.get("nameHeader") ?? "");
   const qtyHeader = String(formData.get("qtyHeader") ?? "");
   const priceHeader = String(formData.get("priceHeader") ?? "");
@@ -55,14 +65,18 @@ export async function processImportBatch(batchId: string, formData: FormData) {
     batch.id,
     headers,
     rawRows,
-    { dateHeader, nameHeader, qtyHeader, priceHeader },
+    { dateHeader, fechaFija, nameHeader, qtyHeader, priceHeader },
   );
 
   await prisma.importBatch.update({
     where: { id: batch.id },
     data: {
       status: "PROCESSED",
-      columnMapping: { dateHeader, nameHeader, qtyHeader, priceHeader },
+      // Se guarda con que criterio se leyo: si la fecha no vino del archivo, queda escrito
+      // cual se uso y de donde salio.
+      columnMapping: fechaFija
+        ? { fechaFija: fechaFijaRaw, nameHeader, qtyHeader, priceHeader }
+        : { dateHeader, nameHeader, qtyHeader, priceHeader },
       rowsTotal: rawRows.length,
       rowsMatched,
       rowsPending,

@@ -65,22 +65,39 @@ export async function processBatchRows(
   batchId: string,
   headers: string[],
   rawRows: string[][],
-  mapping: { dateHeader: string; nameHeader: string; qtyHeader: string; priceHeader: string },
+  mapping: {
+    /** La columna con la fecha. Se ignora cuando viene `fechaFija`. */
+    dateHeader?: string | null;
+    /**
+     * El dia al que pertenece TODO el archivo, para los reportes de un solo dia que no repiten
+     * la fecha en cada renglon. Sin esto habia que abrirlos y escribirla a mano en cada fila.
+     */
+    fechaFija?: Date | null;
+    nameHeader: string;
+    qtyHeader: string;
+    priceHeader: string;
+  },
 ): Promise<{ rowsMatched: number; rowsPending: number }> {
-  const dateIdx = headers.indexOf(mapping.dateHeader);
+  const fechaFija = mapping.fechaFija ?? null;
+  const dateIdx = fechaFija ? -1 : headers.indexOf(mapping.dateHeader ?? "");
   const nameIdx = headers.indexOf(mapping.nameHeader);
   const qtyIdx = headers.indexOf(mapping.qtyHeader);
   const priceIdx = headers.indexOf(mapping.priceHeader);
 
-  if (dateIdx === -1 || nameIdx === -1 || qtyIdx === -1 || priceIdx === -1) {
-    throw new Error("Selecciona las cuatro columnas (fecha, platillo, cantidad y precio).");
+  if (!fechaFija && dateIdx === -1) {
+    throw new Error("Selecciona la columna de fecha, o dinos de que dia es todo el archivo.");
+  }
+  if (nameIdx === -1 || qtyIdx === -1 || priceIdx === -1) {
+    throw new Error("Selecciona las columnas de platillo, cantidad y precio.");
   }
 
   // Los dias que trae el archivo se revisan antes de escribir el primer renglon: una carga que
   // toca un dia ya depositado no entra, y no entra completa.
-  const fechasDelArchivo = rawRows
-    .map((fila) => parseDateLoose(fila[dateIdx] ?? ""))
-    .filter((f): f is Date => f !== null);
+  const fechasDelArchivo = fechaFija
+    ? [fechaFija]
+    : rawRows
+        .map((fila) => parseDateLoose(fila[dateIdx] ?? ""))
+        .filter((f): f is Date => f !== null);
   await exigirDiasSinDeposito(prisma, { organizationId, sucursalId, fechas: fechasDelArchivo });
 
   let rowsMatched = 0;
@@ -88,7 +105,7 @@ export async function processBatchRows(
 
   for (const rawRow of rawRows) {
     const rawName = (rawRow[nameIdx] ?? "").trim();
-    const date = parseDateLoose(rawRow[dateIdx] ?? "");
+    const date = fechaFija ?? parseDateLoose(rawRow[dateIdx] ?? "");
     const qty = parseNumericLoose(rawRow[qtyIdx] ?? "");
     const price = parseNumericLoose(rawRow[priceIdx] ?? "");
 

@@ -1,8 +1,8 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
-import BotonDeEnvio from "../../../../_components/BotonDeEnvio";
 import { processImportBatch } from "../../actions";
+import MapeoDeColumnas from "./MapeoDeColumnas";
 
 export default async function ImportMappingPage({
   params,
@@ -31,91 +31,7 @@ export default async function ImportMappingPage({
         corresponde a cada dato.
       </p>
 
-      <form
-        action={processImportBatchWithId}
-        className="space-y-4 rounded-xl border border-neutral-200 bg-white shadow-sm p-5"
-      >
-        <div className="grid grid-cols-4 gap-3">
-          <div className="space-y-1">
-            <label htmlFor="dateHeader" className="text-sm font-medium text-neutral-700">
-              Columna de fecha
-            </label>
-            <select
-              id="dateHeader"
-              name="dateHeader"
-              required
-              className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-            >
-              {headers.map((h) => (
-                <option key={h} value={h}>
-                  {h}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="nameHeader" className="text-sm font-medium text-neutral-700">
-              Columna de platillo
-            </label>
-            <select
-              id="nameHeader"
-              name="nameHeader"
-              required
-              className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-            >
-              {headers.map((h) => (
-                <option key={h} value={h}>
-                  {h}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="qtyHeader" className="text-sm font-medium text-neutral-700">
-              Columna de cantidad vendida
-            </label>
-            <select
-              id="qtyHeader"
-              name="qtyHeader"
-              required
-              className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-            >
-              {headers.map((h) => (
-                <option key={h} value={h}>
-                  {h}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="priceHeader" className="text-sm font-medium text-neutral-700">
-              Columna de precio
-            </label>
-            <select
-              id="priceHeader"
-              name="priceHeader"
-              required
-              className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-            >
-              {headers.map((h) => (
-                <option key={h} value={h}>
-                  {h}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Procesar un reporte de ventas tarda: hay que emparejar cada renglon contra el
-            catalogo. Sin esta senal la pantalla se ve igual que antes del clic, parece trabada
-            y la gente vuelve a darle, que es procesar el mismo lote otra vez. */}
-        <BotonDeEnvio
-          trabajando="Procesando el archivo..."
-          aviso={`Son ${rawRows.length} filas: puede tardar un poco. No cierres la pantalla ni vuelvas a darle.`}
-        >
-          Procesar archivo
-        </BotonDeEnvio>
-      </form>
+      <MapeoDeColumnas accion={processImportBatchWithId} headers={headers} filas={rawRows.length} />
 
       <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white shadow-sm">
         <table className="w-full text-sm">
