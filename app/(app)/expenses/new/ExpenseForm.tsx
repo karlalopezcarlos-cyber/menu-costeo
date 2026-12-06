@@ -4,6 +4,7 @@ import { useActionState, useMemo, useState } from "react";
 import Link from "next/link";
 import Decimal from "decimal.js";
 import { blockEnterSubmit } from "@/lib/ui/block-enter-submit";
+import SearchableSelect from "../../_components/SearchableSelect";
 import { formatMoney } from "@/lib/format";
 import { sinIva } from "@/lib/taxes";
 import { createExpense, type ExpenseState } from "../actions";
@@ -25,6 +26,8 @@ export default function ExpenseForm({
   cuentas: { id: string; name: string }[];
 }) {
   const [state, formAction, pending] = useActionState(createExpense, initialState);
+  const [productId, setProductId] = useState("");
+  const [supplierId, setSupplierId] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [amount, setAmount] = useState("");
   /**
@@ -36,6 +39,9 @@ export default function ExpenseForm({
    * descontaba un impuesto que nadie puede acreditar.
    */
   const [ivaOverride, setIvaOverride] = useState<string | null>(null);
+
+  const hayVariasCategorias =
+    new Set(conceptos.map((c) => c.categoryName).filter(Boolean)).size > 1;
 
   const tipo = categories.find((c) => c.id === categoryId) ?? null;
   const tasa = ivaOverride ?? tipo?.ivaRate ?? "0";
@@ -93,21 +99,19 @@ export default function ExpenseForm({
           <label htmlFor="productId" className="text-sm font-medium text-neutral-700">
             Concepto
           </label>
-          <select
-            id="productId"
+          <SearchableSelect
             name="productId"
-            required
-            defaultValue=""
-            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-          >
-            <option value="">Elige que se pago</option>
-            {conceptos.map((concepto) => (
-              <option key={concepto.id} value={concepto.id}>
-                {concepto.name}
-                {concepto.categoryName ? ` · ${concepto.categoryName}` : ""}
-              </option>
-            ))}
-          </select>
+            value={productId}
+            onChange={setProductId}
+            placeholder="Escribe para buscar: luz, renta, nomina..."
+            options={conceptos.map((concepto) => ({
+              id: concepto.id,
+              label: concepto.name,
+              // La categoria solo cuando hay mas de una. Con una sola, repetirla en los veinte
+              // renglones no distingue nada y solo tapa el nombre, que es lo que se lee.
+              hint: hayVariasCategorias ? (concepto.categoryName ?? undefined) : undefined,
+            }))}
+          />
         </div>
       </div>
 
@@ -207,19 +211,18 @@ export default function ExpenseForm({
         <label htmlFor="supplierId" className="text-sm font-medium text-neutral-700">
           Proveedor (opcional)
         </label>
-        <select
-          id="supplierId"
+        <SearchableSelect
           name="supplierId"
-          defaultValue=""
-          className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-        >
-          <option value="">Sin proveedor</option>
-          {suppliers.map((supplier) => (
-            <option key={supplier.id} value={supplier.id}>
-              {supplier.name}
-            </option>
-          ))}
-        </select>
+          value={supplierId}
+          onChange={setSupplierId}
+          placeholder="Escribe para buscar al proveedor..."
+          // "Sin proveedor" va como una opcion mas y no como un boton aparte: es la unica forma
+          // de volver a dejarlo vacio despues de haber elegido uno por equivocacion.
+          options={[
+            { id: "", label: "Sin proveedor" },
+            ...suppliers.map((supplier) => ({ id: supplier.id, label: supplier.name })),
+          ]}
+        />
         <p className="text-xs text-neutral-500">
           Un gasto no genera cuenta por pagar: se registra lo que se pago, no lo que se debe. El
           proveedor es solo para saber a quien se le pago.
