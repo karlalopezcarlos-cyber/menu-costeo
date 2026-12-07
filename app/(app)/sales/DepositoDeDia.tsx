@@ -3,10 +3,18 @@
 import { useActionState, useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { formatMoney } from "@/lib/format";
-import { TOLERANCIA_DEPOSITO } from "@/lib/cuentas/reglas";
+import { TOLERANCIA_DEPOSITO, comisionDeTerminal } from "@/lib/cuentas/reglas";
 import { borrarDeposito, depositarVentaDelDia, type DepositoState } from "./deposito-actions";
 
-export type CuentaParaDeposito = { id: string; nombre: string; tipo: "EFECTIVO" | "BANCO" };
+export type CuentaParaDeposito = {
+  id: string;
+  nombre: string;
+  tipo: "EFECTIVO" | "BANCO";
+  /** Lo que se queda la terminal de cada cobro, en por ciento. Cero si no es una terminal. */
+  comisionPct: number;
+  /** En que tipo de gasto cae esa comision, configurado en Configuracion > Comisiones. */
+  comisionCategoriaId: string | null;
+};
 export type TipoDeGasto = { id: string; nombre: string };
 export type DepositoDelDia = {
   ventaTotal: number;
@@ -152,11 +160,37 @@ function Dialogo({
     }
   }, [state.ok, router, onCerrar]);
 
-  const repartido = renglones.reduce((suma, r) => suma + (Number(r.monto) || 0), 0);
-  const comisionNum = Number(comision) || 0;
+  const porCuenta = new Map(cuentas.map((c) => [c.id, c]));
+  // Lo que se teclea es lo que se COBRO. La comision de cada terminal se saca con el
+  // porcentaje configurado y se resta ahi mismo, con la misma funcion que usa el servidor:
+  // asi la pantalla no puede decir que cuadra algo que al mandarse se rechaza.
+  const desglose = renglones.map((r) => {
+    const cuenta = porCuenta.get(r.accountId);
+    const bruto = Number(r.monto) || 0;
+    const comisionDelRenglon = comisionDeTerminal(bruto, cuenta?.comisionPct ?? 0).toNumber();
+    return { ...r, cuenta, bruto, comision: comisionDelRenglon, neto: bruto - comisionDelRenglon };
+  });
+
+  const repartido = desglose.reduce((suma, d) => suma + d.neto, 0);
+  const comisionDeTerminales = desglose.reduce((suma, d) => suma + d.comision, 0);
+  const otraComision = Number(comision) || 0;
+  const comisionNum = comisionDeTerminales + otraComision;
   const falta = ventaDelDia - repartido - comisionNum;
   const cuadra = Math.abs(falta) <= TOLERANCIA_DEPOSITO;
-  const faltaTipo = comisionNum > 0 && !tipoComision;
+
+  // Con una sola terminal en juego el tipo de gasto ya esta configurado y no hay nada que
+  // preguntar. Se pregunta cuando hay comision tecleada a mano, o cuando dos terminales la
+  // mandan a tipos distintos y hay que elegir uno.
+  const configuradas = [
+    ...new Set(
+      desglose
+        .filter((d) => d.comision > 0 && d.cuenta?.comisionCategoriaId)
+        .map((d) => d.cuenta!.comisionCategoriaId!),
+    ),
+  ];
+  const automatica = otraComision === 0 && configuradas.length === 1 ? configuradas[0] : null;
+  const categoriaElegida = tipoComision || automatica || "";
+  const faltaTipo = comisionNum > 0 && !categoriaElegida;
 
   function cambiar(id: string, campo: "accountId" | "monto", valor: string) {
     setRenglones((previos) => previos.map((r) => (r.id === id ? { ...r, [campo]: valor } : r)));
@@ -175,7 +209,7 @@ function Dialogo({
           value={JSON.stringify(renglones.map((r) => ({ accountId: r.accountId, monto: r.monto })))}
         />
         <input type="hidden" name="comision" value={comision || "0"} />
-        <input type="hidden" name="comisionCategoriaId" value={tipoComision} />
+        <input type="hidden" name="comisionCategoriaId" value={categoriaElegida} />
 
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-neutral-900">
@@ -187,8 +221,9 @@ function Dialogo({
         </div>
 
         <div className="space-y-2">
-          {renglones.map((r) => (
-            <div key={r.id} className="flex gap-2">
+          {desglose.map((r) => (
+            <div key={r.id} className="space-y-1">
+            <div className="flex gap-2">
               <select
                 value={r.accountId}
                 onChange={(e) => cambiar(r.id, "accountId", e.target.value)}
@@ -220,6 +255,14 @@ function Dialogo({
                 </button>
               )}
             </div>
+            {r.comision > 0 && (
+              <p className="pl-1 text-xs text-neutral-500">
+                Se cobraron {formatMoney(r.bruto)} · la terminal se queda{" "}
+                {r.cuenta!.comisionPct}% ({formatMoney(r.comision)}) · entran{" "}
+                <span className="font-medium text-neutral-800">{formatMoney(r.neto)}</span>
+              </p>
+            )}
+            </div>
           ))}
           <button
             type="button"
@@ -238,9 +281,10 @@ function Dialogo({
         <div className="space-y-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
           <div className="flex items-center gap-2">
             <label className="flex-1 text-sm text-neutral-700">
-              Comision que se quedo la terminal
+              Otra comision que descuento el banco
               <span className="block text-xs text-neutral-500">
-                Lo que el banco descuenta y por eso nunca llega a la cuenta.
+                Solo lo que no sale de un porcentaje: la de cada terminal ya se calcula sola
+                arriba. Dejalo en blanco si no hubo.
               </span>
             </label>
             <input
@@ -253,13 +297,27 @@ function Dialogo({
               className="w-32 rounded-md border border-neutral-200 px-3 py-2 text-sm tabular-nums shadow-xs focus:border-neutral-400 focus:outline-none"
             />
           </div>
-          {comisionNum > 0 && (
+          {comisionDeTerminales > 0 && (
+            <p className="text-xs text-neutral-600">
+              Comision de las terminales: {formatMoney(comisionDeTerminales)}
+              {automatica && (
+                <>
+                  {" "}
+                  · entra como gasto de{" "}
+                  <span className="font-medium text-neutral-800">
+                    {tiposDeGasto.find((t) => t.id === automatica)?.nombre ?? "—"}
+                  </span>
+                </>
+              )}
+            </p>
+          )}
+          {comisionNum > 0 && !automatica && (
             <label className="block space-y-1">
               <span className="text-xs font-medium text-neutral-700">
                 En que tipo de gasto entra esa comision
               </span>
               <select
-                value={tipoComision}
+                value={categoriaElegida}
                 onChange={(e) => setTipoComision(e.target.value)}
                 className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm shadow-xs focus:border-neutral-400 focus:outline-none"
               >

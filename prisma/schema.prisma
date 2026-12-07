@@ -1377,9 +1377,11 @@ model ExpenseCategory {
   sortOrder      Int           @default(0)
   createdAt      DateTime      @default(now())
 
-  expenses  Expense[]
+  expenses   Expense[]
   /// Los conceptos del catalogo que caen en este tipo de gasto.
-  productos Product[]
+  productos  Product[]
+  /// Las terminales cuya comision cae aqui.
+  terminales Account[] @relation("ComisionDeTerminal")
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -2080,6 +2082,16 @@ model Account {
   /// Archivada: ya no se puede mover, pero su historial y su saldo siguen ahi.
   isActive       Boolean      @default(true)
 
+  /// Lo que la terminal se queda de cada cobro, en por ciento. Cero en todo lo que no es una
+  /// terminal de tarjetas, que es casi siempre: el efectivo no cobra comision.
+  ///
+  /// Vive en la cuenta y no en la organizacion porque es un dato de ESA terminal: dos
+  /// bancos cobran distinto, y una comision global se le aplicaria tambien al efectivo.
+  commissionRate       Decimal          @default(0) @db.Decimal(5, 2)
+  /// En que tipo de gasto cae la comision de esta terminal.
+  commissionCategoryId String?
+  commissionCategory   ExpenseCategory? @relation("ComisionDeTerminal", fields: [commissionCategoryId], references: [id])
+
   createdByUserId String?
   createdBy       User?    @relation("AccountCreatedBy", fields: [createdByUserId], references: [id])
   createdAt       DateTime @default(now())
@@ -2091,6 +2103,7 @@ model Account {
   @@unique([organizationId, sucursalId, name])
   @@index([organizationId, isActive])
   @@index([sucursalId])
+  @@index([commissionCategoryId])
   @@map("accounts")
 }
 

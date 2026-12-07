@@ -65,7 +65,8 @@ export default async function TaxesPage() {
             <Link href="/settings/expense-categories" className="text-brand-600 hover:underline">
               Tipos de gasto
             </Link>
-            . El monto se captura con IVA, tal como viene el recibo.
+            . El monto se captura sin IVA, igual que una compra, y la tasa del tipo de gasto es
+            la que se le suma encima para saber cuanto salio de la cuenta.
           </li>
         </ul>
       </div>

@@ -264,6 +264,8 @@ export default async function SalesPage({
     id: c.id,
     nombre: c.nombre,
     tipo: c.tipo,
+    comisionPct: c.comisionPct,
+    comisionCategoriaId: c.comisionCategoriaId,
   }));
   const tiposDeGasto: TipoDeGasto[] = tiposDeGastoCrudos.map((t) => ({ id: t.id, nombre: t.name }));
 

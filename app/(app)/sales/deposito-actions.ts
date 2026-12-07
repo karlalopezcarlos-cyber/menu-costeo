@@ -7,6 +7,7 @@ import { requireCuentas } from "@/lib/cuentas/acceso";
 import { anotarEnCuenta } from "@/lib/cuentas/bitacora";
 import { cuentasVisibles, etiquetaDeCuenta } from "@/lib/cuentas/cuentas";
 import {
+  desglosarReparto,
   fechaDeDia,
   problemaDeDeposito,
   ventaDelDia,
@@ -53,29 +54,59 @@ export async function depositarVentaDelDia(
     const dateKey = String(formData.get("dateKey") ?? "").trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return { error: "Fecha invalida." };
 
+    // Lo que llega de la pantalla es lo que se COBRO en cada cuenta, en bruto. Lo que entra de
+    // verdad -y por lo tanto el movimiento- sale de restarle la comision de esa terminal, que
+    // se calcula aqui con el porcentaje de la base y nunca con el que mande el navegador.
     const renglones = leerRenglones(String(formData.get("renglones") ?? ""));
-    const comisionCruda = String(formData.get("comision") ?? "").trim() || "0";
-    const comision = new Decimal(Number(comisionCruda) || 0);
-    const comisionCategoriaId = String(formData.get("comisionCategoriaId") ?? "").trim() || null;
+    const otraComisionCruda = String(formData.get("comision") ?? "").trim() || "0";
+    const otraComision = new Decimal(Number(otraComisionCruda) || 0);
+    if (otraComision.isNegative()) return { error: "La comision no puede ser negativa." };
+    const comisionCategoriaDelForm = String(formData.get("comisionCategoriaId") ?? "").trim() || null;
+
+    const ids = renglones.map((r) => r.accountId);
+    const cuentas = await prisma.account.findMany({
+      where: { id: { in: ids }, isActive: true, ...cuentasVisibles(user.organizationId, user.sucursalId) },
+      select: {
+        id: true,
+        name: true,
+        last4: true,
+        commissionRate: true,
+        commissionCategoryId: true,
+      },
+    });
+    if (cuentas.length !== ids.length) {
+      return { error: "Alguna de las cuentas no existe, esta archivada o no es de esta sucursal." };
+    }
+    const porCuenta = new Map(cuentas.map((c) => [c.id, c]));
+
+    const desglose = desglosarReparto(renglones, (id) => porCuenta.get(id)?.commissionRate ?? 0);
+    const comisionDeTerminales = desglose.reduce((suma, d) => suma.plus(d.comision), new Decimal(0));
+    const comision = comisionDeTerminales.plus(otraComision);
 
     // La venta se vuelve a leer aqui y no se toma de la pantalla: entre que se abrio la
     // ventana y se le dio guardar pudo entrar otra venta de ese dia, y depositar contra un
     // total viejo dejaria el dia cuadrado contra un numero que ya no existe.
     const venta = await ventaDelDia(user.organizationId, user.sucursalId, dateKey);
-    const problema = problemaDeDeposito(renglones, comision, venta);
+    // Se cuadra contra lo que ENTRA a las cuentas, que es lo que de verdad explica el saldo:
+    // los netos mas todo lo que se quedo el banco tienen que dar la venta del dia.
+    const netos: RenglonDeposito[] = desglose.map((d) => ({ accountId: d.accountId, monto: d.neto }));
+    const problema = problemaDeDeposito(netos, comision, venta);
     if (problema) return { error: problema };
+
+    // Con una sola terminal en juego, el tipo de gasto sale de su configuracion y la pantalla
+    // ni lo pregunta. El del formulario manda cuando viene, que es el caso de la comision
+    // tecleada a mano y el de dos terminales que no coinciden.
+    const configuradas = new Set(
+      desglose
+        .filter((d) => d.comision.gt(0))
+        .map((d) => porCuenta.get(d.accountId)?.commissionCategoryId)
+        .filter((id): id is string => Boolean(id)),
+    );
+    const comisionCategoriaId =
+      comisionCategoriaDelForm ?? (configuradas.size === 1 ? [...configuradas][0] : null);
 
     if (comision.gt(0) && !comisionCategoriaId) {
       return { error: "Elige en que tipo de gasto entra la comision: si no, ese dinero se pierde del Estado de Resultados." };
-    }
-
-    const ids = renglones.map((r) => r.accountId);
-    const cuentas = await prisma.account.findMany({
-      where: { id: { in: ids }, isActive: true, ...cuentasVisibles(user.organizationId, user.sucursalId) },
-      select: { id: true, name: true, last4: true },
-    });
-    if (cuentas.length !== ids.length) {
-      return { error: "Alguna de las cuentas no existe, esta archivada o no es de esta sucursal." };
     }
 
     let categoria: { id: string; name: string; ivaRate: Decimal } | null = null;
@@ -95,7 +126,6 @@ export async function depositarVentaDelDia(
       day: "numeric",
       month: "long",
     });
-    const porCuenta = new Map(cuentas.map((c) => [c.id, c]));
 
     await prisma.$transaction(async (tx) => {
       // El unique de (organizacion, sucursal, fecha) es lo que de verdad impide depositar dos
@@ -146,28 +176,38 @@ export async function depositarVentaDelDia(
         select: { id: true },
       });
 
+      // Lo que se registra es el NETO: es el dinero que de verdad llego. Guardar el bruto
+      // dejaria el saldo de la terminal diciendo mas de lo que el banco va a depositar, y esa
+      // diferencia no se nota hasta que alguien concilia el estado de cuenta un mes despues.
       await tx.accountMovement.createMany({
-        data: renglones.map((r) => ({
-          organizationId: user.organizationId,
-          sucursalId: user.sucursalId,
-          accountId: r.accountId,
-          date: fecha,
-          direction: "INGRESO" as const,
-          amount: new Decimal(r.monto),
-          origin: "VENTA" as const,
-          concept: `Venta del ${diaLargo}`,
-          saleDepositId: deposito.id,
-          createdByUserId: user.id,
-        })),
+        data: desglose
+          .filter((d) => d.neto.gt(0))
+          .map((d) => ({
+            organizationId: user.organizationId,
+            sucursalId: user.sucursalId,
+            accountId: d.accountId,
+            date: fecha,
+            direction: "INGRESO" as const,
+            amount: d.neto,
+            origin: "VENTA" as const,
+            concept: `Venta del ${diaLargo}`,
+            saleDepositId: deposito.id,
+            createdByUserId: user.id,
+          })),
       });
 
-      const reparto = renglones
-        .map((r) => {
-          const cuenta = porCuenta.get(r.accountId)!;
-          return `${formatMoney(Number(r.monto))} a ${etiquetaDeCuenta({ nombre: cuenta.name, ultimos4: cuenta.last4 })}`;
+      const reparto = desglose
+        .map((d) => {
+          const cuenta = porCuenta.get(d.accountId)!;
+          const etiqueta = etiquetaDeCuenta({ nombre: cuenta.name, ultimos4: cuenta.last4 });
+          return d.comision.gt(0)
+            ? `${formatMoney(d.neto.toNumber())} a ${etiqueta} (de ${formatMoney(
+                d.bruto.toNumber(),
+              )} cobrados, menos ${formatMoney(d.comision.toNumber())} de comision)`
+            : `${formatMoney(d.neto.toNumber())} a ${etiqueta}`;
         })
         .join(", ");
-      const cola = comision.gt(0) ? `, con ${formatMoney(comision.toNumber())} de comision` : "";
+      const cola = comision.gt(0) ? `, con ${formatMoney(comision.toNumber())} de comision en total` : "";
       for (const r of renglones) {
         await anotarEnCuenta(tx, {
           organizationId: user.organizationId,

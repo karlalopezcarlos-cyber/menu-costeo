@@ -36,6 +36,10 @@ export type CuentaConSaldo = {
   sinConciliar: number;
   /** Cuantos si estan marcados. Cero con un saldoConciliado distinto de cero = es el inicial. */
   conciliados: number;
+  /** Lo que se queda la terminal de cada cobro, en por ciento. Cero en todo lo que no es una. */
+  comisionPct: number;
+  /** En que tipo de gasto cae esa comision. */
+  comisionCategoriaId: string | null;
 };
 
 /**
@@ -70,6 +74,8 @@ export async function cargarCuentasConSaldo(
       sucursalId: true,
       isActive: true,
       openingBalance: true,
+      commissionRate: true,
+      commissionCategoryId: true,
       sucursal: { select: { name: true } },
     },
   });
@@ -127,6 +133,8 @@ export async function cargarCuentasConSaldo(
       saldoConciliado: inicial + k.saldo,
       sinConciliar: n.movimientos - k.movimientos,
       conciliados: k.movimientos,
+      comisionPct: Number(c.commissionRate),
+      comisionCategoriaId: c.commissionCategoryId,
     };
   });
 }

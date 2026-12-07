@@ -4,8 +4,11 @@ import type { Prisma } from "@/generated/prisma/client";
 
 export {
   TOLERANCIA_DEPOSITO,
+  comisionDeTerminal,
+  desglosarReparto,
   problemaDeDeposito,
   type RenglonDeposito,
+  type RenglonDesglosado,
 } from "./reglas";
 
 /**
