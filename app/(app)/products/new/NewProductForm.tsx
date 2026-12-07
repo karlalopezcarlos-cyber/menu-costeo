@@ -151,6 +151,35 @@ export default function NewProductForm({
         </p>
       </div>
 
+      {/* El mismo costo de arranque que ya traia la carga masiva. Sin el, un producto dado de
+          alta a mano costea recetas en cero hasta que se le capture su primera compra, y eso no
+          se nota: la receta simplemente sale mas barata de lo que es. */}
+      <div className="space-y-1">
+        <label htmlFor="purchaseUnitCost" className="text-sm font-medium text-neutral-700">
+          Costo de partida (opcional)
+        </label>
+        <div className="relative">
+          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-neutral-400">
+            $
+          </span>
+          <input
+            id="purchaseUnitCost"
+            name="purchaseUnitCost"
+            type="number"
+            step="any"
+            min="0"
+            placeholder="0.00"
+            className="w-full rounded-md border border-neutral-200 py-2 pl-7 pr-3 text-sm"
+          />
+        </div>
+        <p className="text-xs text-neutral-500">
+          Lo que te cuesta HOY una unidad base, sin IVA: si la unidad base es KG, el precio del
+          kilo. Escribelo tal como lo pagas; si el rendimiento es menor a 100, el sistema le aplica
+          la merma solo. Sirve para que las recetas no costeen en cero mientras no haya compras, y
+          en cuanto captures una compra de este producto, esa compra manda. Vacio = sin costo.
+        </p>
+      </div>
+
       <TaxFields />
 
       <div className="space-y-1 rounded-md border border-neutral-200 p-3">

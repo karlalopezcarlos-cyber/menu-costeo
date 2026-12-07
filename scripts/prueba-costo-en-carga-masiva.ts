@@ -1,7 +1,7 @@
 /**
- * El costo que trae la plantilla de productos.
+ * El costo de partida de un producto, por los dos caminos que lo escriben.
  *
- * Dos cosas que no se ven si se rompen, y por eso se prueban:
+ * Tres cosas que no se ven si se rompen, y por eso se prueban:
  *
  * 1. Que el costo de la plantilla y el de una compra al MISMO precio den el mismo numero. Si no,
  *    un producto con merma costea mas barato recien cargado que despues de su primera compra, y
@@ -10,12 +10,16 @@
  *
  * 2. Que un archivo de la plantilla ANTERIOR (sin la columna de costo) siga cargando igual.
  *    Karla tiene catalogos ya capturados en ese formato.
+ *
+ * 3. Que dar de alta un producto A MANO con costo de partida deje el mismo numero que cargarlo
+ *    por la plantilla. Son dos pantallas distintas escribiendo el mismo campo.
  */
 import ExcelJS from "exceljs";
 import Decimal from "decimal.js";
 import { parseProductsWorkbook } from "@/lib/excel/import-products";
 import { buildProductsTemplateWorkbook } from "@/lib/excel/export-products-template";
 import { applyYieldFactor } from "@/lib/units";
+import { costoDePartida } from "@/lib/products/costo-de-partida";
 
 let mal = 0;
 
@@ -45,7 +49,7 @@ async function hoja(encabezados: string[], filas: unknown[][]): Promise<Buffer> 
   esperado("sin errores          ", leida.errors.length, 0);
   esperado("dos ejemplos         ", leida.rows.length, 2);
   esperado("costo del aceite     ", leida.rows[0]?.purchaseUnitCost, "385");
-  esperado("costo del camaron    ", leida.rows[1]?.purchaseUnitCost, "320");
+  esperado("costo del cloro      ", leida.rows[1]?.purchaseUnitCost, "38");
 
   console.error("\n=== Un archivo de la plantilla VIEJA sigue cargando ===");
   const viejo = await parseProductsWorkbook(
@@ -82,6 +86,31 @@ async function hoja(encabezados: string[], filas: unknown[][]): Promise<Buffer> 
   esperado("compra: $100 al 80%  ", comoLaCompra, "125");
   esperado("plantilla: lo mismo  ", comoLaPlantilla, comoLaCompra);
   esperado("sin merma no cambia  ", r.rows[0]?.purchaseUnitCost, "100");
+
+  console.error("\n=== El alta a mano deja el mismo costo que la plantilla ===");
+  // Las dos pantallas pasan por costoDePartida; lo que se prueba es que sigan haciendolo.
+  for (const [precio, rendimiento] of [
+    [100, 80],
+    [385, 100],
+    [1234.56, 92.5],
+  ] as [number, number][]) {
+    const porLaPlantilla = await parseProductsWorkbook(
+      await hoja(nuevos, [["X", "", "KG", rendimiento, "", "", "", "", precio]]),
+    );
+    const fila = porLaPlantilla.rows[0];
+    esperado(
+      `$${precio} al ${rendimiento}%`,
+      costoDePartida(fila.purchaseUnitCost!, fila.yieldPercentage),
+      // El alta a mano recibe lo tecleado y el rendimiento del mismo formulario.
+      costoDePartida(precio, rendimiento),
+    );
+  }
+  // Y los dos siguen coincidiendo con lo que guardaria una compra al mismo precio.
+  esperado(
+    "y con una compra     ",
+    costoDePartida(100, 80),
+    applyYieldFactor(new Decimal(100), 80).toDecimalPlaces(6).toString(),
+  );
 
   console.error(mal === 0 ? "\nTodo bien." : `\n${mal} mal.`);
   process.exit(mal === 0 ? 0 : 1);

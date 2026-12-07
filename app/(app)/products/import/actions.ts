@@ -3,8 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/tenant";
-import { applyYieldFactor } from "@/lib/units";
 import { parseProductsWorkbook, type RowError } from "@/lib/excel/import-products";
+import { costoDePartida } from "@/lib/products/costo-de-partida";
 
 export type ImportState = {
   errors?: RowError[];
@@ -158,7 +158,7 @@ export async function importProducts(
       // Dejar la celda de costo vacia tampoco borra el costo que ya tenia, por lo mismo que
       // el proveedor: una celda en blanco es "no lo estoy tocando", no "ponlo en cero".
       const costoNeto = row.purchaseUnitCost
-        ? applyYieldFactor(row.purchaseUnitCost, row.yieldPercentage).toDecimalPlaces(6).toString()
+        ? costoDePartida(row.purchaseUnitCost, row.yieldPercentage)
         : null;
 
       const datos = {

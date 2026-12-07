@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
+import { costoDePartida } from "@/lib/products/costo-de-partida";
 import { requireOrgSession } from "@/lib/tenant";
 import {
   applyYieldFactor,
@@ -36,6 +37,30 @@ function parseYieldPercentage(value: FormDataEntryValue | null): Decimal {
  * Una tasa de impuesto en por ciento. Se admite cualquier valor de 0 a 100 y no solo las tasas
  * de hoy: las tasas cambian por decreto y el catalogo no se puede quedar sin poder capturarlas.
  */
+/**
+ * Lo que se tecleo en "Costo de partida", listo para guardar.
+ *
+ * Un cero no es un costo, es un dato que falta: se trata igual que el campo vacio, para no
+ * dejar el catalogo con un precio de cero que costea recetas en cero sin que nadie lo note.
+ * El ajuste por merma lo hace `costoDePartida`, el mismo que usa la carga masiva.
+ */
+function parseCostoDePartida(
+  value: FormDataEntryValue | null,
+  yieldPercentage: Decimal,
+): string | null {
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+  let bruto: Decimal;
+  try {
+    bruto = new Decimal(raw);
+  } catch {
+    throw new Error("El costo de partida no es un numero.");
+  }
+  if (!bruto.isFinite() || bruto.lt(0)) throw new Error("El costo de partida no puede ser negativo.");
+  if (bruto.isZero()) return null;
+  return costoDePartida(bruto, yieldPercentage);
+}
+
 function parseTaxRate(value: FormDataEntryValue | null, label: string): Decimal {
   const raw = String(value ?? "0").trim();
   const pct = new Decimal(raw || "0");
@@ -144,6 +169,7 @@ export async function createProduct(
     const iepsRate = parseTaxRate(formData.get("iepsRate"), "IEPS");
     const presentation = parsePresentationUnit(formData);
     const defaultSupplierId = parseSupplierId(formData.get("defaultSupplierId"));
+    const costoDePartida = parseCostoDePartida(formData.get("purchaseUnitCost"), yieldPercentage);
 
     if (!name) throw new Error("El nombre es obligatorio.");
 
@@ -178,6 +204,9 @@ export async function createProduct(
         defaultSupplierId,
         expenseCategoryId,
         isProcessed: formData.get("isProcessed") === "on",
+        ...(costoDePartida
+          ? { currentUnitCost: costoDePartida, currentUnitCostUpdatedAt: new Date() }
+          : {}),
       },
     });
   } catch (error) {
