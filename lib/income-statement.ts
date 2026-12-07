@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
-import { computeTaxes, sinIva } from "@/lib/taxes";
+import { computeTaxes, conIva, sinIva } from "@/lib/taxes";
 import { totalDeGasto } from "@/lib/gastos/desglose";
 import { ZONA_HORARIA } from "@/lib/format";
 import { loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
@@ -72,6 +72,18 @@ export type IncomeStatementResult = {
   salidasSinVenta: number;
   /// Los gastos partidos en los cuatro grupos del reporte, mas lo que falta por clasificar.
   gastosPorGrupo: Record<ExpenseGroupKey, number>;
+  /**
+   * Dinero que entro y no viene de vender de comer: la renta de un local, el aceite usado, un
+   * reembolso. Se captura en el modulo de Otros ingresos.
+   *
+   * NO entra en la venta total, a proposito. Si entrara, cada porcentaje de costo del reporte
+   * se movería -el denominador es la venta- y el negocio parecería tener mejor costo de materia
+   * prima por haber rentado un local. Suma a la utilidad y nada mas, en su propio renglon
+   * debajo de los gastos.
+   */
+  otrosIngresos: GroupAmounts;
+  /// Los mismos, ya partidos por grupo y con el nombre resuelto, para el pie del reporte.
+  otrosIngresosPorGrupo: { label: string; amount: number }[];
   /// Merma + consumo operativo + pruebas de menu, en un solo renglon.
   creditosYMermas: GroupAmounts;
   /// Costo de ventas menos los creditos al costo: lo que costo exclusivamente lo que se vendio.
@@ -115,6 +127,13 @@ export type IncomeStatementResult = {
  * Se arma con la misma aritmetica con la que el pie del reporte saca la utilidad, a proposito:
  * vendiendo exactamente el punto de equilibrio, la utilidad antes de impuestos que imprime el
  * reporte da cero. Si se calculara por otro lado, los dos numeros se contradirian en pantalla.
+ *
+ * La unica excepcion son los otros ingresos, que no entran aqui: quedan fuera a proposito, para
+ * que el punto de equilibrio siga contestando cuanto hay que VENDER para no perder. Metidos
+ * adentro bajarian el punto, y una renta que se cobra por fuera no es algo con lo que se pueda
+ * contar para sostener la cocina. El precio de dejarlos fuera es que, cuando hay otros
+ * ingresos, la utilidad del reporte en el punto de equilibrio no da cero exacto: da justo esos
+ * otros ingresos. Es el lado conservador de los dos.
  *
  * Los costos variables son el costo de lo vendido mas los gastos marcados como variables; los
  * fijos, todo lo demas del bloque de gastos. Un gasto sin clasificar cuenta como fijo.
@@ -360,7 +379,11 @@ export function buildIncomeStatementFooterRows(
   const pct = (n: number) => (ventaTotal !== 0 ? (n / ventaTotal) * 100 : null);
   const utilidadAntesDeGastos = ventaTotal - result.costoReconocido.consolidado;
   const totalGastos = result.gastosDeOperacion.consolidado;
-  const utilidad = utilidadAntesDeGastos - totalGastos;
+  const otrosIngresos = result.otrosIngresos.consolidado;
+  // Los otros ingresos suman a la utilidad y no a la venta. Es la decision de fondo de este
+  // renglon: la renta que cobras por el local de enfrente es dinero que ganaste, pero no es
+  // venta de comida, y meterla arriba movería todos los porcentajes de costo del reporte.
+  const utilidad = utilidadAntesDeGastos - totalGastos + otrosIngresos;
 
   const rows: IncomeStatementFooterRow[] = [
     {
@@ -389,6 +412,20 @@ export function buildIncomeStatementFooterRows(
     { label: "— Gastos (modulo de Gastos)", amount: result.gastosDeModulo, pct: null, detail: true },
     { label: "— Compras de categorias de gasto", amount: result.comprasDeGasto, pct: null, detail: true },
   );
+
+  // Van entre los gastos y la utilidad porque ahi es donde entran a la cuenta: se suman, no se
+  // restan. Cuando no hay ninguno no se pinta nada -un cero aqui se leeria como que el modulo
+  // no sirve en vez de que no se ha usado.
+  if (otrosIngresos !== 0) {
+    rows.push({ label: "Otros ingresos", amount: otrosIngresos, pct: pct(otrosIngresos) });
+    // Un renglon por grupo, el mismo criterio que arriba: asignarle un grupo a un ingreso sirve
+    // de algo solo si despues se puede ver separado.
+    if (result.otrosIngresosPorGrupo.length > 1) {
+      for (const grupo of result.otrosIngresosPorGrupo) {
+        rows.push({ label: `— ${grupo.label}`, amount: grupo.amount, pct: null, detail: true });
+      }
+    }
+  }
 
   rows.push({
     label: "Utilidad antes de impuestos",
@@ -506,7 +543,9 @@ export const INCOME_STATEMENT_ROW_DESCRIPTIONS: Record<string, string> = {
   "— Compras de categorias de gasto":
     "La parte del total de gastos que son compras de productos cuya categoria esta marcada como gasto en Configuracion > Categorias. Es exactamente lo que le falta al renglon de Compras directas para cuadrar contra el modulo de Compras.",
   "Utilidad antes de impuestos":
-    "Utilidad antes de gastos - Total de gastos. El % es respecto a la Venta total.",
+    "Utilidad antes de gastos - Total de gastos + Otros ingresos. El % es respecto a la Venta total.",
+  "Otros ingresos":
+    "Dinero que entro y no viene de vender de comer: la renta de un local, el aceite usado, un reembolso, una comision. Se captura en el modulo de Otros ingresos. Suma a la utilidad pero NO a la Venta total, a proposito: si entrara arriba, todos los porcentajes de costo del reporte se moverian y el negocio pareceria tener mejor costo de materia prima por haber rentado un local. Tampoco entra en el punto de equilibrio, que se queda midiendo solo el negocio de vender de comer.",
   "Monto pagado": "Total pagado a proveedores (modulo de Pagos) con fecha de pago dentro del periodo.",
   "Saldo a proveedores al dia":
     "Lo que se les debe a los proveedores al cierre del periodo: todo lo comprado con proveedor asignado hasta la fecha final, menos todo lo pagado hasta esa misma fecha. Es un saldo acumulado que viene arrastrando de periodos anteriores, no un gasto de este periodo, por eso no se resta de la utilidad. Las compras sin proveedor no cuentan: no hay a quien deberle.",
@@ -698,6 +737,7 @@ export async function computeIncomeStatement(
     purchases,
     gastos,
     payments,
+    ingresosManuales,
     compradoAlCierre,
     pagadoAlCierre,
     creditos,
@@ -736,6 +776,10 @@ export async function computeIncomeStatement(
     prisma.supplierPayment.findMany({
       where: { sucursalId, paidDate: dateFilter },
       select: { amount: true },
+    }),
+    prisma.otroIngreso.findMany({
+      where: { sucursalId, date: dateFilter },
+      select: { amount: true, ivaRate: true, costGroupId: true },
     }),
     // Saldo al cierre: todo lo comprado y lo pagado hasta la fecha final, no solo lo del
     // periodo. Un saldo es una deuda acumulada; cortarla al periodo dejaria fuera lo que ya se
@@ -893,6 +937,27 @@ export async function computeIncomeStatement(
     sumarGasto(gasto.category?.expenseGroup ?? null, monto);
     sumarPorComportamiento(gasto.category?.behavior, monto);
   }
+
+  // Los ingresos que no son venta. Se capturan sin IVA, igual que un gasto o una compra, asi
+  // que en la vista con IVA se les suma su tasa congelada.
+  const otrosIngresos = zeroAmounts();
+  for (const ingreso of ingresosManuales) {
+    const monto =
+      ivaView === "conIva"
+        ? conIva(ingreso.amount, Number(ingreso.ivaRate))
+        : Number(ingreso.amount);
+    addTo(otrosIngresos, ingreso.costGroupId, new Decimal(monto));
+  }
+  // El nombre del grupo se resuelve aqui y no en la pantalla: el pie del reporte lo pintan tres
+  // lugares distintos -la pagina, el PDF y el Excel- y ninguno tiene los grupos a la mano.
+  const nombreDeGrupo = new Map(costGroups.map((g) => [g.id, g.name] as const));
+  const otrosIngresosPorGrupo = Object.entries(otrosIngresos.byGroup)
+    .filter(([, monto]) => Math.abs(monto) >= 0.005)
+    .map(([key, monto]) => ({
+      label: key === SIN_GRUPO ? "Sin grupo asignado" : (nombreDeGrupo.get(key) ?? "Sin grupo asignado"),
+      amount: monto,
+    }))
+    .sort((a, b) => b.amount - a.amount);
 
   // Un producto de gasto puede seguir contandose fisicamente, pero no puede entrar a la
   // ecuacion del costo: si su compra salio por un lado y su inventario entra por el otro, el
@@ -1058,6 +1123,8 @@ export async function computeIncomeStatement(
     gastosPorGrupo: Object.fromEntries(
       EXPENSE_GROUP_ORDER.map((key) => [key, gastosPorGrupo.get(key) ?? 0]),
     ) as Record<ExpenseGroupKey, number>,
+    otrosIngresos,
+    otrosIngresosPorGrupo,
     ivaView,
     salesIvaRate,
     costoDeVentas,

@@ -33,6 +33,7 @@ const ORIGEN: Record<MovementOrigin, string> = {
   PAGO_PROVEEDOR: "Pago a proveedor",
   TRASPASO: "Traspaso",
   AJUSTE: "Capturado a mano",
+  OTRO_INGRESO: "Otro ingreso",
 };
 
 const vacio: CuentaState = {};

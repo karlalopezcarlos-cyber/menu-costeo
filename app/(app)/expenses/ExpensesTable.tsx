@@ -14,7 +14,7 @@ export type ExpenseRow = {
   concept: string;
   supplierName: string | null;
   invoiceFolio: string | null;
-  /** Lo que dice el recibo, con el IVA ya dentro. */
+  /** El monto capturado, SIN IVA: es el que entra al Estado de Resultados. */
   amount: number;
   /** La tasa congelada al capturar, en por ciento. Cero en los gastos sin IVA. */
   ivaRate: number;

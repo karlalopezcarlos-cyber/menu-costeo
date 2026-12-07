@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { computeTaxes } from "@/lib/taxes";
+import { conIva } from "@/lib/taxes";
 
 export type RenglonDeRecibo = {
   /** Lo que cuesta ese concepto antes de impuesto. */
@@ -22,9 +22,7 @@ export type DesgloseDeRecibo = {
  * total es el que sale de la cuenta y el que se le debe al proveedor.
  */
 export function totalDeGasto(amount: Decimal.Value, ivaRate: Decimal.Value): number {
-  const puntos = Number(ivaRate);
-  return computeTaxes(amount || 0, { ivaRate: Number.isFinite(puntos) ? puntos : 0, iepsRate: 0 })
-    .total;
+  return conIva(amount, ivaRate);
 }
 
 /**

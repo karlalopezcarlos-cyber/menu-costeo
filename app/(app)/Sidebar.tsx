@@ -14,7 +14,7 @@ export type NavItem = { href: string; label: string };
  */
 const GROUPS: { title: string; sections: string[] }[] = [
   { title: "Operacion", sections: ["dashboard", "products", "recipes", "costeador", "production", "portioning", "inventory", "waste"] },
-  { title: "Ventas", sections: ["sales", "internal-sales", "orders", "store-orders"] },
+  { title: "Ventas", sections: ["sales", "otros-ingresos", "internal-sales", "orders", "store-orders"] },
   { title: "Compras", sections: ["purchases", "expenses", "requisitions", "payments"] },
   { title: "Dinero", sections: ["accounts"] },
   { title: "Analisis", sections: ["planning", "menu-engineering", "audit", "kardex"] },
@@ -36,6 +36,7 @@ const ICONS: Record<string, string> = {
   inventory: "M3 8h18v12H3zM3 8l2-4h14l2 4M12 8v12",
   waste: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
   sales: "M4 18l5-6 4 3 6-8M14 7h6v6",
+  "otros-ingresos": "M12 4v16M15 7.5A3 3 0 0012 6H10.5a2.5 2.5 0 000 5h3a2.5 2.5 0 010 5H12a3 3 0 01-3-1.5",
   "internal-sales": "M7 7h10M7 7l3-3M7 7l3 3M17 17H7m10 0l-3-3m3 3l-3 3M4 12h16",
   orders: "M6 4h12v16l-6-3-6 3zM9 9h6",
   "store-orders": "M4 9h16l-1 11H5zM8 9V6a4 4 0 018 0v3",

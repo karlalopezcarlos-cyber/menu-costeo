@@ -49,6 +49,7 @@ enum Panel {
   INTERNAL_SALES
   COSTEADOR
   ACCOUNTS
+  OTHER_INCOME
 }
 
 /// Permisos finos que no son un panel completo. Un panel decide si la pantalla se ve; esto
@@ -175,6 +176,7 @@ model Organization {
   planningRuns              PlanningRun[]
   storeOrders               StoreOrder[]
   expenses                  Expense[]
+  otrosIngresos             OtroIngreso[]
   expenseCategories         ExpenseCategory[]
   costeadores               Costeador[]
   asociacionesProveedor     SupplierItemMapping[]
@@ -206,6 +208,7 @@ model CostGroup {
 
   productCategories ProductCategory[]
   recipeCategories  RecipeCategory[]
+  otrosIngresos     OtroIngreso[]
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -377,6 +380,7 @@ model Sucursal {
   storeOrders               StoreOrder[]
   storeDeliveryDates        StoreDeliveryDate[]
   expenses                  Expense[]
+  otrosIngresos             OtroIngreso[]
   productCosts              SucursalProductCost[]
   costeadores               Costeador[]
   documentosDeCompra        PurchaseDocument[]
@@ -449,6 +453,7 @@ model User {
   movimientosConciliados    AccountMovement[]          @relation("AccountMovementReconciledBy")
   bitacoraDeCuentas         AccountActivity[]          @relation("AccountActivityCreatedBy")
   depositosDeVenta          SaleDeposit[]              @relation("SaleDepositCreatedBy")
+  otrosIngresos             OtroIngreso[]              @relation("OtroIngresoCreatedBy")
 
   @@index([organizationId])
   @@map("users")
@@ -768,6 +773,45 @@ model SupplierPayment {
   @@index([sucursalId, supplierId])
   @@index([expenseId])
   @@map("supplier_payments")
+}
+
+/// Un ingreso que no viene de vender de comer.
+///
+/// La renta de un local, el aceite usado que se vende, un reembolso del seguro, los intereses
+/// del banco. Es dinero que entra y que tiene que verse en el Estado de Resultados, pero no es
+/// venta: sumarlo a la venta bajaria el costo de alimentos en por ciento sin que se hubiera
+/// vendido un plato mas, y dejaria el punto de equilibrio mas bajo de lo real. Por eso entra
+/// despues de los gastos, sumando a la utilidad y no a la venta.
+model OtroIngreso {
+  id              String           @id @default(cuid())
+  organizationId  String
+  organization    Organization     @relation(fields: [organizationId], references: [id])
+  sucursalId      String
+  sucursal        Sucursal         @relation(fields: [sucursalId], references: [id])
+  date            DateTime         @db.Date
+  /// Que fue, en palabras: "Renta del local de enfrente", "Venta de aceite usado".
+  concept         String
+  /// En que columna del reporte cae, igual que una venta. Null = sin grupo, que el reporte
+  /// muestra aparte justo para que se note lo que falta clasificar.
+  costGroupId     String?
+  costGroup       CostGroup?       @relation(fields: [costGroupId], references: [id])
+  /// SIN IVA: el impuesto se suma encima con `ivaRate`, igual que en compras y en gastos. Este
+  /// es el numero que entra al Estado de Resultados; lo que entra a la cuenta es con IVA.
+  amount          Decimal          @db.Decimal(14, 2)
+  /// El IVA que causa este ingreso, en por ciento, congelado al capturarlo.
+  ivaRate         Decimal          @default(0) @db.Decimal(5, 2)
+  invoiceFolio    String?
+  comment         String?
+  createdByUserId String?
+  createdBy       User?            @relation("OtroIngresoCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime         @default(now())
+  /// La entrada de dinero a la cuenta, cuando se eligio una al capturarlo.
+  deposito        AccountMovement?
+
+  @@index([sucursalId, date])
+  @@index([organizationId, date])
+  @@index([costGroupId])
+  @@map("otros_ingresos")
 }
 
 model Recipe {
@@ -1333,7 +1377,7 @@ model ExpenseCategory {
   sortOrder      Int           @default(0)
   createdAt      DateTime      @default(now())
 
-  expenses Expense[]
+  expenses  Expense[]
   /// Los conceptos del catalogo que caen en este tipo de gasto.
   productos Product[]
 
@@ -2006,6 +2050,8 @@ enum MovementOrigin {
   TRASPASO
   /// Capturado a mano en la cuenta, sin documento en la app detras.
   AJUSTE
+  /// Un ingreso que no es venta, capturado en Otros ingresos.
+  OTRO_INGRESO
 }
 
 /// Una cuenta donde entra y sale dinero: la caja de efectivo de una sucursal, el Banorte de la
@@ -2082,6 +2128,10 @@ model AccountMovement {
   /// El pago a proveedor que se hizo con este egreso.
   supplierPaymentId String?          @unique
   supplierPayment   SupplierPayment? @relation(fields: [supplierPaymentId], references: [id])
+  /// El ingreso que no es venta con el que entro este dinero. Uno a uno: se captura una vez y
+  /// entra a una cuenta.
+  otroIngresoId     String?          @unique
+  otroIngreso       OtroIngreso?     @relation(fields: [otroIngresoId], references: [id])
 
   /// Marcado contra el estado de cuenta (o contra el arqueo, si es efectivo).
   reconciledAt       DateTime?

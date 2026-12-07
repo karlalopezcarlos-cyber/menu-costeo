@@ -57,6 +57,21 @@ export function sumTaxes(items: { subtotal: Decimal.Value; rates: TaxRates }[]):
   return total;
 }
 
+/**
+ * Un monto con su IVA encima, tolerando una tasa que venga vacia o ilegible.
+ *
+ * Es la operacion de los modulos que capturan en neto -compras, gastos, otros ingresos- donde
+ * lo que se teclea es el monto sin impuesto y el total sale de sumarlo. La tasa se valida aqui
+ * y no en cada pantalla: una tasa que no es numero vale cero, nunca rompe una captura.
+ */
+export function conIva(subtotal: Decimal.Value, ivaRate: Decimal.Value): number {
+  const puntos = Number(ivaRate);
+  return computeTaxes(subtotal || 0, {
+    ivaRate: Number.isFinite(puntos) ? puntos : 0,
+    iepsRate: 0,
+  }).total;
+}
+
 /** Para los selectores del alta de productos. La tasa libre se sigue pudiendo teclear. */
 export const TASAS_IVA_COMUNES = [16, 8, 0];
 
