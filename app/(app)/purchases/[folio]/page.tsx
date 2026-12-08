@@ -38,7 +38,7 @@ export default async function PurchaseDetailPage({
     }),
     recipeId
       ? prisma.recipe.findFirst({
-          where: { id: recipeId, sucursalId: user.sucursalId },
+          where: { id: recipeId, organizationId: user.organizationId },
           select: { id: true, name: true },
         })
       : null,

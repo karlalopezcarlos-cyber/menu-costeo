@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
   const ivaMode = iva as IvaMode;
 
   const [rows, sucursal] = await Promise.all([
-    computeMenuEngineeringReport(user.sucursalId, fromDate, toDate, ivaMode),
+    computeMenuEngineeringReport(user.organizationId, user.sucursalId, fromDate, toDate, ivaMode),
     prisma.sucursal.findUnique({
       where: { id: user.sucursalId },
       select: {

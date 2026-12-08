@@ -18,12 +18,12 @@ export async function GET() {
   const user = await requireSucursalContext();
 
   const recipes = await prisma.recipe.findMany({
-    where: { sucursalId: user.sucursalId, isMenuItem: true, archivedAt: null },
+    where: { organizationId: user.organizationId, isMenuItem: true, archivedAt: null },
     orderBy: { name: "asc" },
     select: { id: true, name: true, sellingPrice: true, manualCost: true },
   });
 
-  const graph = await loadOrgRecipeGraph(user.sucursalId);
+  const graph = await loadOrgRecipeGraph(user.organizationId, user.sucursalId);
   const memo = new Map<string, Decimal>();
 
   const rows: RecipeCostTemplateRow[] = recipes.map((recipe) => {

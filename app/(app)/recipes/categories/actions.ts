@@ -16,7 +16,7 @@ export async function saveRecipeCategories(formData: FormData) {
 
   const [recipes, categories] = await Promise.all([
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null },
+      where: { organizationId: user.organizationId, archivedAt: null },
       select: { id: true, categoryId: true },
     }),
     prisma.recipeCategory.findMany({
@@ -45,7 +45,7 @@ export async function saveRecipeCategories(formData: FormData) {
 
   for (const [categoryId, recipeIds] of porCategoria) {
     await prisma.recipe.updateMany({
-      where: { id: { in: recipeIds }, sucursalId: user.sucursalId },
+      where: { id: { in: recipeIds }, organizationId: user.organizationId },
       data: { categoryId },
     });
   }

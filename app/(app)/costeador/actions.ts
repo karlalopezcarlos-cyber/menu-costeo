@@ -139,7 +139,7 @@ export async function addCosteadorItem(
       // De esta sucursal: costear con una subreceta de otra daria un numero que no se puede
       // reproducir aqui, porque sus insumos tienen otro costo.
       const existe = await prisma.recipe.findFirst({
-        where: { id: subRecipeId, sucursalId: user.sucursalId, archivedAt: null },
+        where: { id: subRecipeId, organizationId: user.organizationId, archivedAt: null },
         select: { id: true },
       });
       if (!existe) throw new Error("Subreceta no encontrada en esta sucursal.");
@@ -223,9 +223,8 @@ export async function deleteCosteador(costeadorId: string) {
  * el costeo con el que se tomo la decision -con que precios, con que rendimiento, quien lo
  * presento- y eso es justo lo que despues nadie encuentra.
  *
- * No clona a las demas sucursales por su cuenta, a diferencia de crear una receta desde cero.
- * Autorizar un platillo en una sucursal no significa autorizarlo en todas, y meterlo solo en
- * las demas seria tomar una decision que no es de esta pantalla.
+ * La receta nace del negocio entero, como cualquier otra: se ve desde todas las sucursales y
+ * cada una la costea con sus propias compras.
  */
 export async function transferirAReceta(
   costeadorId: string,
@@ -250,7 +249,7 @@ export async function transferirAReceta(
     // Aqui si estorba un nombre repetido: en Recetas el nombre es la llave con la que se cruzan
     // las ventas del POS, y dos recetas iguales parten ese cruce en dos.
     const duplicada = await prisma.recipe.findFirst({
-      where: { sucursalId: user.sucursalId, name: { equals: propuesta.name, mode: "insensitive" } },
+      where: { organizationId: user.organizationId, name: { equals: propuesta.name, mode: "insensitive" } },
       select: { name: true, archivedAt: true },
     });
     if (duplicada) {

@@ -118,7 +118,10 @@ export async function getSucursalProductCosts(
  * referencias a subrecetas que contienen, y el costo de cada producto (su compra mas reciente EN
  * ESA SUCURSAL, no el costo global del catalogo) quedan siempre dentro de la misma sucursal.
  */
-export async function loadOrgRecipeGraph(sucursalId: string): Promise<RecipeGraph> {
+export async function loadOrgRecipeGraph(
+  organizationId: string,
+  sucursalId: string,
+): Promise<RecipeGraph> {
   // El select es a proposito y hay que mantenerlo: esta consulta corre en casi toda la app
   // (Panel, Kardex, Auditoria, Recetas, Inventario, Mermas, Costeador, Ingenieria de menu y cada
   // exportacion). Con `include` se traia la receta COMPLETA, y una receta trae la foto del
@@ -126,7 +129,7 @@ export async function loadOrgRecipeGraph(sucursalId: string): Promise<RecipeGrap
   // dinero ni se usa para costear: se cargaba una foto de 60 KB por receta cada vez que alguien
   // abria el Panel. Pedir solo estos campos es lo que mantiene barata la pantalla mas visitada.
   const recipes = await prisma.recipe.findMany({
-    where: { sucursalId, archivedAt: null },
+    where: { organizationId, archivedAt: null },
     select: {
       id: true,
       name: true,

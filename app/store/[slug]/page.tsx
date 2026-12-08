@@ -14,7 +14,12 @@ export default async function StorePage({ params }: { params: Promise<{ slug: st
 
   const [recipes, deliveryDates] = await Promise.all([
     prisma.recipe.findMany({
-      where: { sucursalId: sucursal.id, isMenuItem: true, archivedAt: null, sellingPrice: { not: null } },
+      where: {
+        organizationId: sucursal.organizationId,
+        isMenuItem: true,
+        archivedAt: null,
+        sellingPrice: { not: null },
+      },
       orderBy: [{ category: { name: "asc" } }, { name: "asc" }],
       include: { category: true },
     }),

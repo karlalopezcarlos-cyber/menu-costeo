@@ -14,7 +14,7 @@ export default async function NewPortionPage() {
       select: { id: true, name: true },
     }),
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null },
+      where: { organizationId: user.organizationId, archivedAt: null },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),

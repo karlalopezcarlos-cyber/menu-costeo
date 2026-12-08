@@ -31,7 +31,7 @@ export default async function ImportReviewPage({
     prisma.importRow.count({ where: { importBatchId: batch.id, status: "IGNORED" } }),
     prisma.importRow.count({ where: { importBatchId: batch.id, status: "ERROR" } }),
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null },
+      where: { organizationId: user.organizationId, archivedAt: null },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),

@@ -5,7 +5,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ rec
   const { recipeId } = await params;
 
   const recipe = await prisma.recipe.findFirst({
-    where: { id: recipeId, isMenuItem: true, archivedAt: null, sucursal: { storeEnabled: true } },
+    where: {
+      id: recipeId,
+      isMenuItem: true,
+      archivedAt: null,
+      organization: { sucursales: { some: { storeEnabled: true } } },
+    },
     select: { photo: true, photoMimeType: true },
   });
   if (!recipe?.photo || !recipe.photoMimeType) {

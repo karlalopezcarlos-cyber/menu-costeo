@@ -64,7 +64,7 @@ export async function importRecipeCosts(
     // la casilla de dar de alta crearia un platillo duplicado con el mismo nombre. Ponerle el
     // costo a la archivada no estorba -no sale en ningun reporte- y evita el duplicado.
     const existentes = await prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId },
+      where: { organizationId: user.organizationId },
       select: { id: true, name: true, manualCost: true },
     });
     const porNombre = new Map(existentes.map((r) => [r.name.trim().toUpperCase(), r]));

@@ -80,7 +80,7 @@ export async function createStoreOrder(
     const recipes = await prisma.recipe.findMany({
       where: {
         id: { in: recipeIds },
-        sucursalId: sucursal.id,
+        organizationId: sucursal.organizationId,
         isMenuItem: true,
         archivedAt: null,
         sellingPrice: { not: null },

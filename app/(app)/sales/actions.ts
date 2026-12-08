@@ -70,7 +70,7 @@ export async function upsertDailySale(
     if (unitPrice.lt(0)) throw new Error("El precio no puede ser negativo.");
 
     const recipe = await prisma.recipe.findFirst({
-      where: { id: recipeId, sucursalId: user.sucursalId },
+      where: { id: recipeId, organizationId: user.organizationId },
     });
     if (!recipe) throw new Error("Receta no encontrada.");
 
@@ -153,7 +153,7 @@ export async function updateDailySale(
     if (unitPrice.lt(0)) throw new Error("El precio no puede ser negativo.");
 
     const recipe = await prisma.recipe.findFirst({
-      where: { id: recipeId, sucursalId: user.sucursalId },
+      where: { id: recipeId, organizationId: user.organizationId },
     });
     if (!recipe) throw new Error("Receta no encontrada.");
 
@@ -293,7 +293,7 @@ export async function createSaleTicket(
 
     const recipeIds = [...new Set(rows.map((r) => r.recipeId))];
     const recipes = await prisma.recipe.findMany({
-      where: { id: { in: recipeIds }, sucursalId: user.sucursalId, isMenuItem: true, archivedAt: null },
+      where: { id: { in: recipeIds }, organizationId: user.organizationId, isMenuItem: true, archivedAt: null },
     });
     const recipeById = new Map(recipes.map((r) => [r.id, r]));
 

@@ -96,7 +96,7 @@ export default async function KardexPage({
     // Las subrecetas llevan inventario propio, asi que tambien se pueden seguir una por una.
     // Los PLU no: un platillo de menu no se almacena, se arma al servirlo.
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null, isMenuItem: false },
+      where: { organizationId: user.organizationId, archivedAt: null, isMenuItem: false },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),

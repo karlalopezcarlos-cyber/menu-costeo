@@ -142,7 +142,7 @@ export async function computeInventoryAudit(
       include: { category: { include: { costGroup: true } } },
     }),
     prisma.recipe.findMany({
-      where: { sucursalId, archivedAt: null, isMenuItem: false },
+      where: { organizationId, archivedAt: null, isMenuItem: false },
       orderBy: { name: "asc" },
       include: { category: { include: { costGroup: true } } },
     }),
@@ -182,7 +182,7 @@ export async function computeInventoryAudit(
         outputs: { select: { productId: true, qty: true } },
       },
     }),
-    loadOrgRecipeGraph(sucursalId),
+    loadOrgRecipeGraph(organizationId, sucursalId),
     finalCountId
       ? prisma.auditComment.findMany({ where: { sucursalId, finalCountId } })
       : Promise.resolve([]),
@@ -631,7 +631,7 @@ export async function computeItemKardex(
   const [item, initialCount, finalCount] = await Promise.all([
     itemType === "product"
       ? prisma.product.findFirst({ where: { id: itemId, organizationId }, include: { category: true } })
-      : prisma.recipe.findFirst({ where: { id: itemId, sucursalId }, include: { category: true } }),
+      : prisma.recipe.findFirst({ where: { id: itemId, organizationId }, include: { category: true } }),
     prisma.inventoryCount.findFirst({
       where: { id: initialCountId, sucursalId },
       include: { items: true },
@@ -753,7 +753,7 @@ export async function computeItemKardex(
           select: { date: true, outputQty: true, folio: true, product: { select: { name: true } } },
         })
       : Promise.resolve([]),
-    loadOrgRecipeGraph(sucursalId),
+    loadOrgRecipeGraph(organizationId, sucursalId),
   ]);
 
   const itemBaseUnit =

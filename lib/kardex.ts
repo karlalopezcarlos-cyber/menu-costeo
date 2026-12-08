@@ -92,7 +92,7 @@ async function resolverArticulo(
       select: { id: true, name: true },
     }),
     prisma.recipe.findFirst({
-      where: { id: articuloId, sucursalId },
+      where: { id: articuloId, organizationId },
       select: { id: true, name: true },
     }),
   ]);
@@ -150,7 +150,7 @@ export async function loadKardexRows(
       select: { id: true, name: true, baseUnit: true },
     }),
     prisma.recipe.findMany({
-      where: { sucursalId, ...(filtroSubreceta ? { id: filtroSubreceta } : {}) },
+      where: { organizationId, ...(filtroSubreceta ? { id: filtroSubreceta } : {}) },
       select: { id: true, name: true, yieldUnit: true },
     }),
     // Solo los productos se compran: con el filtro en una subreceta no hay nada que leer.
@@ -223,7 +223,7 @@ export async function loadKardexRows(
       where: { sucursalId, date: rango },
       include: { recipe: { select: { name: true } }, createdBy: USER_SELECT },
     }),
-    loadOrgRecipeGraph(sucursalId),
+    loadOrgRecipeGraph(organizationId, sucursalId),
   ]);
 
   const productById = new Map(products.map((p) => [p.id, p]));
@@ -717,11 +717,11 @@ export async function computeInventarioAlCorte(
     // Las subrecetas tienen inventario propio y se cuentan igual que un producto. Las que son
     // platillo de menu no: un PLU no se almacena, se arma al momento de servirlo.
     prisma.recipe.findMany({
-      where: { sucursalId, archivedAt: null, isMenuItem: false },
+      where: { organizationId, archivedAt: null, isMenuItem: false },
       orderBy: { name: "asc" },
       select: { id: true, name: true, yieldUnit: true, yieldQty: true },
     }),
-    loadOrgRecipeGraph(sucursalId),
+    loadOrgRecipeGraph(organizationId, sucursalId),
   ]);
 
   // Las claves llevan prefijo porque un id de producto y uno de subreceta viven en el mismo

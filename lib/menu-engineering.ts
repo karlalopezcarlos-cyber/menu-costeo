@@ -55,6 +55,7 @@ export type MenuEngineeringRow = {
 const POPULARITY_THRESHOLD_FACTOR = 0.7;
 
 export async function computeMenuEngineeringReport(
+  organizationId: string,
   sucursalId: string,
   fromDate: Date,
   toDate: Date,
@@ -90,7 +91,7 @@ export async function computeMenuEngineeringReport(
     }
   }
 
-  const graph = await loadOrgRecipeGraph(sucursalId);
+  const graph = await loadOrgRecipeGraph(organizationId, sucursalId);
   const memo = new Map<string, Decimal>();
 
   const totalQty = [...byRecipe.values()].reduce((sum, r) => sum.plus(r.quantitySold), new Decimal(0));

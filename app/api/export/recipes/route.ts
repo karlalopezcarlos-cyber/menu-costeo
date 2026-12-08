@@ -14,9 +14,9 @@ export async function GET(request: Request) {
   );
 
   const [graph, recipes] = await Promise.all([
-    loadOrgRecipeGraph(user.sucursalId),
+    loadOrgRecipeGraph(user.organizationId, user.sucursalId),
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null, ...(isMenuItem !== undefined && { isMenuItem }) },
+      where: { organizationId: user.organizationId, archivedAt: null, ...(isMenuItem !== undefined && { isMenuItem }) },
       orderBy: { name: "asc" },
       include: { category: true },
     }),

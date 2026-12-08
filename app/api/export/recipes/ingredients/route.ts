@@ -47,14 +47,14 @@ export async function GET(request: Request) {
   );
 
   const recipes = await prisma.recipe.findMany({
-    where: { sucursalId: user.sucursalId, archivedAt: null, ...(isMenuItem !== undefined && { isMenuItem }) },
+    where: { organizationId: user.organizationId, archivedAt: null, ...(isMenuItem !== undefined && { isMenuItem }) },
     orderBy: { name: "asc" },
     include: {
       items: { orderBy: { sortOrder: "asc" }, include: { product: true, subRecipe: true } },
     },
   });
 
-  const graph = await loadOrgRecipeGraph(user.sucursalId);
+  const graph = await loadOrgRecipeGraph(user.organizationId, user.sucursalId);
   const memo = new Map<string, Decimal>();
 
   const rows: RecipeIngredientExportRow[] = [];

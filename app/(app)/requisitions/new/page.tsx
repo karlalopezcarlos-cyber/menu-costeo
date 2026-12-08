@@ -15,7 +15,7 @@ export default async function NewRequisicionPage() {
       select: { id: true, name: true, baseUnit: true },
     }),
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null, isMenuItem: false },
+      where: { organizationId: user.organizationId, archivedAt: null, isMenuItem: false },
       orderBy: { name: "asc" },
       select: { id: true, name: true, yieldUnit: true, yieldQty: true },
     }),
@@ -24,7 +24,7 @@ export default async function NewRequisicionPage() {
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),
-    loadOrgRecipeGraph(user.sucursalId),
+    loadOrgRecipeGraph(user.organizationId, user.sucursalId),
   ]);
 
   const [productCosts, productPrices, recipePrices] = await Promise.all([

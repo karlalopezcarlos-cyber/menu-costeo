@@ -18,7 +18,7 @@ export default async function RecipeExecutePage({
   const { qty } = await searchParams;
 
   const recipe = await prisma.recipe.findFirst({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
     include: {
       items: {
         orderBy: { sortOrder: "asc" },

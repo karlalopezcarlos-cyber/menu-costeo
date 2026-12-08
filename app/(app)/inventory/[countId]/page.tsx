@@ -79,11 +79,11 @@ export default async function InventoryCountPage({
       include: { category: true, presentations: true },
     }),
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null, isMenuItem: false },
+      where: { organizationId: user.organizationId, archivedAt: null, isMenuItem: false },
       orderBy: { name: "asc" },
       include: { category: true },
     }),
-    loadOrgRecipeGraph(user.sucursalId),
+    loadOrgRecipeGraph(user.organizationId, user.sucursalId),
   ]);
   const productCosts = await getSucursalProductCosts(
     user.sucursalId,

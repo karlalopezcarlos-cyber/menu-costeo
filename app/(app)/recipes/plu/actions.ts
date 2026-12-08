@@ -31,10 +31,9 @@ export type ImportPluState = {
  *
  * Dos decisiones que conviene tener a la vista:
  *
- * - Solo da de alta en la sucursal activa. El alta de una en una (createRecipe) si clona a las
- *   demas sucursales cuando se crea en la central, pero hacer eso con un archivo de cientos de
- *   platillos escribiria en sucursales que quien sube el archivo no esta viendo. Para tenerlos
- *   en otra sucursal, se entra a esa sucursal y se sube el mismo archivo.
+ * - Da de alta en el negocio entero, porque una receta es del negocio. Subir el mismo archivo
+ *   desde otra sucursal ya no crea nada: encuentra los platillos que ya existen y, si se marca
+ *   la casilla, nada mas les actualiza el precio.
  *
  * - Un nombre que ya existe no se pisa por omision. Se reporta y se deja igual, salvo que se
  *   marque la casilla: un archivo del punto de venta trae precios viejos con frecuencia, y
@@ -96,10 +95,10 @@ export async function importPlu(
     }
 
     // --- Separar altas de las que ya existen ---
-    // Incluye las archivadas a proposito: el nombre es unico por sucursal aunque este archivada,
+    // Incluye las archivadas a proposito: el nombre es unico por negocio aunque este archivada,
     // asi que dar de alta encima reventaria la carga entera con un error de base de datos.
     const existentes = await prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId },
+      where: { organizationId: user.organizationId },
       select: { id: true, name: true },
     });
     const existentePorNombre = new Map(existentes.map((r) => [r.name.toUpperCase(), r]));
@@ -148,7 +147,7 @@ export async function importPlu(
 
       // La bitacora de cada receta se llena aparte porque createMany no devuelve los ids.
       const creadas = await prisma.recipe.findMany({
-        where: { sucursalId: user.sucursalId, name: { in: porCrear.map((r) => r.name) } },
+        where: { organizationId: user.organizationId, name: { in: porCrear.map((r) => r.name) } },
         select: { id: true },
       });
       await prisma.recipeActivity.createMany({

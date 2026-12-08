@@ -27,7 +27,7 @@ export default async function CosteadorDetailPage({
   if (!propuesta) notFound();
 
   const [costeo, productos, subrecetas, categorias] = await Promise.all([
-    costearPropuesta(user.sucursalId, {
+    costearPropuesta(user.organizationId, user.sucursalId, {
       yieldQty: new Decimal(propuesta.yieldQty),
       sellingPrice: propuesta.sellingPrice === null ? null : new Decimal(propuesta.sellingPrice),
       items: propuesta.items,
@@ -38,7 +38,7 @@ export default async function CosteadorDetailPage({
       select: { id: true, name: true, baseUnit: true },
     }),
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null, isMenuItem: false },
+      where: { organizationId: user.organizationId, archivedAt: null, isMenuItem: false },
       orderBy: { name: "asc" },
       select: { id: true, name: true, yieldUnit: true },
     }),

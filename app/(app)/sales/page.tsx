@@ -49,7 +49,7 @@ export default async function SalesPage({
 
   const [recipes, sales, tickets, ediciones] = await Promise.all([
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, isMenuItem: true, archivedAt: null },
+      where: { organizationId: user.organizationId, isMenuItem: true, archivedAt: null },
       orderBy: { name: "asc" },
       select: { id: true, name: true, sellingPrice: true },
     }),

@@ -31,7 +31,7 @@ export default async function MenuEngineeringPage({
   const ivaMode: IvaMode = params.iva === "sin" ? "sin" : "con";
 
   const [rows, salesIvaRate] = await Promise.all([
-    computeMenuEngineeringReport(user.sucursalId, fromDate, toDate, ivaMode),
+    computeMenuEngineeringReport(user.organizationId, user.sucursalId, fromDate, toDate, ivaMode),
     loadSalesIvaRate(user.sucursalId),
   ]);
   // Los mismos umbrales con los que se clasifico, para que la matriz dibuje sus rayas justo

@@ -64,9 +64,9 @@ export async function createWasteEntries(
       }),
       getSucursalProductCosts(user.sucursalId, productIds),
       prisma.recipe.findMany({
-        where: { id: { in: subRecipeIds }, sucursalId: user.sucursalId, archivedAt: null },
+        where: { id: { in: subRecipeIds }, organizationId: user.organizationId, archivedAt: null },
       }),
-      subRecipeIds.length > 0 ? loadOrgRecipeGraph(user.sucursalId) : Promise.resolve(null),
+      subRecipeIds.length > 0 ? loadOrgRecipeGraph(user.organizationId, user.sucursalId) : Promise.resolve(null),
     ]);
     const productById = new Map(products.map((p) => [p.id, p]));
     const subRecipeById = new Map(subRecipes.map((r) => [r.id, r]));

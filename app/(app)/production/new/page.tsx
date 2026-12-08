@@ -10,11 +10,11 @@ export default async function NewProductionPage() {
 
   const [subRecipes, graph] = await Promise.all([
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null, isMenuItem: false },
+      where: { organizationId: user.organizationId, archivedAt: null, isMenuItem: false },
       orderBy: { name: "asc" },
       select: { id: true, name: true, yieldUnit: true },
     }),
-    loadOrgRecipeGraph(user.sucursalId),
+    loadOrgRecipeGraph(user.organizationId, user.sucursalId),
   ]);
 
   const memo = new Map<string, Decimal>();

@@ -37,7 +37,7 @@ export async function GET(request: Request) {
         select: { name: true },
       }),
       prisma.recipe.findFirst({
-        where: { id: filters.articuloId, sucursalId: user.sucursalId },
+        where: { id: filters.articuloId, organizationId: user.organizationId },
         select: { name: true },
       }),
     ]);

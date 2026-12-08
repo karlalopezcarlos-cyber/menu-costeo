@@ -14,7 +14,7 @@ export default async function RecipeActivityPage({
   const user = await requireSucursalContext();
 
   const recipe = await prisma.recipe.findFirst({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
     select: { id: true, name: true },
   });
   if (!recipe) notFound();

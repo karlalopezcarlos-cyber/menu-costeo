@@ -43,7 +43,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ rec
   const { recipeId } = await params;
 
   const recipe = await prisma.recipe.findFirst({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
     include: {
       items: {
         orderBy: { sortOrder: "asc" },
@@ -56,7 +56,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ rec
     return new NextResponse("Receta no encontrada", { status: 404 });
   }
 
-  const graph = await loadOrgRecipeGraph(user.sucursalId);
+  const graph = await loadOrgRecipeGraph(user.organizationId, user.sucursalId);
   const memo = new Map<string, Decimal>();
 
   let totalCost: Decimal | null = null;

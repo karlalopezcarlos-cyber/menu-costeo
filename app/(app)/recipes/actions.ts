@@ -21,73 +21,23 @@ function parseUnit(value: FormDataEntryValue | null): UnitValue {
 const ALLOWED_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_PHOTO_SIZE = 4 * 1024 * 1024;
 
-/**
- * Cuando una receta se crea desde la sucursal central, se clona (receta + ingredientes que ya
- * tenga en ese momento) hacia cada una de las demas sucursales activas de la organizacion, dejando
- * `sourceRecipeId` como rastro de origen. A partir de ahi cada copia es independiente: editarla no
- * afecta al original ni a las demas copias (ver decision de diseno en el plan de Sucursales). Si
- * una sucursal ya tiene una receta con ese nombre, simplemente se omite esa copia en vez de fallar
- * la creacion completa (que ya se confirmo exitosa en la sucursal de origen).
- */
-async function cloneRecipeToOtherSucursales(
-  sourceRecipeId: string,
-  organizationId: string,
-  createdInSucursalId: string,
+function assertUnidadCompatible(
+  unit: UnitValue,
+  unidadDestino: UnitValue,
+  nombre: string,
+  queEs: "producto" | "subreceta",
 ) {
-  const central = await prisma.sucursal.findFirst({
-    where: { organizationId, isCentral: true },
-    select: { id: true },
-  });
-  if (!central || central.id !== createdInSucursalId) return;
+  if (UNIT_META[unit].type === UNIT_META[unidadDestino].type) return;
 
-  const [source, otherSucursales] = await Promise.all([
-    prisma.recipe.findUnique({
-      where: { id: sourceRecipeId },
-      include: { items: true },
-    }),
-    prisma.sucursal.findMany({
-      where: { organizationId, isActive: true, id: { not: central.id } },
-      select: { id: true },
-    }),
-  ]);
-  if (!source || otherSucursales.length === 0) return;
+  const compatibles = UNITS.filter(
+    (u) => UNIT_META[u].type === UNIT_META[unidadDestino].type,
+  ).map((u) => UNIT_LABELS[u]);
 
-  for (const target of otherSucursales) {
-    try {
-      await prisma.recipe.create({
-        data: {
-          organizationId,
-          sucursalId: target.id,
-          sourceRecipeId: source.id,
-          name: source.name,
-          categoryId: source.categoryId,
-          yieldQty: source.yieldQty.toString(),
-          yieldUnit: source.yieldUnit,
-          isMenuItem: source.isMenuItem,
-          isPortion: source.isPortion,
-          sellingPrice: source.sellingPrice?.toString() ?? null,
-          instructions: source.instructions,
-          // Solo se clonan ingredientes de tipo producto (compartido a nivel organizacion). Los de
-          // tipo subreceta se omiten: la subreceta referenciada pertenece a la sucursal de origen,
-          // y no hay una copia equivalente en la sucursal destino a la cual apuntar sin arriesgar
-          // una referencia cruzada entre sucursales.
-          items: {
-            create: source.items
-              .filter((item) => item.productId)
-              .map((item) => ({
-                productId: item.productId,
-                quantity: item.quantity.toString(),
-                unit: item.unit,
-                sortOrder: item.sortOrder,
-              })),
-          },
-        },
-      });
-    } catch (error) {
-      // Colision de nombre u otro conflicto en esa sucursal: se omite esa copia sin abortar las demas.
-      console.error(`No se pudo clonar la receta "${source.name}" a la sucursal ${target.id}:`, error);
-    }
-  }
+  throw new Error(
+    `No se puede agregar "${nombre}" en ${UNIT_LABELS[unit]}: ${
+      queEs === "producto" ? "ese producto se mide en" : "esa subreceta rinde en"
+    } ${UNIT_LABELS[unidadDestino]}. Captura la cantidad en ${compatibles.join(" o ")}.`,
+  );
 }
 
 export async function createRecipe(
@@ -110,7 +60,7 @@ export async function createRecipe(
     if (yieldQty.lte(0)) throw new Error("El rendimiento debe ser mayor a cero.");
 
     const duplicate = await prisma.recipe.findFirst({
-      where: { sucursalId: user.sucursalId, name: { equals: name, mode: "insensitive" } },
+      where: { organizationId: user.organizationId, name: { equals: name, mode: "insensitive" } },
     });
     if (duplicate) {
       throw new Error(
@@ -150,8 +100,6 @@ export async function createRecipe(
       createdByUserId: user.id,
     });
 
-    await cloneRecipeToOtherSucursales(recipe.id, user.organizationId, user.sucursalId);
-
     recipeId = recipe.id;
   } catch (error) {
     return { error: error instanceof Error ? error.message : "No se pudo crear la receta." };
@@ -159,91 +107,6 @@ export async function createRecipe(
 
   revalidatePath("/recipes");
   redirect(`/recipes/${recipeId}`);
-}
-
-/**
- * El clonado automatico (ver cloneRecipeToOtherSucursales) ocurre al crear la receta, antes de que
- * existan ingredientes que copiar, asi que las copias siempre nacen vacias. Esta accion es el
- * "boton de captura" manual: trae los ingredientes de tipo producto que la receta principal tenga
- * EN ESE MOMENTO. Solo se permite mientras la copia siga sin ingredientes (evita pisar ediciones
- * ya hechas en esta sucursal); no vuelve a sincronizar despues.
- */
-export async function copyIngredientsFromSource(recipeId: string): Promise<{ error?: string }> {
-  try {
-    const user = await requireSucursalContext();
-
-    const recipe = await prisma.recipe.findFirst({
-      where: { id: recipeId, sucursalId: user.sucursalId },
-      include: { _count: { select: { items: true } } },
-    });
-    if (!recipe) throw new Error("Receta no encontrada.");
-    if (!recipe.sourceRecipeId) throw new Error("Esta receta no proviene de un clonado.");
-    if (recipe._count.items > 0) {
-      throw new Error("Esta receta ya tiene ingredientes capturados.");
-    }
-
-    const source = await prisma.recipe.findUnique({
-      where: { id: recipe.sourceRecipeId },
-      include: { items: true },
-    });
-    if (!source) throw new Error("La receta de la sucursal principal ya no existe.");
-
-    const productItems = source.items.filter((item) => item.productId);
-    if (productItems.length === 0) {
-      throw new Error("La receta de la sucursal principal todavia no tiene ingredientes de producto capturados.");
-    }
-
-    await prisma.recipeItem.createMany({
-      data: productItems.map((item) => ({
-        recipeId: recipe.id,
-        productId: item.productId,
-        quantity: item.quantity,
-        unit: item.unit,
-        sortOrder: item.sortOrder,
-      })),
-    });
-
-    await logRecipeActivity({
-      organizationId: user.organizationId,
-      sucursalId: user.sucursalId,
-      recipeId: recipe.id,
-      type: "UPDATED",
-      message: `Ingredientes copiados desde la sucursal principal (${productItems.length} producto${productItems.length === 1 ? "" : "s"})`,
-      createdByUserId: user.id,
-    });
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : "No se pudieron copiar los ingredientes." };
-  }
-
-  revalidatePath(`/recipes/${recipeId}`);
-  return {};
-}
-
-/**
- * Rechaza capturar un ingrediente en una unidad que no se puede convertir a la del destino.
- *
- * Sin esto, agregar una subreceta que rinde en litros capturando "0.015 PZA" se guardaba sin
- * chistar, y el error aparecia despues: la receta no costeaba y la pantalla de Recetas se caia
- * entera al intentar convertir. El mejor momento para atrapar eso es cuando se captura, que es
- * cuando la persona todavia sabe que quiso decir.
- */
-function assertUnidadCompatible(
-  unit: UnitValue,
-  unidadDestino: UnitValue,
-  nombre: string,
-  queEs: "producto" | "subreceta",
-) {
-  if (UNIT_META[unit].type === UNIT_META[unidadDestino].type) return;
-
-  const compatibles = UNITS.filter(
-    (u) => UNIT_META[u].type === UNIT_META[unidadDestino].type,
-  ).map((u) => UNIT_LABELS[u]);
-
-  throw new Error(
-    `No se puede agregar "${nombre}" en ${UNIT_LABELS[unit]}: ${
-      queEs === "producto" ? "ese producto se mide en" : "esa subreceta rinde en"
-    } ${UNIT_LABELS[unidadDestino]}. Captura la cantidad en ${compatibles.join(" o ")}.`,
-  );
 }
 
 export async function addRecipeItem(
@@ -261,7 +124,7 @@ export async function addRecipeItem(
     if (quantity.lte(0)) throw new Error("La cantidad debe ser mayor a cero.");
 
     const recipe = await prisma.recipe.findFirst({
-      where: { id: recipeId, sucursalId: user.sucursalId },
+      where: { id: recipeId, organizationId: user.organizationId },
     });
     if (!recipe) throw new Error("Receta no encontrada.");
 
@@ -303,13 +166,13 @@ export async function addRecipeItem(
     } else if (componentType === "subrecipe") {
       const subRecipeId = String(formData.get("subRecipeId") ?? "");
       const subRecipe = await prisma.recipe.findFirst({
-        where: { id: subRecipeId, sucursalId: user.sucursalId },
+        where: { id: subRecipeId, organizationId: user.organizationId },
       });
       if (!subRecipe) throw new Error("Subreceta no encontrada.");
 
       assertUnidadCompatible(unit, subRecipe.yieldUnit as UnitValue, subRecipe.name, "subreceta");
 
-      const graph = await loadOrgRecipeGraph(user.sucursalId);
+      const graph = await loadOrgRecipeGraph(user.organizationId, user.sucursalId);
       if (wouldCreateCycle(recipe.id, subRecipe.id, graph)) {
         throw new Error(
           `No se puede agregar "${subRecipe.name}": crearia una referencia circular de subrecetas.`,
@@ -356,7 +219,7 @@ export async function removeRecipeItem(recipeId: string, itemId: string) {
   const user = await requireSucursalContext();
 
   const recipe = await prisma.recipe.findFirst({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
   });
   if (!recipe) throw new Error("Receta no encontrada.");
 
@@ -407,7 +270,7 @@ export async function updateRecipeDetails(
     if (yieldQty.lte(0)) throw new Error("El rendimiento debe ser mayor a cero.");
 
     const recipe = await prisma.recipe.findFirst({
-      where: { id: recipeId, sucursalId: user.sucursalId },
+      where: { id: recipeId, organizationId: user.organizationId },
       include: { category: { select: { name: true } } },
     });
     if (!recipe) throw new Error("Receta no encontrada.");
@@ -424,7 +287,7 @@ export async function updateRecipeDetails(
 
     const duplicate = await prisma.recipe.findFirst({
       where: {
-        sucursalId: user.sucursalId,
+        organizationId: user.organizationId,
         name: { equals: name, mode: "insensitive" },
         id: { not: recipeId },
       },
@@ -517,7 +380,7 @@ export async function updateRecipeType(recipeId: string, isMenuItem: boolean): P
   const user = await requireSucursalContext();
 
   const recipe = await prisma.recipe.findFirst({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
   });
   if (!recipe) throw new Error("Receta no encontrada.");
 
@@ -544,7 +407,7 @@ export async function updateRecipeInstructions(recipeId: string, formData: FormD
   const instructions = String(formData.get("instructions") ?? "").trim();
 
   await prisma.recipe.update({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
     data: { instructions: instructions || null },
   });
 
@@ -557,7 +420,7 @@ export async function updateRecipeStoreDescription(recipeId: string, formData: F
   const storeDescription = String(formData.get("storeDescription") ?? "").trim();
 
   await prisma.recipe.update({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
     data: { storeDescription: storeDescription || null },
   });
 
@@ -568,7 +431,7 @@ export async function archiveRecipe(recipeId: string) {
   const user = await requireSucursalContext();
 
   await prisma.recipe.update({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
     data: { archivedAt: new Date() },
   });
 
@@ -589,7 +452,7 @@ export async function restoreRecipe(recipeId: string) {
   const user = await requireSucursalContext();
 
   await prisma.recipe.update({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
     data: { archivedAt: null },
   });
 
@@ -614,7 +477,7 @@ export async function updateRecipePhoto(
     const user = await requireSucursalContext();
 
     const recipe = await prisma.recipe.findFirst({
-      where: { id: recipeId, sucursalId: user.sucursalId },
+      where: { id: recipeId, organizationId: user.organizationId },
     });
     if (!recipe) throw new Error("Receta no encontrada.");
 
@@ -648,7 +511,7 @@ export async function removeRecipePhoto(recipeId: string) {
   const user = await requireSucursalContext();
 
   await prisma.recipe.update({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
     data: { photo: null, photoMimeType: null },
   });
 

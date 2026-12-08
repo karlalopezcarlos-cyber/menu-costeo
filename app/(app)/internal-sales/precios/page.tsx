@@ -28,7 +28,7 @@ export default async function PreciosTraspasoPage() {
     }),
     prisma.recipe.findMany({
       where: {
-        sucursalId: user.sucursalId,
+        organizationId: user.organizationId,
         archivedAt: null,
         isMenuItem: false,
         isPortion: false,
@@ -58,7 +58,7 @@ export default async function PreciosTraspasoPage() {
 
   // El costo unitario de una subreceta es su costo total entre su rendimiento, igual que lo
   // calcula la requisicion al congelarlo.
-  const graph = subrecetas.length > 0 ? await loadOrgRecipeGraph(user.sucursalId) : null;
+  const graph = subrecetas.length > 0 ? await loadOrgRecipeGraph(user.organizationId, user.sucursalId) : null;
   const memo = new Map<string, Decimal>();
 
   const filasProductos: PrecioRow[] = productos.map((p) => {

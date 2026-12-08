@@ -7,7 +7,7 @@ export async function GET() {
   const user = await requireSucursalContext();
 
   const recipes = await prisma.recipe.findMany({
-    where: { sucursalId: user.sucursalId, isMenuItem: true, archivedAt: null },
+    where: { organizationId: user.organizationId, isMenuItem: true, archivedAt: null },
     orderBy: { name: "asc" },
     select: { name: true, sellingPrice: true },
   });

@@ -32,7 +32,7 @@ export async function runPlanning(
 
     const recipeIds = [...new Set(rows.map((r) => r.recipeId))];
     const recipes = await prisma.recipe.findMany({
-      where: { id: { in: recipeIds }, sucursalId: user.sucursalId, isMenuItem: true, archivedAt: null },
+      where: { id: { in: recipeIds }, organizationId: user.organizationId, isMenuItem: true, archivedAt: null },
     });
     const recipeById = new Map(recipes.map((r) => [r.id, r]));
 
@@ -45,7 +45,7 @@ export async function runPlanning(
     });
 
     const [graph, stock] = await Promise.all([
-      loadOrgRecipeGraph(user.sucursalId),
+      loadOrgRecipeGraph(user.organizationId, user.sucursalId),
       getTheoreticalStock(user.organizationId, user.sucursalId),
     ]);
 
@@ -167,7 +167,7 @@ export async function getLatestPlanningRunView(): Promise<PlanningRunView | null
 
   // El costo se calcula vigente al momento de VER la lista (no se congela al calcular), igual que
   // el resto de la app muestra costeo en vivo fuera de los registros ya transaccionados.
-  const graph = await loadOrgRecipeGraph(user.sucursalId);
+  const graph = await loadOrgRecipeGraph(user.organizationId, user.sucursalId);
   const costMemo = new Map<string, Decimal>();
   const subRecipeCosts = new Map<string, Decimal>();
   for (const item of run.items) {

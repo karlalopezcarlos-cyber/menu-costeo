@@ -14,7 +14,7 @@ export default async function SalesAliasesPage() {
       include: { recipe: { select: { id: true, name: true, archivedAt: true } } },
     }),
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null, isMenuItem: true },
+      where: { organizationId: user.organizationId, archivedAt: null, isMenuItem: true },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),

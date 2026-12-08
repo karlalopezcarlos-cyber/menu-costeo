@@ -111,7 +111,7 @@ export async function setClaveProdServ(
     await prisma.product.update({ where: { id }, data: { claveProdServ: clave } });
   } else {
     const existe = await prisma.recipe.findFirst({
-      where: { id, sucursalId: user.sucursalId, archivedAt: null },
+      where: { id, organizationId: user.organizationId, archivedAt: null },
       select: { id: true },
     });
     if (!existe) return { error: "Subreceta no encontrada en esta sucursal." };

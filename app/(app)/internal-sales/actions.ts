@@ -69,7 +69,7 @@ export async function setInternalPrice(
     // La subreceta tiene que ser de ESTA sucursal: el precio es el de quien vende, y cada
     // sucursal tiene su propia copia de cada subreceta.
     const existe = await prisma.recipe.findFirst({
-      where: { id, sucursalId: user.sucursalId, archivedAt: null },
+      where: { id, organizationId: user.organizationId, archivedAt: null },
       select: { id: true },
     });
     if (!existe) return { error: "Subreceta no encontrada en esta sucursal." };

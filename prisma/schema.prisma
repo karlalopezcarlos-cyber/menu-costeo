@@ -818,12 +818,17 @@ model Recipe {
   id               String          @id @default(cuid())
   organizationId   String
   organization     Organization    @relation(fields: [organizationId], references: [id])
+  /// En que sucursal se capturo. Es RASTRO, no alcance: una receta es del negocio entero y se
+  /// ve igual desde cualquier sucursal. Lo que si cambia de una a otra es su costo, porque los
+  /// ingredientes se valuan con las compras de cada sucursal (ver getSucursalProductCosts).
+  ///
+  /// Hasta diciembre de 2026 esto era el alcance: al crear una receta en la central se clonaba
+  /// vacia a cada sucursal, y la de enfrente veia 542 recetas sin un solo ingrediente. Las
+  /// copias se fusionaron y el clonado se quito.
   sucursalId       String
   sucursal         Sucursal        @relation(fields: [sucursalId], references: [id])
-  /// Cuando esta receta se creo por clonado automatico desde la receta de la sucursal principal
-  /// (ver createRecipe), apunta a esa receta original. Puramente informativo/de rastro: nunca se
-  /// usa para recalcular ni resincronizar; una vez clonada, cada copia es independiente y editable
-  /// sin afectar al original ni a las demas copias.
+  /// Historico: apuntaba a la receta de la central de la que esta era copia. Ya no se escribe
+  /// -no hay copias- y se queda nada mas para no perder el rastro de las que hubo.
   sourceRecipeId   String?
   sourceRecipe     Recipe?         @relation("RecipeSource", fields: [sourceRecipeId], references: [id], onDelete: SetNull)
   copies           Recipe[]        @relation("RecipeSource")
@@ -877,7 +882,7 @@ model Recipe {
   costeadorItems            CosteadorItem[]            @relation("CosteadorItemSubRecipe")
   costeadorOrigen           Costeador[]                @relation("CosteadorTransferida")
 
-  @@unique([sucursalId, name])
+  @@unique([organizationId, name])
   @@index([organizationId])
   @@index([sucursalId])
   @@map("recipes")

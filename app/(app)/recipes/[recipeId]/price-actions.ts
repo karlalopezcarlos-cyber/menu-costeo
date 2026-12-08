@@ -21,7 +21,7 @@ export async function updateRecipeSellingPrice(
   }
 
   const recipe = await prisma.recipe.findFirst({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
     select: { id: true },
   });
   if (!recipe) return { error: "Receta no encontrada." };

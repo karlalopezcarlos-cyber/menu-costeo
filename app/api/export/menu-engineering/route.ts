@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
   const toDate = toParam ? new Date(`${toParam}T00:00:00Z`) : defaultTo;
   const ivaMode: IvaMode = request.nextUrl.searchParams.get("iva") === "sin" ? "sin" : "con";
 
-  const rows = await computeMenuEngineeringReport(user.sucursalId, fromDate, toDate, ivaMode);
+  const rows = await computeMenuEngineeringReport(user.organizationId, user.sucursalId, fromDate, toDate, ivaMode);
   const buffer = await buildMenuEngineeringWorkbook(rows, fromDate, toDate, ivaMode);
 
   const fileLabel = `${fromDate.toISOString().slice(0, 10)}_${toDate.toISOString().slice(0, 10)}`;

@@ -92,11 +92,15 @@ function costoUnitarioDe(
 /**
  * Costea una propuesta completa.
  *
- * Los ingredientes apuntan al catalogo real, asi que el costo sale de los precios vigentes de
- * la sucursal: una propuesta guardada hace tres meses se recostea sola al abrirla. Eso es lo
+ * La receta es del negocio y el costo es de la sucursal: los ingredientes apuntan al catalogo
+ * de la empresa, pero se valuan con los precios vigentes de ESTA sucursal, que son sus compras.
+ * Por eso la misma propuesta puede costar distinto en dos sucursales.
+ *
+ * El costo sale de los precios vigentes de la sucursal: una propuesta guardada hace tres meses se recostea sola al abrirla. Eso es lo
  * que se quiere -saber si el coctel sigue siendo rentable hoy- y por eso no se congela nada.
  */
 export async function costearPropuesta(
+  organizationId: string,
   sucursalId: string,
   propuesta: {
     yieldQty: Decimal;
@@ -112,7 +116,7 @@ export async function costearPropuesta(
   // costearse), pero sus costos de producto solo cubren los que ya aparecen en alguna receta.
   // Un ingrediente que se estrena en esta propuesta no estaria ahi, asi que se consultan aparte.
   const [graph, costosDeProducto] = await Promise.all([
-    loadOrgRecipeGraph(sucursalId),
+    loadOrgRecipeGraph(organizationId, sucursalId),
     productIds.length > 0 ? getSucursalProductCosts(sucursalId, productIds) : new Map(),
   ]);
 

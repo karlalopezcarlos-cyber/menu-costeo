@@ -25,7 +25,7 @@ export async function GET() {
       include: { category: { select: { name: true } }, presentations: true },
     }),
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null, isMenuItem: false },
+      where: { organizationId: user.organizationId, archivedAt: null, isMenuItem: false },
       orderBy: { name: "asc" },
       include: { category: { select: { name: true } } },
     }),

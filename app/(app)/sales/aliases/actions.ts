@@ -32,7 +32,7 @@ export async function updateAliasRecipe(aliasId: string, recipeId: string, mover
 
   if (!recipeId) throw new Error("Elige el platillo al que se vincula.");
   const recipe = await prisma.recipe.findFirst({
-    where: { id: recipeId, sucursalId: user.sucursalId, archivedAt: null },
+    where: { id: recipeId, organizationId: user.organizationId, archivedAt: null },
     select: { id: true },
   });
   if (!recipe) throw new Error("Platillo no encontrado.");

@@ -19,10 +19,10 @@ export default async function RecipesPage({
   const showArchived = view === "archived";
 
   const [graph, recipes] = await Promise.all([
-    loadOrgRecipeGraph(user.sucursalId),
+    loadOrgRecipeGraph(user.organizationId, user.sucursalId),
     prisma.recipe.findMany({
       where: {
-        sucursalId: user.sucursalId,
+        organizationId: user.organizationId,
         archivedAt: showArchived ? { not: null } : null,
         ...(isMenuItem !== undefined && { isMenuItem }),
       },

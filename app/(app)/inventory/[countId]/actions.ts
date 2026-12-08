@@ -62,11 +62,11 @@ async function persistInventoryCount(
       : Promise.resolve([]),
     subRecipeIds.length
       ? prisma.recipe.findMany({
-          where: { sucursalId, archivedAt: null, isMenuItem: false, id: { in: subRecipeIds } },
+          where: { organizationId, archivedAt: null, isMenuItem: false, id: { in: subRecipeIds } },
         })
       : Promise.resolve([]),
     // El grafo de recetas solo hace falta para costear subrecetas.
-    subRecipeIds.length ? loadOrgRecipeGraph(sucursalId) : Promise.resolve(null),
+    subRecipeIds.length ? loadOrgRecipeGraph(organizationId, sucursalId) : Promise.resolve(null),
     prisma.inventoryCountItem.findMany({
       where: {
         inventoryCountId: count.id,
@@ -337,7 +337,7 @@ export async function importInventoryCount(
         select: { id: true, name: true },
       }),
       prisma.recipe.findMany({
-        where: { sucursalId: user.sucursalId, archivedAt: null, isMenuItem: false },
+        where: { organizationId: user.organizationId, archivedAt: null, isMenuItem: false },
         select: { id: true, name: true },
       }),
     ]);
@@ -424,7 +424,7 @@ export async function recalcInventoryCountCosts(countId: string): Promise<Recalc
           })
         : Promise.resolve([]),
       getSucursalProductCosts(user.sucursalId, productIds),
-      traeSubrecetas ? loadOrgRecipeGraph(user.sucursalId) : Promise.resolve(null),
+      traeSubrecetas ? loadOrgRecipeGraph(user.organizationId, user.sucursalId) : Promise.resolve(null),
     ]);
     const productoPorId = new Map(productos.map((p) => [p.id, p]));
     const memo = new Map<string, Decimal>();

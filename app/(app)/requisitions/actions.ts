@@ -7,7 +7,6 @@ import { prisma } from "@/lib/prisma";
 import { veTodasLasSucursales } from "@/lib/permissions";
 import { requireSucursalContext } from "@/lib/tenant";
 import { getSucursalProductCosts, loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
-import { resolveDestRecipeIds } from "@/lib/requisitions/subrecipe-match";
 import {
   getInternalProductPrices,
   getInternalRecipePrices,
@@ -75,7 +74,6 @@ export async function createRequisicion(
       productCosts,
       subRecipes,
       graph,
-      destRecipeIdByOrigin,
       productPrices,
       recipePrices,
     ] = await Promise.all([
@@ -84,10 +82,9 @@ export async function createRequisicion(
       }),
       getSucursalProductCosts(user.sucursalId, productIds),
       prisma.recipe.findMany({
-        where: { id: { in: subRecipeIds }, sucursalId: user.sucursalId, archivedAt: null },
+        where: { id: { in: subRecipeIds }, organizationId: user.organizationId, archivedAt: null },
       }),
-      subRecipeIds.length > 0 ? loadOrgRecipeGraph(user.sucursalId) : Promise.resolve(null),
-      resolveDestRecipeIds(subRecipeIds, toSucursalId),
+      subRecipeIds.length > 0 ? loadOrgRecipeGraph(user.organizationId, user.sucursalId) : Promise.resolve(null),
       // El precio es el de quien envia, y se congela aqui: cambiarlo despues no mueve este
       // traspaso, igual que pasa con el costo.
       getInternalProductPrices(user.sucursalId, productIds),
@@ -141,12 +138,9 @@ export async function createRequisicion(
         }
       }
 
-      const destSubRecipeId = destRecipeIdByOrigin.get(subRecipe.id);
-      if (!destSubRecipeId) {
-        throw new Error(
-          `La sucursal destino no tiene una subreceta equivalente a "${subRecipe.name}". Creala ahi primero (o creala desde la sucursal principal para que se clone automaticamente).`,
-        );
-      }
+      // La receta es del negocio, asi que la que sale y la que llega son la misma. La columna
+      // se queda por los traspasos viejos, de cuando cada sucursal tenia su propia copia.
+      const destSubRecipeId = subRecipe.id;
 
       const precio = recipePrices.get(subRecipe.id) ?? null;
 

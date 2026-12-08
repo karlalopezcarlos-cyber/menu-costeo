@@ -46,7 +46,7 @@ export async function GET(request: Request) {
   );
 
   const recipes = await prisma.recipe.findMany({
-    where: { sucursalId: user.sucursalId, archivedAt: null, ...(isMenuItem !== undefined && { isMenuItem }) },
+    where: { organizationId: user.organizationId, archivedAt: null, ...(isMenuItem !== undefined && { isMenuItem }) },
     orderBy: { name: "asc" },
     include: {
       items: {
@@ -57,7 +57,7 @@ export async function GET(request: Request) {
     },
   });
 
-  const graph = await loadOrgRecipeGraph(user.sucursalId);
+  const graph = await loadOrgRecipeGraph(user.organizationId, user.sucursalId);
   const memo = new Map<string, Decimal>();
 
   const recipesData: RecipePdfData[] = recipes.map((recipe) => {

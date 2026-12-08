@@ -37,7 +37,7 @@ export async function linkRowToExistingRecipe(batchId: string, rowId: string, fo
 
   const row = await getRow(batchId, rowId, user.sucursalId);
   const recipe = await prisma.recipe.findFirst({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
   });
   if (!recipe) throw new Error("Receta no encontrada.");
 

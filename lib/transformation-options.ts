@@ -31,7 +31,7 @@ export async function loadTransformationProducts(
   // El costo de los agregados se saca de las recetas, no se captura a mano: si sube la bolsa,
   // la siguiente transformacion ya lo trae.
   const necesitaGrafo = products.some((p) => p.extrasRecipeId);
-  const graph = necesitaGrafo ? await loadOrgRecipeGraph(sucursalId) : null;
+  const graph = necesitaGrafo ? await loadOrgRecipeGraph(organizationId, sucursalId) : null;
 
   function extraCost(recipeId: string | null): Decimal {
     if (!recipeId || !graph) return new Decimal(0);

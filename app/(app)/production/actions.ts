@@ -37,11 +37,11 @@ export async function createProductionEntries(
 
     const subRecipeIds = [...new Set(rows.map((r) => r.subRecipeId))];
     const subRecipes = await prisma.recipe.findMany({
-      where: { id: { in: subRecipeIds }, sucursalId: user.sucursalId, isMenuItem: false },
+      where: { id: { in: subRecipeIds }, organizationId: user.organizationId, isMenuItem: false },
     });
     const subRecipeById = new Map(subRecipes.map((r) => [r.id, r]));
 
-    const graph = await loadOrgRecipeGraph(user.sucursalId);
+    const graph = await loadOrgRecipeGraph(user.organizationId, user.sucursalId);
     const costMemo = new Map<string, Decimal>();
 
     const productionDate = new Date(productionDateRaw);

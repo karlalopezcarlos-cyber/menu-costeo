@@ -801,7 +801,7 @@ export async function computeIncomeStatement(
         subRecipe: { include: { category: true } },
       },
     }),
-    loadOrgRecipeGraph(sucursalId),
+    loadOrgRecipeGraph(organizationId, sucursalId),
   ]);
 
   // El precio de venta capturado es el de la carta y trae IVA. En la vista sin IVA se le quita

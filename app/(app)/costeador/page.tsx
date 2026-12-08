@@ -29,7 +29,7 @@ export default async function CosteadorPage() {
   const filas = await Promise.all(
     propuestas.map(async (p) => ({
       propuesta: p,
-      costeo: await costearPropuesta(user.sucursalId, {
+      costeo: await costearPropuesta(user.organizationId, user.sucursalId, {
         yieldQty: new Decimal(p.yieldQty),
         sellingPrice: p.sellingPrice === null ? null : new Decimal(p.sellingPrice),
         items: p.items,

@@ -10,7 +10,6 @@ import EditRecipeDetailsForm from "./EditRecipeDetailsForm";
 import RecipePhotoForm from "./RecipePhotoForm";
 import PriceSimulator from "./PriceSimulator";
 import RecipeIngredientsTable, { type IngredientRow } from "./RecipeIngredientsTable";
-import CopyIngredientsButton from "./CopyIngredientsButton";
 import type { RecipeGraph } from "@/lib/costing";
 import Decimal from "decimal.js";
 import { formatMoney } from "@/lib/format";
@@ -54,7 +53,7 @@ export default async function RecipeDetailPage({
   const user = await requireSucursalContext();
 
   const recipe = await prisma.recipe.findFirst({
-    where: { id: recipeId, sucursalId: user.sucursalId },
+    where: { id: recipeId, organizationId: user.organizationId },
     include: {
       category: { select: { name: true } },
       items: {
@@ -65,7 +64,7 @@ export default async function RecipeDetailPage({
   });
   if (!recipe) notFound();
 
-  const graph = await loadOrgRecipeGraph(user.sucursalId);
+  const graph = await loadOrgRecipeGraph(user.organizationId, user.sucursalId);
   const memo = new Map<string, Decimal>();
 
   let totalCost;
@@ -128,7 +127,7 @@ export default async function RecipeDetailPage({
       select: { id: true, name: true, baseUnit: true },
     }),
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null },
+      where: { organizationId: user.organizationId, archivedAt: null },
       orderBy: { name: "asc" },
       select: { id: true, name: true, yieldUnit: true },
     }),
@@ -275,10 +274,6 @@ export default async function RecipeDetailPage({
           </>
         )}
       </div>
-
-      {recipe.sourceRecipeId && recipe.items.length === 0 && (
-        <CopyIngredientsButton recipeId={recipe.id} />
-      )}
 
       <RecipeIngredientsTable recipeId={recipe.id} rows={rows} />
 

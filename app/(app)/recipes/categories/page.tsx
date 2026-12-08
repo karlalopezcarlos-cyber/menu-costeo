@@ -8,7 +8,7 @@ export default async function RecipeCategoriesPage() {
 
   const [recipes, categories] = await Promise.all([
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null },
+      where: { organizationId: user.organizationId, archivedAt: null },
       orderBy: { name: "asc" },
       select: { id: true, name: true, categoryId: true, isMenuItem: true },
     }),

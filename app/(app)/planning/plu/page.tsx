@@ -9,7 +9,7 @@ export default async function PlanningByPluPage() {
 
   const [recipes, suppliers, latestRun, pendingStoreDemand] = await Promise.all([
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, isMenuItem: true, archivedAt: null },
+      where: { organizationId: user.organizationId, isMenuItem: true, archivedAt: null },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),

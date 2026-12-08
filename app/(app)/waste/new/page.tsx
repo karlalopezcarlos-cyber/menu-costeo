@@ -15,11 +15,11 @@ export default async function NewWastePage() {
       select: { id: true, name: true, baseUnit: true, yieldPercentage: true },
     }),
     prisma.recipe.findMany({
-      where: { sucursalId: user.sucursalId, archivedAt: null },
+      where: { organizationId: user.organizationId, archivedAt: null },
       orderBy: { name: "asc" },
       select: { id: true, name: true, yieldQty: true, yieldUnit: true, isMenuItem: true },
     }),
-    loadOrgRecipeGraph(user.sucursalId),
+    loadOrgRecipeGraph(user.organizationId, user.sucursalId),
   ]);
   const productCosts = await getSucursalProductCosts(
     user.sucursalId,
