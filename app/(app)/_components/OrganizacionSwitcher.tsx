@@ -1,6 +1,7 @@
 "use client";
 
 import { useTransition } from "react";
+import Girando from "./Girando";
 import { setActiveOrganizacion } from "../actions";
 
 /**
@@ -54,6 +55,12 @@ export default function OrganizacionSwitcher({
           </option>
         ))}
       </select>
+      {/* Aqui la rueda se queda girando hasta que carga la otra pantalla completa, que es lo
+          que de verdad tarda: cambiar de negocio recarga todo, no refresca el arbol. */}
+      <span className="flex w-4 justify-center text-neutral-400" role="status">
+        {pending && <Girando />}
+        <span className="sr-only">{pending ? "Cambiando de negocio" : ""}</span>
+      </span>
     </div>
   );
 }
