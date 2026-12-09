@@ -51,6 +51,7 @@ enum Panel {
   ACCOUNTS
   OTHER_INCOME
   CASH_FLOW
+  STOCK
 }
 
 /// Permisos finos que no son un panel completo. Un panel decide si la pantalla se ve; esto

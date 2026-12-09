@@ -1,0 +1,118 @@
+import Link from "next/link";
+import { prisma } from "@/lib/prisma";
+import { requireSucursalContext } from "@/lib/tenant";
+import { todayDateInputValue } from "@/lib/date-inputs";
+import { computeInventarioAlCorte } from "@/lib/kardex";
+import ExistenciasTable, { type FilaDeExistencia } from "./ExistenciasTable";
+
+/**
+ * Existencias: cuanto hay de cada cosa, hoy o a una fecha de corte.
+ *
+ * No hay motor nuevo. Es el mismo `computeInventarioAlCorte` que usan Kardex y Rotacion, en
+ * modo catalogo completo para que un articulo en cero tambien salga: la pregunta de esta
+ * pantalla es "cuanto tengo de X", y "no aparece en la lista" no contesta eso.
+ *
+ * La existencia es TEORICA: es lo que el sistema cree que hay, no lo que hay. Comparada contra
+ * un conteo real, la diferencia es la merma que nadie registro, y eso se mide en Auditoria.
+ */
+export default async function ExistenciasPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const user = await requireSucursalContext();
+  const raw = await searchParams;
+  const leer = (key: string) => {
+    const value = raw[key];
+    return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+  };
+
+  const hoy = todayDateInputValue();
+  const corte = leer("corte") || hoy;
+  const esHoy = corte === hoy;
+
+  const [inventario, productos] = await Promise.all([
+    computeInventarioAlCorte(user.organizationId, user.sucursalId, corte, {
+      catalogoCompleto: true,
+    }),
+    prisma.product.findMany({
+      where: { organizationId: user.organizationId, archivedAt: null },
+      select: { id: true, category: { select: { id: true, name: true } } },
+    }),
+  ]);
+
+  const categoriaDe = new Map(productos.map((p) => [p.id, p.category]));
+
+  const filas: FilaDeExistencia[] = inventario.rows.map((row) => {
+    const categoria = row.articuloTipo === "producto" ? (categoriaDe.get(row.articuloId) ?? null) : null;
+    return { ...row, categoryId: categoria?.id ?? null, categoryName: categoria?.name ?? null };
+  });
+
+  // Solo las categorias que de verdad tienen algo en la tabla: ofrecer un filtro que la deja
+  // vacia es ofrecer un callejon.
+  const presentes = new Map<string, string>();
+  for (const f of filas) if (f.categoryId && f.categoryName) presentes.set(f.categoryId, f.categoryName);
+  const categorias = [...presentes.entries()]
+    .map(([id, name]) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name, "es"));
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Existencias</h1>
+          <p className="mt-2 max-w-3xl text-sm text-neutral-500">
+            Cuanto hay de cada producto y subreceta. Es la existencia <b>teorica</b>: el ultimo
+            conteo fisico mas todo lo que entro y salio despues —compras, ventas, produccion,
+            transformaciones, mermas y traspasos—. Es lo que el sistema cree que hay; la
+            diferencia contra un conteo real se mide en Auditoria.
+          </p>
+        </div>
+        <Link href="/inventory" className="shrink-0 text-sm text-neutral-500 hover:underline">
+          Ir a conteos
+        </Link>
+      </div>
+
+      <form className="flex flex-wrap items-end gap-3 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
+        <label className="flex flex-col gap-1 text-xs font-medium uppercase tracking-wide text-neutral-500">
+          Existencia al dia
+          <input
+            type="date"
+            name="corte"
+            defaultValue={corte}
+            max={hoy}
+            className="rounded-md border border-neutral-200 px-3 py-2 text-sm font-normal normal-case tracking-normal text-neutral-900"
+          />
+        </label>
+        <button
+          type="submit"
+          className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-800"
+        >
+          Ver
+        </button>
+        {!esHoy && (
+          <Link
+            href="/existencias"
+            className="rounded-md border border-neutral-200 px-4 py-2 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
+          >
+            Volver a hoy
+          </Link>
+        )}
+        <p className="text-xs text-neutral-400">
+          {esHoy ? "Existencia de ahora mismo." : `A esa fecha; se ignora todo lo posterior.`} Sobre
+          el {inventario.basisLabel.toLowerCase()}.
+        </p>
+      </form>
+
+      {inventario.sinConteo && (
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <b>Sin conteo base: existencia no confiable.</b> No hay ningun conteo fisico en esta
+          sucursal, asi que el saldo se arrastro desde el primer movimiento registrado. Levanta un
+          conteo y a partir de ahi estos numeros valen.
+        </p>
+      )}
+
+      <ExistenciasTable filas={filas} categorias={categorias} />
+    </div>
+  );
+}

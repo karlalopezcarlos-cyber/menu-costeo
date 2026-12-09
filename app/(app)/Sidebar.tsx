@@ -13,7 +13,7 @@ export type NavItem = { href: string; label: string };
  * asi que agregar un panel nuevo nunca lo deja fuera del menu.
  */
 const GROUPS: { title: string; sections: string[] }[] = [
-  { title: "Operacion", sections: ["dashboard", "products", "recipes", "costeador", "production", "portioning", "inventory", "waste"] },
+  { title: "Operacion", sections: ["dashboard", "products", "recipes", "costeador", "production", "portioning", "inventory", "existencias", "waste"] },
   { title: "Ventas", sections: ["sales", "otros-ingresos", "internal-sales", "orders", "store-orders"] },
   { title: "Compras", sections: ["purchases", "expenses", "requisitions", "payments"] },
   { title: "Dinero", sections: ["accounts", "flujo"] },
@@ -34,6 +34,7 @@ const ICONS: Record<string, string> = {
   production: "M3 20h18M5 20V9l5 3V9l5 3V6l4 2v12",
   portioning: "M6 4v16M10 4v7a3 3 0 006 0V4M13 14v6",
   inventory: "M3 8h18v12H3zM3 8l2-4h14l2 4M12 8v12",
+  existencias: "M4 20V9m4 11V5m4 15v-7m4 7V8m4 12V11",
   waste: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
   sales: "M4 18l5-6 4 3 6-8M14 7h6v6",
   "otros-ingresos": "M12 4v16M15 7.5A3 3 0 0012 6H10.5a2.5 2.5 0 000 5h3a2.5 2.5 0 010 5H12a3 3 0 01-3-1.5",

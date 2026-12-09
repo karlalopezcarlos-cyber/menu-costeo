@@ -700,8 +700,20 @@ export async function computeInventarioAlCorte(
   organizationId: string,
   sucursalId: string,
   fecha: string,
+  /**
+   * Con `catalogoCompleto` salen tambien los articulos en cero: los que nunca se contaron y
+   * nunca se movieron. El kardex no los quiere -ahi estorban, porque la pregunta es que paso-
+   * pero una pantalla de Existencias si: "cuanto tengo de X" tiene que poder contestarse
+   * "cero", y no con el articulo ausente de la lista.
+   *
+   * Cuando se pide, se recorta a lo que de verdad se almacena, con el mismo criterio de la
+   * hoja de conteo: sin los gastos ni las categorias marcadas como que no se cuentan. Listar
+   * el gas y las servilletas en cero no es completitud, es ruido.
+   */
+  opciones: { catalogoCompleto?: boolean } = {},
 ): Promise<InventarioAlCorte> {
   const corte = new Date(`${fecha}T00:00:00.000Z`);
+  const { catalogoCompleto = false } = opciones;
 
   const [conteo, productos, subrecetas, graph] = await Promise.all([
     prisma.inventoryCount.findFirst({
@@ -710,7 +722,19 @@ export async function computeInventarioAlCorte(
       include: { items: true },
     }),
     prisma.product.findMany({
-      where: { organizationId, archivedAt: null },
+      where: {
+        organizationId,
+        archivedAt: null,
+        ...(catalogoCompleto
+          ? {
+              OR: [
+                // Sin categoria se cuenta: no hay forma de saber que no se inventaria.
+                { categoryId: null },
+                { category: { isInventoriable: true, isExpense: false } },
+              ],
+            }
+          : {}),
+      },
       orderBy: { name: "asc" },
       select: { id: true, name: true, baseUnit: true },
     }),
@@ -773,7 +797,7 @@ export async function computeInventarioAlCorte(
   ) => {
     const b = base.get(clave(tipo, id)) ?? 0;
     const m = delta.get(clave(tipo, id)) ?? 0;
-    if (b === 0 && m === 0) return;
+    if (b === 0 && m === 0 && !catalogoCompleto) return;
     const saldo = b + m;
     rows.push({
       articuloId: id,

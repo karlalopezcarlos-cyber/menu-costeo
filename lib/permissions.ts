@@ -9,6 +9,7 @@ export const PANEL_DEFS: { key: Panel; section: string; href: string; label: str
   { key: "PRODUCTION", section: "production", href: "/production", label: "Produccion" },
   { key: "PORTIONING", section: "portioning", href: "/portioning", label: "Transformaciones" },
   { key: "INVENTORY", section: "inventory", href: "/inventory", label: "Inventario" },
+  { key: "STOCK", section: "existencias", href: "/existencias", label: "Existencias" },
   { key: "AUDIT", section: "audit", href: "/audit", label: "Auditoria" },
   { key: "KARDEX", section: "kardex", href: "/kardex", label: "Kardex" },
   { key: "ORDERS", section: "orders", href: "/orders", label: "Pedidos" },
