@@ -139,15 +139,47 @@ async function main() {
       `${sucursal.name}: los traspasos no se cancelan en el consolidado`,
     );
 
-    // El flujo neto no se arrastra traspasos: si lo hiciera, una cuenta pareceria rentable solo
-    // porque le pasan dinero de la otra.
+    // 5. El flujo neto es con cuanto terminaste contra con cuanto empezaste. Se comprueba de
+    //    las dos maneras a proposito: contra ingresos menos egresos (de donde sale) y contra
+    //    saldo final menos saldo inicial (con lo que tiene que cuadrar). Si las dos dan lo
+    //    mismo, el renglon esta atado al saldo y no es un numero suelto.
     casiIgual(
       flujo.flujoNeto.total,
-      flujo.totalIngresos.total -
-        flujo.traspasosRecibidos.total.total -
-        (flujo.totalEgresos.total - flujo.traspasosEnviados.total.total),
-      `${sucursal.name}: el flujo neto trae traspasos adentro`,
+      flujo.totalIngresos.total - flujo.totalEgresos.total,
+      `${sucursal.name}: el flujo neto no es ingresos menos egresos`,
     );
+    casiIgual(
+      flujo.flujoNeto.total,
+      flujo.saldoFinal.total - flujo.saldoInicial.total,
+      `${sucursal.name}: el flujo neto no cuadra contra el cambio de saldo`,
+    );
+    // Y cuenta por cuenta, que es donde los traspasos no se cancelan: a la caja que mando
+    // dinero al banco de verdad le salio ese dinero.
+    for (const c of flujo.cuentas) {
+      casiIgual(
+        flujo.flujoNeto.porCuenta[c.id],
+        flujo.saldoFinal.porCuenta[c.id] - flujo.saldoInicial.porCuenta[c.id],
+        `${sucursal.name} / ${c.etiqueta}: el flujo neto de la cuenta no cuadra contra su saldo`,
+      );
+    }
+
+    // 6. La diferencia por conciliar es lo CONTADO menos lo calculado: un faltante se lee en
+    //    negativo. Si el sistema dice 130,000 y contaste 100,000, son -30,000.
+    for (const c of flujo.cuentas) {
+      const capturado = flujo.arqueo[c.id];
+      if (capturado === null) {
+        checa(
+          flujo.diferencia[c.id] === null,
+          `${sucursal.name} / ${c.etiqueta}: sin arqueo la diferencia debe venir vacia`,
+        );
+        continue;
+      }
+      casiIgual(
+        flujo.diferencia[c.id] ?? 0,
+        capturado - flujo.saldoFinal.porCuenta[c.id],
+        `${sucursal.name} / ${c.etiqueta}: la diferencia tiene el signo volteado`,
+      );
+    }
   }
 
   // Una cuenta de otra sucursal no se puede leer aunque se escriba su id en la URL. Es la

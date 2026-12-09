@@ -349,7 +349,7 @@ export default async function FlujoPage({
                 <tr className="border-t border-neutral-100">
                   <td
                     className="px-2 py-2 font-medium"
-                    title="Saldo final calculado menos lo que capturaste. Positivo = falta dinero; negativo = sobra."
+                    title="Lo que capturaste menos el saldo final calculado. Negativo = falta dinero; positivo = sobra."
                   >
                     Diferencia por conciliar
                   </td>

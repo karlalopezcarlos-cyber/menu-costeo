@@ -64,7 +64,12 @@ export default function Arqueo({
   );
 }
 
-/** El renglon de la diferencia. "Pendiente" mientras no haya con que comparar. */
+/**
+ * El renglon de la diferencia: lo contado menos lo calculado.
+ *
+ * En negativo falta dinero y en positivo sobra, como cualquier numero que te falta o te sobra.
+ * "Pendiente" mientras no haya arqueo con que comparar.
+ */
 export function Diferencia({ valor }: { valor: number | null }) {
   if (valor === null) {
     return <span className="text-xs font-normal text-neutral-400">Pendiente</span>;
@@ -74,7 +79,7 @@ export function Diferencia({ valor }: { valor: number | null }) {
     return <span className="text-xs font-semibold text-emerald-700">Cuadra</span>;
   }
   return (
-    <span className="font-semibold text-red-600" title={valor > 0 ? "Falta dinero" : "Sobra dinero"}>
+    <span className="font-semibold text-red-600" title={valor < 0 ? "Falta dinero" : "Sobra dinero"}>
       {formatMoney(valor)}
     </span>
   );

@@ -78,14 +78,23 @@ export type FlujoDeEfectivo = {
   totalEgresos: RenglonDeFlujo;
   saldoFinal: RenglonDeFlujo;
   /**
-   * Lo que el negocio genero o quemo de verdad, sin traspasos. Mover dinero de la caja al banco
-   * no es ingreso ni egreso: es el mismo dinero cambiando de bolsillo. Dejarlo dentro haria que
-   * una cuenta pareciera rentable solo porque le traspasan.
+   * Con cuanto terminaste contra con cuanto empezaste: ingresos menos egresos, traspasos
+   * incluidos. Es lo mismo que saldo final menos saldo inicial, y tiene que serlo: si inicias
+   * con 100, entran 50 y salen 25, terminas con 125 y el flujo del periodo es 25.
+   *
+   * Los traspasos SI cuentan aqui, aunque en el consolidado se cancelen solos. Por cuenta no
+   * se cancelan: a la caja que mando dinero al banco de verdad le salio ese dinero, y un flujo
+   * neto que lo ignorara no cuadraria contra su propio saldo.
    */
   flujoNeto: RenglonDeFlujo;
   /** Lo que se conto o lo que dice el banco. Null en la cuenta que no se ha capturado. */
   arqueo: Record<string, number | null>;
-  /** Saldo final menos arqueo. Null mientras no haya arqueo con que comparar. */
+  /**
+   * Lo contado menos lo calculado. Null mientras no haya arqueo con que comparar.
+   *
+   * En ese orden y no al reves: un faltante se lee en negativo, como cualquier numero que te
+   * falta. Si el sistema dice 130,000 y contaste 100,000, la diferencia es -30,000.
+   */
   diferencia: Record<string, number | null>;
   /** Null si falta el arqueo de aunque sea una cuenta: una suma a medias enganaria. */
   arqueoTotal: number | null;
@@ -418,23 +427,17 @@ export async function computeFlujoDeEfectivo(
   ]);
 
   const saldoFinal = renglonVacio("saldo-final", "SALDO FINAL", cuentas);
-  const flujoNeto = renglonVacio("flujo-neto", "Flujo neto del periodo (sin traspasos)", cuentas);
+  const flujoNeto = renglonVacio("flujo-neto", "Flujo neto del periodo", cuentas);
   for (const c of cuentas) {
     sumar(
       saldoFinal,
       c.id,
       saldoInicial.porCuenta[c.id] + totalIngresos.porCuenta[c.id] - totalEgresos.porCuenta[c.id],
     );
-    sumar(
-      flujoNeto,
-      c.id,
-      ventas.porCuenta[c.id] +
-        otrosIngresos.porCuenta[c.id] +
-        ajustesDeEntrada.porCuenta[c.id] -
-        seccionProveedores.total.porCuenta[c.id] -
-        seccionGastos.total.porCuenta[c.id] -
-        ajustesDeSalida.porCuenta[c.id],
-    );
+    // Ingresos menos egresos, sin desglosar: asi queda atado al saldo final por construccion
+    // y no por coincidencia. Sumar los renglones uno por uno dejaria de cuadrar el dia que se
+    // agregue un origen nuevo y alguien olvide incluirlo aqui.
+    sumar(flujoNeto, c.id, totalIngresos.porCuenta[c.id] - totalEgresos.porCuenta[c.id]);
   }
   cerrar(saldoFinal);
   cerrar(flujoNeto);
@@ -445,7 +448,7 @@ export async function computeFlujoDeEfectivo(
   for (const c of cuentas) {
     const valor = capturado.get(c.id);
     arqueo[c.id] = valor ?? null;
-    diferencia[c.id] = valor === undefined ? null : redondear(saldoFinal.porCuenta[c.id] - valor);
+    diferencia[c.id] = valor === undefined ? null : redondear(valor - saldoFinal.porCuenta[c.id]);
   }
   // Con una sola cuenta sin capturar el total no se suma: un consolidado al que le falta una
   // cuenta se lee como si cuadrara, y es justo cuando no cuadra.
@@ -474,7 +477,7 @@ export async function computeFlujoDeEfectivo(
     arqueo,
     diferencia,
     arqueoTotal,
-    diferenciaTotal: arqueoTotal === null ? null : redondear(saldoFinal.total - arqueoTotal),
+    diferenciaTotal: arqueoTotal === null ? null : redondear(arqueoTotal - saldoFinal.total),
   };
 }
 
