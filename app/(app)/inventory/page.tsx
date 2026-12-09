@@ -4,6 +4,7 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { createInventoryCount } from "./actions";
 import { formatMoney } from "@/lib/format";
 import DeleteCountButton from "./DeleteCountButton";
+import InventoryTabs from "./InventoryTabs";
 
 function toDateInputValue(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -33,8 +34,13 @@ export default async function InventoryPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Inventario</h1>
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Inventario</h1>
+          <div className="mt-3">
+            <InventoryTabs activa="conteos" />
+          </div>
+        </div>
         <div className="flex items-center gap-3">
           <a
             href="/api/export/inventory-count-template"

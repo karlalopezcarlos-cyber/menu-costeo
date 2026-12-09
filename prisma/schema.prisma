@@ -124,6 +124,17 @@ model Organization {
   /// unica comparable contra un costo que siempre es neto. 16 porque el servicio de alimentos
   /// va a tasa general.
   salesIvaRate         Decimal  @default(16) @db.Decimal(5, 2)
+  /// Dias de inventario que se quieren tener de un articulo, cuando ni su producto ni su
+  /// categoria dicen otra cosa. Es el valor de arranque para que Rotacion y cobertura sirva
+  /// sin configurar nada: 7 dias, una semana de compra.
+  diasObjetivo         Int      @default(7)
+  /// Cuanto tarda en llegar un pedido, en dias. Debajo de esta cobertura un articulo esta en
+  /// riesgo de faltante: no alcanza a llegar la reposicion. 2 dias por omision.
+  diasReposicion       Int      @default(2)
+  /// Colchon sobre el objetivo, en DIAS de consumo y no en cantidad fija: asi crece y se
+  /// encoge solo con la demanda, en vez de ser otro numero que alguien tiene que mantener
+  /// producto por producto. 0 por omision.
+  diasSeguridad        Int      @default(0)
   /// Siguiente folio a asignar a un pedido nuevo (contador consecutivo por organizacion).
   nextOrderFolio       Int      @default(1)
   /// Siguiente folio a asignar a una compra nueva (contador consecutivo por organizacion).
@@ -242,6 +253,13 @@ model ProductCategory {
   /// costean pero que nadie va a contar en la alacena (servilletas, gas, desechables): tenerlas
   /// en la hoja de conteo solo alarga la captura y mete ceros que ensucian la valuacion.
   isInventoriable Boolean        @default(true)
+  /// Dias de cobertura de esta categoria; null hereda el de la organizacion. Es el nivel donde
+  /// de verdad se configura: un perecedero no aguanta lo que aguanta un abarrote.
+  diasObjetivo    Int?
+  /// Cuanto tarda en llegar un pedido de esta categoria; null hereda el de la organizacion.
+  diasReposicion  Int?
+  /// Colchon en dias de consumo para esta categoria; null hereda el de la organizacion.
+  diasSeguridad   Int?
   createdAt       DateTime       @default(now())
 
   products    Product[]
@@ -535,6 +553,13 @@ model Product {
   /// Stock objetivo (par level) en la unidad base del producto. 0 = sin objetivo configurado,
   /// no aparece en la seccion de pedidos sugeridos.
   targetStock              Decimal          @default(0) @db.Decimal(14, 4)
+  /// Dias de cobertura de ESTE producto; null hereda el de su categoria. Es la excepcion
+  /// dentro de la categoria: el atun del omakase no dura lo que el resto de los mariscos.
+  diasObjetivo             Int?
+  /// Cuanto tarda en llegar este producto; null hereda el de su categoria.
+  diasReposicion           Int?
+  /// Colchon en dias de consumo de este producto; null hereda el de su categoria.
+  diasSeguridad            Int?
   /// Presentacion de compra fija opcional (ej. "Botella" = 750 ML, en la unidad base del
   /// producto). Permite comprar/contar por pieza (1 botella) mientras el sistema seguro sigue
   /// costeando e inventariando en la unidad base (ml). Null = no aplica, se compra/cuenta
