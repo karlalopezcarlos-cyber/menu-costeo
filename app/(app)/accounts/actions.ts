@@ -6,7 +6,7 @@ import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireCuentas } from "@/lib/cuentas/acceso";
 import { anotarEnCuenta } from "@/lib/cuentas/bitacora";
-import { cuentasVisibles, etiquetaDeCuenta } from "@/lib/cuentas/cuentas";
+import { cuentasVisibles, etiquetaDeCuenta, saldoDeCuentaAlDia } from "@/lib/cuentas/cuentas";
 import { fechaDeDia } from "@/lib/cuentas/deposito";
 import { formatMoney } from "@/lib/format";
 import type { AccountKind, MovementDirection } from "@/generated/prisma/client";
@@ -461,4 +461,97 @@ export async function conciliarMovimientos(
   }
 
   revalidatePath(`/accounts/${accountId}`);
+}
+
+/**
+ * Poner el saldo que de verdad hay, y que el sistema guarde la diferencia.
+ *
+ * El saldo inicial de una cuenta no se edita nunca -moverlo cambiaria el saldo de hoy sin que
+ * ningun movimiento lo explique-, asi que corregir un saldo siempre fue capturar un ajuste a
+ * mano. Esto no cambia esa regla: la respeta y nada mas quita la resta. Dices cuanto hay, el
+ * sistema calcula cuanto falta o sobra, y lo guarda como el mismo ajuste de siempre.
+ *
+ * Por que se mide contra el dia capturado y no contra hoy: un arqueo es de un dia. Si contaste
+ * el lunes y lo capturas el miercoles, la diferencia es contra el saldo del lunes; medirla
+ * contra el de hoy le echaria encima los movimientos del martes.
+ *
+ * El motivo es obligatorio. Un ajuste sin motivo es exactamente lo que esta funcion no debe
+ * ser: una forma de cuadrar el dinero en la pantalla sin que quede dicho por que no cuadraba.
+ */
+export async function ponerSaldoReal(
+  _prev: CuentaState | undefined,
+  formData: FormData,
+): Promise<CuentaState> {
+  try {
+    const user = await requireCuentas();
+
+    const accountId = String(formData.get("accountId") ?? "");
+    const dateRaw = String(formData.get("date") ?? "").trim();
+    const motivo = String(formData.get("motivo") ?? "").trim();
+    const saldoReal = montoDe(formData, "saldoReal");
+
+    if (!dateRaw) return { error: "Captura a que dia corresponde el saldo." };
+    if (!motivo) {
+      return { error: "Escribe por que no cuadraba. Un ajuste sin motivo no se puede aclarar despues." };
+    }
+
+    const cuenta = await prisma.account.findFirst({
+      where: { id: accountId, isActive: true, ...cuentasVisibles(user.organizationId, user.sucursalId) },
+      select: { id: true, name: true, last4: true },
+    });
+    if (!cuenta) return { error: "Esa cuenta no existe, esta archivada o no es de esta sucursal." };
+
+    const fecha = fechaDeDia(dateRaw);
+    const saldoSistema = await saldoDeCuentaAlDia(accountId, fecha);
+    const diferencia = saldoReal.minus(saldoSistema);
+
+    if (diferencia.isZero()) {
+      return { ok: `No habia nada que ajustar: el sistema ya decia ${formatMoney(saldoSistema)}.` };
+    }
+
+    const direction: MovementDirection = diferencia.isPositive() ? "INGRESO" : "EGRESO";
+    const monto = diferencia.abs();
+    const etiqueta = etiquetaDeCuenta({ nombre: cuenta.name, ultimos4: cuenta.last4 });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.accountMovement.create({
+        data: {
+          organizationId: user.organizationId,
+          sucursalId: user.sucursalId,
+          accountId,
+          date: fecha,
+          direction,
+          amount: monto,
+          origin: "AJUSTE",
+          // El concepto dice de donde salio el numero, no solo el motivo: quien lo lea en la
+          // lista de movimientos dentro de seis meses no va a tener la pantalla enfrente.
+          concept: `Ajuste de saldo a ${formatMoney(saldoReal.toNumber())}: ${motivo}`,
+          createdByUserId: user.id,
+        },
+      });
+      await anotarEnCuenta(tx, {
+        organizationId: user.organizationId,
+        sucursalId: user.sucursalId,
+        accountId,
+        type: "SALDO_AJUSTADO",
+        message:
+          `Puso el saldo de ${etiqueta} en ${formatMoney(saldoReal.toNumber())}: ` +
+          `el sistema decia ${formatMoney(saldoSistema)}, ` +
+          `${direction === "INGRESO" ? "sobraban" : "faltaban"} ${formatMoney(monto.toNumber())}. ` +
+          `Motivo: ${motivo}`,
+        createdByUserId: user.id,
+      });
+    });
+
+    revalidatePath("/accounts");
+    revalidatePath(`/accounts/${accountId}`);
+    revalidatePath("/flujo");
+    return {
+      ok:
+        `Saldo puesto en ${formatMoney(saldoReal.toNumber())}. ` +
+        `Se guardo un ajuste de ${formatMoney(monto.toNumber())} ${direction === "INGRESO" ? "a favor" : "en contra"}.`,
+    };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo ajustar el saldo." };
+  }
 }

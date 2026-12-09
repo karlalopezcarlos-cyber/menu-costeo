@@ -2325,6 +2325,8 @@ enum AccountActivityType {
   DEPOSITO_VENTA
   DEPOSITO_BORRADO
   CONCILIACION
+  /// Alguien dijo cuanto habia de verdad y el sistema guardo la diferencia.
+  SALDO_AJUSTADO
 }
 
 /// La bitacora de una cuenta: quien movio dinero, cuanto y cuando.

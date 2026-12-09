@@ -8,6 +8,7 @@ import {
   borrarMovimiento,
   conciliarMovimientos,
   registrarMovimiento,
+  ponerSaldoReal,
   type CuentaState,
 } from "../actions";
 import type { MovementOrigin } from "@/generated/prisma/client";
@@ -47,6 +48,7 @@ export default function MovementsManager({
   entradas,
   salidas,
   saldoInicial,
+  saldoActual,
   desdeCuando,
   bitacora,
 }: {
@@ -58,6 +60,8 @@ export default function MovementsManager({
   entradas: number;
   salidas: number;
   saldoInicial: number;
+  /** Lo que el sistema dice que hay hoy. Solo para ensenarlo al ajustar. */
+  saldoActual: number;
   desdeCuando: string;
   bitacora: BitacoraFila[];
 }) {
@@ -65,6 +69,7 @@ export default function MovementsManager({
   const params = useSearchParams();
   const [pestana, setPestana] = useState<"movimientos" | "bitacora">("movimientos");
   const [capturando, setCapturando] = useState(false);
+  const [ajustando, setAjustando] = useState(false);
   const [seleccion, setSeleccion] = useState<Set<string>>(new Set());
   const [trabajando, startTrabajo] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -164,13 +169,28 @@ export default function MovementsManager({
               />
             </label>
             {cuentaActiva && (
-              <button
-                type="button"
-                onClick={() => setCapturando((v) => !v)}
-                className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800"
-              >
-                Capturar movimiento
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAjustando(false);
+                    setCapturando((v) => !v);
+                  }}
+                  className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800"
+                >
+                  Capturar movimiento
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCapturando(false);
+                    setAjustando((v) => !v);
+                  }}
+                  className="rounded-md border border-neutral-200 bg-white px-3.5 py-2 text-sm font-medium text-neutral-700 shadow-xs transition-colors hover:bg-neutral-50"
+                >
+                  Poner saldo real
+                </button>
+              </>
             )}
           </div>
         )}
@@ -181,6 +201,13 @@ export default function MovementsManager({
       ) : (
         <>
           {capturando && <FormularioMovimiento cuentaId={cuentaId} onListo={() => setCapturando(false)} />}
+          {ajustando && (
+            <FormularioSaldoReal
+              cuentaId={cuentaId}
+              saldoActual={saldoActual}
+              onListo={() => setAjustando(false)}
+            />
+          )}
 
           <div className="grid gap-3 sm:grid-cols-3">
             <Tarjeta titulo="Entro en el periodo" valor={formatMoney(entradas)} />
@@ -406,6 +433,138 @@ function FormularioMovimiento({ cuentaId, onListo }: { cuentaId: string; onListo
           className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800 disabled:opacity-50"
         >
           {pending ? "Guardando..." : "Guardar movimiento"}
+        </button>
+        <button
+          type="button"
+          onClick={onListo}
+          className="rounded-md border border-neutral-200 bg-white px-3.5 py-2 text-sm font-medium text-neutral-700 shadow-xs hover:bg-neutral-50"
+        >
+          Cancelar
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Poner el saldo real.
+ *
+ * Se ensena el saldo del sistema arriba del campo, no por adorno: la cifra que alguien escriba
+ * aqui genera un movimiento de dinero, y escribirla sin ver contra que se compara es la forma
+ * mas facil de capturar un ajuste de mas.
+ */
+function FormularioSaldoReal({
+  cuentaId,
+  saldoActual,
+  onListo,
+}: {
+  cuentaId: string;
+  saldoActual: number;
+  onListo: () => void;
+}) {
+  const [state, formAction, pending] = useActionState(ponerSaldoReal, vacio);
+  const [escrito, setEscrito] = useState("");
+  const hoy = todayDateInputValue();
+  const [dia, setDia] = useState(hoy);
+
+  useEffect(() => {
+    if (state.ok) onListo();
+  }, [state.ok, onListo]);
+
+  // La diferencia en vivo, para que nadie tenga que confiar en que la cuenta salio bien.
+  //
+  // Solo se ensena cuando el dia es hoy: `saldoActual` es el saldo de hoy, y contra otro dia
+  // la resta daria un numero que no es el que va a guardar el servidor. Mas vale no ensenar
+  // nada que ensenar una cifra que luego cambia sola.
+  const real = Number(escrito);
+  const hayNumero = escrito.trim() !== "" && Number.isFinite(real);
+  const esHoy = dia === hoy;
+  const diferencia = hayNumero && esHoy ? Math.round((real - saldoActual) * 100) / 100 : null;
+
+  return (
+    <form action={formAction} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
+      <input type="hidden" name="accountId" value={cuentaId} />
+      <div>
+        <p className="text-sm font-medium text-neutral-800">Poner el saldo real</p>
+        <p className="mt-1 text-sm text-neutral-500">
+          El sistema dice que hoy hay <b className="tabular-nums">{formatMoney(saldoActual)}</b>.
+          Escribe cuanto hay de verdad y se guarda la diferencia como un ajuste.
+        </p>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <label className="space-y-1">
+          <span className="text-sm font-medium text-neutral-700">Cuanto hay de verdad</span>
+          <input
+            name="saldoReal"
+            type="number"
+            step="0.01"
+            required
+            value={escrito}
+            onChange={(e) => setEscrito(e.target.value)}
+            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm tabular-nums shadow-xs focus:border-neutral-400 focus:outline-none"
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="text-sm font-medium text-neutral-700">A que dia</span>
+          <input
+            name="date"
+            type="date"
+            required
+            value={dia}
+            max={hoy}
+            onChange={(e) => setDia(e.target.value)}
+            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm shadow-xs focus:border-neutral-400 focus:outline-none"
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="text-sm font-medium text-neutral-700">Por que no cuadraba</span>
+          <input
+            name="motivo"
+            required
+            placeholder="Arqueo del lunes, faltante de caja"
+            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm shadow-xs focus:border-neutral-400 focus:outline-none"
+          />
+        </label>
+      </div>
+
+      {!esHoy && (
+        <p className="text-sm text-neutral-600">
+          La diferencia se va a medir contra el saldo de ese dia, no contra el de hoy. Lo que se
+          haya movido despues sigue contando igual.
+        </p>
+      )}
+
+      {diferencia !== null && (
+        <p className="text-sm text-neutral-600">
+          {diferencia === 0 ? (
+            "Coincide con lo que dice el sistema: no se va a guardar nada."
+          ) : (
+            <>
+              Se va a guardar un ajuste de{" "}
+              <b className={`tabular-nums ${diferencia > 0 ? "text-emerald-700" : "text-red-600"}`}>
+                {formatMoney(Math.abs(diferencia))}
+              </b>{" "}
+              {diferencia > 0 ? "a favor: sobraba dinero." : "en contra: faltaba dinero."}
+            </>
+          )}
+        </p>
+      )}
+
+      <p className="text-xs text-neutral-500">
+        El saldo inicial de la cuenta no se toca: queda un movimiento con tu nombre, la hora y el
+        motivo, y sale en el Flujo de efectivo en el renglon de ajustes, aparte de las ventas y
+        los gastos.
+      </p>
+
+      {state.error && <p className="text-sm text-red-600">{state.error}</p>}
+      <div className="flex gap-3">
+        <button
+          type="submit"
+          disabled={pending || diferencia === 0 || !hayNumero}
+          className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800 disabled:opacity-50"
+        >
+          {pending ? "Guardando..." : "Guardar ajuste"}
         </button>
         <button
           type="button"

@@ -143,3 +143,35 @@ export async function cargarCuentasConSaldo(
 export function etiquetaDeCuenta(cuenta: { nombre: string; ultimos4?: string | null }): string {
   return cuenta.ultimos4 ? `${cuenta.nombre} ****${cuenta.ultimos4}` : cuenta.nombre;
 }
+
+/**
+ * El saldo de una cuenta al cierre de un dia: lo que habia al abrirla mas todo lo que se movio
+ * hasta ese dia inclusive. Lo posterior no cuenta.
+ *
+ * Existe aparte de `cargarCuentasConSaldo` porque esa contesta "cuanto hay hoy" para una lista
+ * de cuentas, y aqui la pregunta es otra: "cuanto deberia haber el dia que lo contaste". Un
+ * ajuste tiene que medirse contra ese dia y no contra hoy, o la diferencia saldria mal en
+ * cuanto haya un movimiento de por medio.
+ */
+export async function saldoDeCuentaAlDia(accountId: string, fecha: Date): Promise<number> {
+  const [cuenta, movimientos] = await Promise.all([
+    prisma.account.findUniqueOrThrow({
+      where: { id: accountId },
+      select: { openingBalance: true },
+    }),
+    prisma.accountMovement.groupBy({
+      by: ["direction"],
+      where: { accountId, date: { lte: fecha } },
+      _sum: { amount: true },
+    }),
+  ]);
+
+  let saldo = Number(cuenta.openingBalance);
+  for (const fila of movimientos) {
+    const monto = Number(fila._sum.amount ?? 0);
+    saldo += fila.direction === "INGRESO" ? monto : -monto;
+  }
+  // Dos decimales: es dinero, y arrastrar el error de coma flotante haria que una diferencia
+  // de cero se viera como 0.0000000001 y el ajuste se guardara igual.
+  return Math.round(saldo * 100) / 100;
+}

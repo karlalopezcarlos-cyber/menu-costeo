@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireCuentas } from "@/lib/cuentas/acceso";
-import { cargarCuentasConSaldo, cuentasVisibles } from "@/lib/cuentas/cuentas";
+import { cargarCuentasConSaldo, cuentasVisibles, saldoDeCuentaAlDia } from "@/lib/cuentas/cuentas";
+import { todayDateInputValue } from "@/lib/date-inputs";
 import { cargarBitacoraDeCuentas } from "@/lib/cuentas/bitacora";
 import { formatMoney } from "@/lib/format";
 import MovementsManager, { type MovimientoFila } from "./MovementsManager";
@@ -66,6 +67,12 @@ export default async function AccountPage({
   ]);
 
   const saldo = saldos.find((s) => s.id === accountId);
+
+  // El saldo AL DIA DE HOY, que no siempre es el de la tarjeta de arriba: esa suma todos los
+  // movimientos, incluidos los que estan fechados adelante. Para ajustar hay que comparar
+  // contra lo que deberia haber hoy, o la diferencia sale cargada con dinero que todavia no
+  // se mueve.
+  const saldoDeHoy = await saldoDeCuentaAlDia(accountId, new Date(`${todayDateInputValue()}T00:00:00.000Z`));
 
   const filas: MovimientoFila[] = movimientos.map((m) => ({
     id: m.id,
@@ -131,6 +138,7 @@ export default async function AccountPage({
         entradas={entradas}
         salidas={salidas}
         saldoInicial={Number(cuenta.openingBalance)}
+            saldoActual={saldoDeHoy}
         desdeCuando={cuenta.openingDate.toLocaleDateString("es-MX", { timeZone: "UTC" })}
         bitacora={bitacora.map((b) => ({
           id: b.id,
