@@ -128,6 +128,9 @@ export default async function RecipesPage({
               Ver archivadas
             </Link>
           )}
+          <Link href="/recipes/import" className="text-sm text-neutral-500 hover:underline">
+            Carga masiva
+          </Link>
           <Link href="/recipes/plu" className="text-sm text-neutral-500 hover:underline">
             Cargar PLU
           </Link>
