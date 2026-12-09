@@ -50,6 +50,7 @@ enum Panel {
   COSTEADOR
   ACCOUNTS
   OTHER_INCOME
+  CASH_FLOW
 }
 
 /// Permisos finos que no son un panel completo. Un panel decide si la pantalla se ve; esto
@@ -184,6 +185,7 @@ model Organization {
   bitacoraDeCompras         PurchaseActivity[]
   cuentas                   Account[]
   movimientosDeCuenta       AccountMovement[]
+  arqueos                   ArqueoDeCuenta[]
   bitacoraDeCuentas         AccountActivity[]
   depositosDeVenta          SaleDeposit[]
   listasDePedido            SupplierOrderLine[]
@@ -387,6 +389,7 @@ model Sucursal {
   bitacoraDeCompras         PurchaseActivity[]
   cuentas                   Account[]
   movimientosDeCuenta       AccountMovement[]
+  arqueos                   ArqueoDeCuenta[]
   bitacoraDeCuentas         AccountActivity[]
   depositosDeVenta          SaleDeposit[]
   listasDePedido            SupplierOrderLine[]
@@ -451,6 +454,7 @@ model User {
   cuentasCreadas            Account[]                  @relation("AccountCreatedBy")
   movimientosCreados        AccountMovement[]          @relation("AccountMovementCreatedBy")
   movimientosConciliados    AccountMovement[]          @relation("AccountMovementReconciledBy")
+  arqueosCapturados         ArqueoDeCuenta[]           @relation("ArqueoCreatedBy")
   bitacoraDeCuentas         AccountActivity[]          @relation("AccountActivityCreatedBy")
   depositosDeVenta          SaleDeposit[]              @relation("SaleDepositCreatedBy")
   otrosIngresos             OtroIngreso[]              @relation("OtroIngresoCreatedBy")
@@ -2104,6 +2108,7 @@ model Account {
 
   movements  AccountMovement[]
   activities AccountActivity[]
+  arqueos    ArqueoDeCuenta[]
 
   @@unique([organizationId, sucursalId, name])
   @@index([organizationId, isActive])
@@ -2166,6 +2171,40 @@ model AccountMovement {
   @@index([saleDepositId])
   @@index([accountId, reconciledAt])
   @@map("account_movements")
+}
+
+/// Lo que de verdad habia en una cuenta el dia del corte: los billetes contados si es efectivo,
+/// el saldo que dice el banco si es bancaria.
+///
+/// Fondo no puede saber este numero: sale de contar o de mirar el estado de cuenta. Se guarda
+/// en vez de preguntarse cada vez porque es el cierre de un periodo, y un cierre que se borra
+/// al cerrar la pestana no sirve para volver a mirarlo en enero.
+///
+/// No sustituye a `reconciledAt` de cada movimiento, que dice "este renglon ya lo vi en el
+/// estado de cuenta". Este dice "al final del dia habia tanto". Son dos preguntas distintas:
+/// la primera encuentra CUAL movimiento falta, la segunda encuentra que falta ALGUNO.
+model ArqueoDeCuenta {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  sucursalId     String
+  sucursal       Sucursal     @relation(fields: [sucursalId], references: [id])
+  accountId      String
+  account        Account      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  /// El dia de corte al que corresponde, que es el ultimo dia del periodo que se estaba viendo.
+  date           DateTime     @db.Date
+  amount         Decimal      @db.Decimal(14, 2)
+  note           String?
+
+  createdByUserId String?
+  createdBy       User?    @relation("ArqueoCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  /// Un solo arqueo por cuenta y por dia: capturarlo otra vez corrige el anterior, no agrega uno.
+  @@unique([accountId, date])
+  @@index([organizationId, date])
+  @@map("arqueos_de_cuenta")
 }
 
 /// El deposito de la venta de un dia: a que cuentas se mando lo que entro ese dia.

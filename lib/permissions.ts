@@ -22,6 +22,7 @@ export const PANEL_DEFS: { key: Panel; section: string; href: string; label: str
   { key: "INTERNAL_SALES", section: "internal-sales", href: "/internal-sales", label: "Ventas internas" },
   { key: "SALES", section: "sales", href: "/sales", label: "Ventas" },
   { key: "OTHER_INCOME", section: "otros-ingresos", href: "/otros-ingresos", label: "Otros ingresos" },
+  { key: "CASH_FLOW", section: "flujo", href: "/flujo", label: "Flujo de efectivo" },
   { key: "MENU_ENGINEERING", section: "menu-engineering", href: "/menu-engineering", label: "Ingenieria de menu" },
   { key: "SETTINGS", section: "settings", href: "/settings/categories", label: "Configuracion" },
 ];
