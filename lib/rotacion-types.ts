@@ -147,7 +147,12 @@ export type MedidasDelArticulo = {
 export function medirArticulo(d: DatosDelArticulo): MedidasDelArticulo {
   const consumoDiario = d.dias > 0 ? d.consumoPeriodo / d.dias : 0;
   const rotacion = d.inventarioPromedio > 0 ? d.consumoPeriodo / d.inventarioPromedio : null;
-  const diasInventario = consumoDiario > 0 ? d.inventarioPromedio / consumoDiario : null;
+  // Un promedio NEGATIVO no da "menos dias de inventario": no da nada. Significa que la
+  // existencia teorica estuvo en rojo durante el periodo, o sea que faltan movimientos por
+  // registrar o un conteo quedo mal. Imprimir -158 dias haria pasar ese aviso por un dato.
+  // En cero si se puede: no tienes nada guardado, y eso son cero dias.
+  const diasInventario =
+    consumoDiario > 0 && d.inventarioPromedio >= 0 ? d.inventarioPromedio / consumoDiario : null;
   const coberturaActual = consumoDiario > 0 ? d.existenciaActual / consumoDiario : null;
 
   const existenciaIdeal = consumoDiario * d.diasObjetivo;

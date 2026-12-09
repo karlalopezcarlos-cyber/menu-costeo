@@ -126,6 +126,23 @@ function pruebaDeLasFormulas() {
   checa(filo.estado === "correcto", `Justo en el objetivo es correcto, llego ${filo.estado}`);
   casiIgual(filo.sobrestock, 0, "Justo en el objetivo no hay sobrestock");
 
+  // Un inventario promedio negativo no produce "-158 dias": produce nada.
+  const promedioEnRojo = medirArticulo({
+    ...base,
+    existenciaActual: -5,
+    consumoPeriodo: 60,
+    inventarioPromedio: -11,
+    huboMovimiento: true,
+  });
+  checa(
+    promedioEnRojo.diasInventario === null,
+    `Con inventario promedio negativo los dias deben ser null, llego ${promedioEnRojo.diasInventario}`,
+  );
+  checa(
+    promedioEnRojo.rotacion === null,
+    `Con inventario promedio negativo la rotacion debe ser null, llego ${promedioEnRojo.rotacion}`,
+  );
+
   // Existencia negativa: no truena y sale como faltante.
   const negativa = medirArticulo({ ...base, existenciaActual: -12, unitCost: 80, consumoPeriodo: 60, huboMovimiento: true });
   checa(Number.isFinite(negativa.coberturaActual ?? 0), "Existencia negativa no produce NaN ni Infinity");
@@ -308,6 +325,11 @@ async function pruebaContraProduccion() {
 
     // 5. El sobrestock nunca es negativo y la compra sugerida tampoco.
     checa(r.renglones.every((x) => x.sobrestock >= 0), "Hay sobrestock negativo");
+    const diasEnRojo = r.renglones.filter((x) => x.diasInventario !== null && x.diasInventario < 0);
+    checa(
+      diasEnRojo.length === 0,
+      `${diasEnRojo.length} articulos con dias de inventario negativos: ${diasEnRojo.slice(0, 3).map((x) => `${x.articuloNombre} (${x.diasInventario})`).join(", ")}`,
+    );
     checa(r.renglones.every((x) => x.compraSugerida >= 0), "Hay compra sugerida negativa");
 
     // 6. Los articulos sin consumo no traen rotacion inventada.
