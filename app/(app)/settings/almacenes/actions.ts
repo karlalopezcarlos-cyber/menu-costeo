@@ -1,0 +1,186 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { prisma } from "@/lib/prisma";
+import { requireOrgSession } from "@/lib/tenant";
+import { administraElNegocio } from "@/lib/permissions";
+import { Prisma } from "@/generated/prisma/client";
+
+/**
+ * Crear y quitar almacenes mueve donde vive TODA la existencia del negocio, no la de una
+ * sucursal. Mismo candado que Sucursales.
+ */
+async function requireDueno() {
+  const user = await requireOrgSession();
+  if (!administraElNegocio(user.role)) {
+    throw new Error("Solo el dueno del negocio puede administrar almacenes.");
+  }
+  return user;
+}
+
+function leerNombre(formData: FormData): string {
+  const name = String(formData.get("name") ?? "").trim();
+  if (!name) throw new Error("El nombre del almacen es obligatorio.");
+  if (name.length > 60) throw new Error("El nombre del almacen es demasiado largo.");
+  return name;
+}
+
+/**
+ * Toda escritura filtra por `organizationId` dentro del `where`, no solo al leer. Un id
+ * manipulado en el formulario no puede alcanzar el almacen de otro negocio.
+ */
+async function exigirPropio(organizationId: string, warehouseId: string) {
+  const almacen = await prisma.warehouse.findFirst({
+    where: { id: warehouseId, organizationId },
+    select: { id: true, name: true },
+  });
+  if (!almacen) throw new Error("Ese almacen no existe en este negocio.");
+  return almacen;
+}
+
+export async function crearAlmacen(
+  _prevState: { error?: string } | undefined,
+  formData: FormData,
+): Promise<{ error?: string }> {
+  try {
+    const user = await requireDueno();
+    await prisma.warehouse.create({
+      data: { organizationId: user.organizationId, name: leerNombre(formData) },
+    });
+    revalidatePath("/settings/almacenes");
+    return {};
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return { error: "Ya existe un almacen con ese nombre." };
+    }
+    return { error: error instanceof Error ? error.message : "No se pudo crear el almacen." };
+  }
+}
+
+export async function renombrarAlmacen(
+  warehouseId: string,
+  nombre: string,
+): Promise<{ error?: string }> {
+  try {
+    const user = await requireDueno();
+    const name = nombre.trim();
+    if (!name) throw new Error("El nombre del almacen es obligatorio.");
+    const hechas = await prisma.warehouse.updateMany({
+      where: { id: warehouseId, organizationId: user.organizationId },
+      data: { name },
+    });
+    if (hechas.count === 0) throw new Error("Ese almacen no existe en este negocio.");
+    revalidatePath("/settings/almacenes");
+    return {};
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return { error: "Ya existe un almacen con ese nombre." };
+    }
+    return { error: error instanceof Error ? error.message : "No se pudo renombrar." };
+  }
+}
+
+/** Marca o desmarca que una sucursal tiene este almacen. */
+export async function cambiarSucursal(
+  warehouseId: string,
+  sucursalId: string,
+  tenerlo: boolean,
+): Promise<{ error?: string }> {
+  try {
+    const user = await requireDueno();
+    await exigirPropio(user.organizationId, warehouseId);
+
+    const sucursal = await prisma.sucursal.findFirst({
+      where: { id: sucursalId, organizationId: user.organizationId },
+      select: { id: true, name: true, defaultWarehouseId: true },
+    });
+    if (!sucursal) throw new Error("Esa sucursal no existe en este negocio.");
+
+    if (tenerlo) {
+      await prisma.warehouseSucursal.upsert({
+        where: { warehouseId_sucursalId: { warehouseId, sucursalId } },
+        create: { warehouseId, sucursalId },
+        update: {},
+      });
+    } else {
+      // Quitarle a una sucursal el almacen que tiene puesto por omision la dejaria apuntando
+      // a un almacen que ya no es suyo. Se quita el apuntador en la misma transaccion.
+      await prisma.$transaction(async (tx) => {
+        await tx.warehouseSucursal.deleteMany({ where: { warehouseId, sucursalId } });
+        if (sucursal.defaultWarehouseId === warehouseId) {
+          await tx.sucursal.update({ where: { id: sucursalId }, data: { defaultWarehouseId: null } });
+        }
+      });
+    }
+
+    revalidatePath("/settings/almacenes");
+    return {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo guardar." };
+  }
+}
+
+/** El almacen al que van las salidas que no dicen de cual. Pasar null lo deja sin respaldo. */
+export async function ponerAlmacenPorOmision(
+  sucursalId: string,
+  warehouseId: string | null,
+): Promise<{ error?: string }> {
+  try {
+    const user = await requireDueno();
+
+    if (warehouseId) {
+      await exigirPropio(user.organizationId, warehouseId);
+      const lo_tiene = await prisma.warehouseSucursal.count({ where: { warehouseId, sucursalId } });
+      if (lo_tiene === 0) {
+        throw new Error("Esa sucursal no tiene ese almacen. Marcaselo primero.");
+      }
+    }
+
+    const hechas = await prisma.sucursal.updateMany({
+      where: { id: sucursalId, organizationId: user.organizationId },
+      data: { defaultWarehouseId: warehouseId },
+    });
+    if (hechas.count === 0) throw new Error("Esa sucursal no existe en este negocio.");
+
+    revalidatePath("/settings/almacenes");
+    return {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo guardar." };
+  }
+}
+
+/**
+ * Desactivar deja de ofrecerlo al capturar y no borra nada: los movimientos viejos siguen
+ * diciendo de donde salio cada cosa.
+ *
+ * Falta el candado del ticket -no se puede desactivar un almacen con existencias-. Todavia no
+ * se puede escribir: ningun movimiento guarda almacen, asi que la existencia por almacen es
+ * cero por construccion y la comprobacion no comprobaria nada. Se agrega junto con la columna
+ * de almacen en los procesos, que es cuando empieza a haber algo que proteger.
+ */
+export async function archivarAlmacen(
+  warehouseId: string,
+  archivar: boolean,
+): Promise<{ error?: string }> {
+  try {
+    const user = await requireDueno();
+    const hechas = await prisma.warehouse.updateMany({
+      where: { id: warehouseId, organizationId: user.organizationId },
+      data: { archivedAt: archivar ? new Date() : null },
+    });
+    if (hechas.count === 0) throw new Error("Ese almacen no existe en este negocio.");
+
+    if (archivar) {
+      // Nadie puede quedar apuntando por omision a un almacen apagado.
+      await prisma.sucursal.updateMany({
+        where: { organizationId: user.organizationId, defaultWarehouseId: warehouseId },
+        data: { defaultWarehouseId: null },
+      });
+    }
+
+    revalidatePath("/settings/almacenes");
+    return {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo guardar." };
+  }
+}

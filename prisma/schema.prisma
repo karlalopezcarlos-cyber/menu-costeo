@@ -183,6 +183,7 @@ model Organization {
   inventoryCountItemChanges InventoryCountItemChange[]
   supplierPayments          SupplierPayment[]
   sucursales                Sucursal[]
+  warehouses                Warehouse[]
   requisiciones             Requisicion[]
   preciosTraspaso           InternalTransferPrice[]
   saleTickets               SaleTicket[]
@@ -295,6 +296,48 @@ model RecipeCategory {
 /// inventario propios); el catalogo de productos y los proveedores se comparten a nivel
 /// Organization. El CEDIS es una sucursal mas, marcada con isCentral=true (no una entidad aparte),
 /// para que las Requisiciones puedan ir de cualquier sucursal a cualquier otra sin caso especial.
+/// Un almacen del negocio: Barra, Cocina, Bodega. El catalogo vive en la organizacion y no en
+/// la sucursal a proposito, y la razon es la receta: una michelada es UNA receta para todo el
+/// negocio -el `sucursalId` de Recipe es rastro de donde se capturo, no alcance-, asi que si
+/// cada sucursal inventara sus propios almacenes, el platillo no tendria a cual apuntar.
+///
+/// Esto NO significa que las existencias se mezclen. El saldo siempre es del par (sucursal,
+/// almacen): la Barra de LAFAYETTE y la de TERRANOVA son dos existencias distintas que nada
+/// mas comparten el nombre. Y compartirlo es la ventaja: nadie puede escribir "BARRA " con un
+/// espacio en una sucursal y romper el enlace con el platillo.
+model Warehouse {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  name           String
+  /// Desactivado: deja de ofrecerse al capturar, pero sus movimientos viejos siguen ahi. No se
+  /// borra nunca, porque el kardex de hace tres meses tiene que seguir diciendo de donde salio
+  /// cada cosa.
+  archivedAt     DateTime?
+  createdAt      DateTime     @default(now())
+
+  sucursales           WarehouseSucursal[]
+  sucursalesPorOmision Sucursal[]          @relation("AlmacenPorOmision")
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("warehouses")
+}
+
+/// Que sucursales tienen cada almacen. No todas tienen barra.
+model WarehouseSucursal {
+  id          String    @id @default(cuid())
+  warehouseId String
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  sucursalId  String
+  sucursal    Sucursal  @relation(fields: [sucursalId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+
+  @@unique([warehouseId, sucursalId])
+  @@index([sucursalId])
+  @@map("warehouse_sucursales")
+}
+
 model Sucursal {
   id             String       @id @default(cuid())
   organizationId String
@@ -345,37 +388,42 @@ model Sucursal {
   defaultDeliveryWindow String?
   /// Como llega la mercancia por omision ("Entregar en domicilio", "Recoge en sucursal").
   defaultShippingMethod String?
-  isActive              Boolean  @default(true)
+  isActive              Boolean    @default(true)
+  /// A que almacen se descuenta lo que no dice de cual. Las ventas toman el del platillo; este
+  /// es el respaldo para los platillos que no tengan almacen asignado. Nulo mientras no se
+  /// configure, y entonces esas salidas se quedan sin almacen en vez de inventarle uno.
+  defaultWarehouseId    String?
+  defaultWarehouse      Warehouse? @relation("AlmacenPorOmision", fields: [defaultWarehouseId], references: [id])
   /// Slug unico (global, no solo por organizacion) para la URL publica de la tienda en linea de
   /// esta sucursal (ej. /store/mi-dark-kitchen). Nulo mientras no se configure.
-  storeSlug             String?  @unique
+  storeSlug             String?    @unique
   /// Si la tienda en linea esta habilitada para recibir pedidos publicos ahorita mismo.
-  storeEnabled          Boolean  @default(false)
+  storeEnabled          Boolean    @default(false)
   /// Direccion de origen para calcular km de envio a domicilio (geocodificada a lat/lng al
   /// guardarse en Configuracion).
   businessAddress       String?
-  businessLat           Decimal? @db.Decimal(10, 6)
-  businessLng           Decimal? @db.Decimal(10, 6)
+  businessLat           Decimal?   @db.Decimal(10, 6)
+  businessLng           Decimal?   @db.Decimal(10, 6)
   /// Cuota fija de envio, independiente de la distancia.
-  deliveryBaseFee       Decimal  @default(0) @db.Decimal(10, 2)
+  deliveryBaseFee       Decimal    @default(0) @db.Decimal(10, 2)
   /// Precio por km recorrido (ruta real, no linea recta) que se suma a deliveryBaseFee.
-  deliveryPricePerKm    Decimal  @default(0) @db.Decimal(10, 2)
+  deliveryPricePerKm    Decimal    @default(0) @db.Decimal(10, 2)
   /// Pedido minimo (subtotal de platillos, sin contar el envio) para poder pedir a domicilio.
-  deliveryMinOrder      Decimal  @default(0) @db.Decimal(12, 2)
+  deliveryMinOrder      Decimal    @default(0) @db.Decimal(12, 2)
   /// Distancia maxima (km, ruta real) a la que se acepta enviar a domicilio. 0 = sin limite.
-  deliveryMaxKm         Decimal  @default(0) @db.Decimal(6, 2)
+  deliveryMaxKm         Decimal    @default(0) @db.Decimal(6, 2)
   /// Horarios de entrega (opcional): si deliverySlotsCount > 0, el cliente debe elegir uno de los
   /// horarios generados a partir de deliveryStartTime + deliverySlotMinutes x deliverySlotsCount
   /// (ej. inicio "14:00", cada 30 min, 4 horarios -> 14:00, 14:30, 15:00, 15:30). Cada horario
   /// admite hasta deliverySlotCapacity pedidos antes de bloquearse para nuevos clientes.
   deliveryStartTime     String?
-  deliverySlotMinutes   Int      @default(30)
-  deliverySlotsCount    Int      @default(0)
-  deliverySlotCapacity  Int      @default(1)
+  deliverySlotMinutes   Int        @default(30)
+  deliverySlotsCount    Int        @default(0)
+  deliverySlotCapacity  Int        @default(1)
   /// Dias minimos de anticipacion que debe tener una fecha de StoreDeliveryDate para que el
   /// cliente la pueda elegir (ej. 7 = solo se puede pedir con una semana de anticipacion).
-  deliveryLeadDays      Int      @default(0)
-  createdAt             DateTime @default(now())
+  deliveryLeadDays      Int        @default(0)
+  createdAt             DateTime   @default(now())
 
   purchases                 Purchase[]
   purchaseOrders            PurchaseOrder[]
@@ -412,6 +460,7 @@ model Sucursal {
   bitacoraDeCuentas         AccountActivity[]
   depositosDeVenta          SaleDeposit[]
   listasDePedido            SupplierOrderLine[]
+  almacenes                 WarehouseSucursal[]
 
   @@unique([organizationId, name])
   @@index([organizationId])

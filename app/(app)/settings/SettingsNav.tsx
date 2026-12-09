@@ -19,6 +19,7 @@ const TABS: { href: string; label: string; soloDueno: boolean; soloCuentas?: boo
   { href: "/settings/comisiones", label: "Comisiones de terminal", soloDueno: false, soloCuentas: true },
   { href: "/settings/suppliers", label: "Proveedores", soloDueno: false },
   { href: "/settings/sucursales", label: "Sucursales", soloDueno: true },
+  { href: "/settings/almacenes", label: "Almacenes", soloDueno: true },
   { href: "/settings/fiscal", label: "Datos fiscales", soloDueno: true },
   { href: "/settings/orden-compra", label: "Orden de compra", soloDueno: true },
   { href: "/settings/store", label: "Tienda en linea", soloDueno: true },
