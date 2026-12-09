@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { parseRecipesWorkbook, type RowError } from "@/lib/excel/import-recipes";
+import { ponerIngredientes, ErroresDeIngredientes } from "@/lib/recipes/cargar-ingredientes";
 
 export type ImportRecipesState = {
   errors?: RowError[];
@@ -13,30 +14,37 @@ export type ImportRecipesState = {
     platillosCreados: number;
     subrecetasCreadas: number;
     actualizadas: number;
+    ingredientesPuestos: number;
+    recetasConIngredientes: number;
     omitidas: { name: string; excelRow: number }[];
     categoriasNuevas: string[];
   };
 };
 
 /**
- * Carga masiva de recetas desde la plantilla de Excel: platillos y subrecetas juntos.
+ * Carga masiva de recetas desde la plantilla de Excel: encabezados e ingredientes.
  *
- * Da de alta el ENCABEZADO de cada receta -nombre, categoria, rendimiento, si se vende y a
- * cuanto-, no sus ingredientes. Es el esqueleto del recetario; el costo llega despues, con los
- * ingredientes capturados o con Recetas > Cargar costos.
+ * Dos hojas. "Recetas" trae el encabezado de cada una -nombre, categoria, rendimiento, si se
+ * vende y a cuanto- e "Ingredientes" trae lo que lleva cada una, a renglon por ingrediente.
+ * La segunda es opcional: sin ella las recetas nacen vacias, como antes.
  *
- * Tres decisiones que conviene tener a la vista:
+ * Cuatro decisiones que conviene tener a la vista:
  *
- * - Es todo o nada en cuanto a errores de formato: una sola fila mal devuelve TODOS los errores
- *   juntos y no guarda nada, para corregir una vez y volver a subir el mismo archivo en vez de
- *   descubrir los problemas de uno en uno.
+ * - Es todo o nada, y ahora de verdad: las recetas Y sus ingredientes se escriben dentro de una
+ *   sola transaccion. Si un ingrediente no se puede resolver, no queda ni medio recetario a
+ *   medias. Antes de esto, validar los ingredientes exigia que las recetas ya existieran, y
+ *   crearlas para luego fallar habria dejado basura que alguien tendria que borrar a mano.
  *
- * - Da de alta en el negocio entero, porque desde diciembre de 2026 una receta es de la empresa
- *   y no de una sucursal. Subir el mismo archivo desde otra sucursal ya no crea nada: encuentra
- *   las que existen y, si se marca la casilla, nada mas las actualiza.
+ * - Los ingredientes se resuelven POR NOMBRE contra los productos del negocio y contra las
+ *   recetas -las que ya existian y las de este mismo archivo-, asi que el orden de las filas da
+ *   igual: una receta puede usar como ingrediente a otra que viene veinte renglones mas abajo.
  *
- * - Un nombre que ya existe no se pisa por omision. El archivo de un punto de venta trae
- *   precios viejos con frecuencia, y sobrescribir el menu entero sin que lo pidan seria
+ * - Aqui NO se crean productos. Una categoria que no existe se crea, porque es una etiqueta;
+ *   un producto no, porque lleva unidad base, rendimiento y costo, y adivinarlos dejaria el
+ *   catalogo lleno de productos en cero que costean recetas en cero sin que se note.
+ *
+ * - Un nombre de receta que ya existe no se pisa por omision. El archivo de un punto de venta
+ *   trae precios viejos con frecuencia, y sobrescribir el menu entero sin que lo pidan seria
  *   irreversible.
  */
 export async function importRecipes(
@@ -62,7 +70,7 @@ export async function importRecipes(
     return { message: "No se pudo leer el archivo. Vuelve a elegirlo e intenta de nuevo." };
   }
 
-  const { rows, errors } = await parseRecipesWorkbook(buffer);
+  const { rows, ingredientes, errors } = await parseRecipesWorkbook(buffer);
   if (errors.length > 0) return { errors };
 
   try {
@@ -96,19 +104,12 @@ export async function importRecipes(
     // asi que dar de alta encima reventaria la carga entera con un error de base de datos.
     const existentes = await prisma.recipe.findMany({
       where: { organizationId: user.organizationId },
-      select: { id: true, name: true },
+      select: { id: true, name: true, yieldUnit: true },
     });
     const existentePorNombre = new Map(existentes.map((r) => [r.name.toUpperCase(), r]));
 
     const omitidas: { name: string; excelRow: number }[] = [];
-    const porCrear: {
-      name: string;
-      categoryId: string | null;
-      yieldQty: string;
-      yieldUnit: (typeof rows)[number]["yieldUnit"];
-      isMenuItem: boolean;
-      sellingPrice: string | null;
-    }[] = [];
+    const porCrear: ((typeof rows)[number] & { categoryId: string | null })[] = [];
     const porActualizar: { id: string; data: Record<string, unknown> }[] = [];
 
     for (const row of rows) {
@@ -116,77 +117,84 @@ export async function importRecipes(
         ? (categoriaPorNombre.get(row.categoryName.toUpperCase())?.id ?? null)
         : null;
 
-      const datos = {
-        // Dejar la categoria vacia no desasigna la que ya tenia: una celda en blanco es "no lo
-        // estoy tocando", no "quitaselo".
-        ...(categoryId ? { categoryId } : {}),
-        yieldQty: row.yieldQty,
-        yieldUnit: row.yieldUnit,
-        isMenuItem: row.isMenuItem,
-        ...(row.sellingPrice !== null ? { sellingPrice: row.sellingPrice } : {}),
-      };
-
       const existente = existentePorNombre.get(row.name.toUpperCase());
       if (existente) {
         if (!actualizarExistentes) {
           omitidas.push({ name: row.name, excelRow: row.excelRow });
           continue;
         }
-        porActualizar.push({ id: existente.id, data: datos });
+        porActualizar.push({
+          id: existente.id,
+          data: {
+            // Dejar la categoria vacia no desasigna la que ya tenia: una celda en blanco es
+            // "no lo estoy tocando", no "quitaselo".
+            ...(categoryId ? { categoryId } : {}),
+            yieldQty: row.yieldQty,
+            yieldUnit: row.yieldUnit,
+            isMenuItem: row.isMenuItem,
+            ...(row.sellingPrice !== null ? { sellingPrice: row.sellingPrice } : {}),
+          },
+        });
         continue;
       }
-
-      porCrear.push({
-        name: row.name,
-        categoryId,
-        yieldQty: row.yieldQty,
-        yieldUnit: row.yieldUnit,
-        isMenuItem: row.isMenuItem,
-        sellingPrice: row.sellingPrice,
-      });
+      porCrear.push({ ...row, categoryId });
     }
 
-    if (porCrear.length > 0) {
-      await prisma.recipe.createMany({
-        data: porCrear.map((r) => ({
+    // --- Todo lo que escribe va junto: o queda el recetario completo, o no queda nada ---
+    const resultado = await prisma.$transaction(
+      async (tx) => {
+        if (porCrear.length > 0) {
+          await tx.recipe.createMany({
+            data: porCrear.map((r) => ({
+              organizationId: user.organizationId,
+              // Rastro de donde se capturo, no alcance: la receta se ve igual desde cualquier
+              // sucursal del negocio.
+              sucursalId: user.sucursalId,
+              name: r.name,
+              categoryId: r.categoryId,
+              yieldQty: r.yieldQty,
+              yieldUnit: r.yieldUnit,
+              isMenuItem: r.isMenuItem,
+              sellingPrice: r.sellingPrice,
+            })),
+          });
+
+          // La bitacora se llena aparte porque createMany no devuelve los ids.
+          const creadas = await tx.recipe.findMany({
+            where: { organizationId: user.organizationId, name: { in: porCrear.map((r) => r.name) } },
+            select: { id: true },
+          });
+          await tx.recipeActivity.createMany({
+            data: creadas.map((r) => ({
+              organizationId: user.organizationId,
+              sucursalId: user.sucursalId,
+              recipeId: r.id,
+              type: "CREATED" as const,
+              message: "Dada de alta en carga masiva de recetas",
+              createdByUserId: user.id,
+            })),
+          });
+        }
+
+        for (const u of porActualizar) {
+          await tx.recipe.update({ where: { id: u.id }, data: u.data });
+        }
+
+        if (ingredientes.length === 0) {
+          return { ingredientesPuestos: 0, recetasConIngredientes: 0 };
+        }
+        return ponerIngredientes(tx, {
           organizationId: user.organizationId,
-          // Rastro de donde se capturo, no alcance: la receta se ve igual desde cualquier
-          // sucursal del negocio.
           sucursalId: user.sucursalId,
-          name: r.name,
-          categoryId: r.categoryId,
-          yieldQty: r.yieldQty,
-          yieldUnit: r.yieldUnit,
-          isMenuItem: r.isMenuItem,
-          sellingPrice: r.sellingPrice,
-        })),
-      });
-
-      // La bitacora de cada receta se llena aparte porque createMany no devuelve los ids.
-      const creadas = await prisma.recipe.findMany({
-        where: { organizationId: user.organizationId, name: { in: porCrear.map((r) => r.name) } },
-        select: { id: true },
-      });
-      await prisma.recipeActivity.createMany({
-        data: creadas.map((r) => ({
-          organizationId: user.organizationId,
-          sucursalId: user.sucursalId,
-          recipeId: r.id,
-          type: "CREATED" as const,
-          message: "Dada de alta en carga masiva de recetas",
-          createdByUserId: user.id,
-        })),
-      });
-    }
-
-    // En lotes, para no abrir una transaccion larguisima con cientos de recetas.
-    const TAMANO_LOTE = 25;
-    for (let i = 0; i < porActualizar.length; i += TAMANO_LOTE) {
-      const lote = porActualizar.slice(i, i + TAMANO_LOTE);
-      await prisma.$transaction(
-        lote.map((u) => prisma.recipe.update({ where: { id: u.id }, data: u.data })),
-      );
-    }
+          userId: user.id,
+          ingredientes,
+        });
+      },
+      // Un recetario entero son varios createMany, no cientos de inserts sueltos, pero el
+      // archivo puede traer miles de ingredientes y el limite de 5 segundos de Prisma se queda
+      // corto. Con 5 MB de tope, dos minutos alcanzan de sobra.
+      { timeout: 120_000, maxWait: 15_000 },
+    );
 
     revalidatePath("/recipes");
     revalidatePath("/menu-engineering");
@@ -197,12 +205,15 @@ export async function importRecipes(
         platillosCreados: porCrear.filter((r) => r.isMenuItem).length,
         subrecetasCreadas: porCrear.filter((r) => !r.isMenuItem).length,
         actualizadas: porActualizar.length,
+        ingredientesPuestos: resultado.ingredientesPuestos,
+        recetasConIngredientes: resultado.recetasConIngredientes,
         omitidas,
         categoriasNuevas,
       },
     };
   } catch (error) {
-    // Sin esto, cualquier fallo de base de datos tumbaba la pantalla sin decir nada.
+    // Los errores de fila viajan como excepcion para que la transaccion se deshaga sola.
+    if (error instanceof ErroresDeIngredientes) return { errors: error.errores };
     console.error("import-recipes error:", error);
     const detalle = error instanceof Error ? error.message : String(error);
     return { message: `No se pudo guardar la carga. El sistema reporto: ${detalle.slice(0, 300)}` };

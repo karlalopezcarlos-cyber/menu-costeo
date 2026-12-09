@@ -14,8 +14,8 @@ export default async function ImportRecipesPage() {
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand-500">Recetas</p>
           <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-neutral-900">Carga masiva</h1>
           <p className="mt-1 text-sm text-neutral-500">
-            Da de alta tu recetario completo desde un Excel: platillos vendibles y subrecetas en
-            el mismo archivo. Esto crea el encabezado de cada receta, no sus ingredientes.
+            Da de alta tu recetario completo desde un Excel: platillos vendibles y subrecetas
+            en el mismo archivo, con los ingredientes que lleva cada uno.
           </p>
         </div>
         <Link

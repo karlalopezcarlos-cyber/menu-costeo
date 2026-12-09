@@ -10,8 +10,15 @@ export default function ImportRecipesForm() {
   const [state, formAction, pending] = useActionState(importRecipes, initialState);
 
   if (state.result) {
-    const { platillosCreados, subrecetasCreadas, actualizadas, omitidas, categoriasNuevas } =
-      state.result;
+    const {
+      platillosCreados,
+      subrecetasCreadas,
+      actualizadas,
+      ingredientesPuestos,
+      recetasConIngredientes,
+      omitidas,
+      categoriasNuevas,
+    } = state.result;
     const creadas = platillosCreados + subrecetasCreadas;
     return (
       <div className="space-y-5">
@@ -44,9 +51,21 @@ export default function ImportRecipesForm() {
                 para que caigan donde van en el Estado de Resultados.
               </li>
             )}
-            {creadas > 0 && (
+            {ingredientesPuestos > 0 && (
+              <li>
+                {ingredientesPuestos}{" "}
+                {ingredientesPuestos === 1 ? "ingrediente puesto" : "ingredientes puestos"} en{" "}
+                {recetasConIngredientes}{" "}
+                {recetasConIngredientes === 1 ? "receta" : "recetas"}
+              </li>
+            )}
+            {creadas > recetasConIngredientes && (
               <li className="pt-1">
-                Quedaron sin ingredientes: entra a cada una y captura lo que lleva, o usa{" "}
+                {creadas - recetasConIngredientes === 1
+                  ? "1 receta quedo sin ingredientes"
+                  : `${creadas - recetasConIngredientes} recetas quedaron sin ingredientes`}
+                : entra a capturar lo que llevan, vuelve a subir el archivo con la hoja de
+                Ingredientes llena, o usa{" "}
                 <Link href="/recipes/costs" className="font-medium underline">
                   Cargar costos
                 </Link>{" "}
@@ -110,7 +129,9 @@ export default function ImportRecipesForm() {
               >
                 Descarga la plantilla
               </a>{" "}
-              — ya trae tus categorias, las unidades validas y el Si/No en menus desplegables.
+              — dos hojas: <b>Recetas</b> con el encabezado de cada una e{" "}
+              <b>Ingredientes</b> con lo que lleva. Ya trae tus categorias, tus productos y las
+              unidades en menus desplegables.
             </span>
           </li>
           <li className="flex gap-3">
@@ -118,7 +139,8 @@ export default function ImportRecipesForm() {
               2
             </span>
             <span>
-              Llenala. Borra las tres filas de ejemplo que vienen en gris. La hoja{" "}
+              Llenala. Borra las filas de ejemplo de las dos hojas (van en gris). La hoja de
+              Ingredientes es opcional: sin ella las recetas se crean vacias. La hoja{" "}
               <b>Instrucciones</b> explica cada columna.
             </span>
           </li>
@@ -152,8 +174,9 @@ export default function ImportRecipesForm() {
             Actualizar las recetas que ya existen
             <span className="block text-xs text-neutral-500">
               Reemplaza rendimiento, unidad, si se vende y el precio de las que coincidan por
-              nombre. No toca los ingredientes. Sin marcar, esas recetas se omiten y te las
-              reporto.
+              nombre. Sin marcar, esas recetas se omiten y te las reporto. Ojo: los ingredientes
+              de la hoja de Ingredientes se cargan de todos modos, y REEMPLAZAN los que la
+              receta ya tenia.
             </span>
           </span>
         </label>
@@ -182,8 +205,13 @@ export default function ImportRecipesForm() {
           </p>
           <ul className="mt-2 max-h-64 space-y-1 overflow-y-auto text-sm text-red-700">
             {state.errors.map((e, i) => (
-              <li key={`${e.excelRow}-${i}`}>
-                {e.excelRow > 0 ? <b>Fila {e.excelRow}: </b> : null}
+              <li key={`${e.hoja ?? ""}-${e.excelRow}-${i}`}>
+                {e.excelRow > 0 ? (
+                  <b>
+                    {e.hoja === "Ingredientes" ? "Ingredientes, fila" : "Recetas, fila"} {e.excelRow}
+                    :{" "}
+                  </b>
+                ) : null}
                 {e.message}
               </li>
             ))}

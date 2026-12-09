@@ -26,10 +26,29 @@ export type ParsedRecipeRow = {
   sellingPrice: string | null;
 };
 
-export type RowError = { excelRow: number; message: string };
+export type RowError = {
+  excelRow: number;
+  message: string;
+  /** De que hoja viene, para que el aviso diga "Ingredientes fila 12" y no solo "fila 12". */
+  hoja?: "Recetas" | "Ingredientes";
+};
+
+/** Un renglon de la hoja de Ingredientes. Los nombres se resuelven al guardar, no aqui. */
+export type ParsedIngredientRow = {
+  /** Fila del Excel, contando desde el 1 de SU hoja. */
+  excelRow: number;
+  recipeName: string;
+  ingredientName: string;
+  /** Null = que lo adivine por el nombre. Solo hace falta cuando el nombre esta en los dos lados. */
+  tipo: "PRODUCTO" | "SUBRECETA" | null;
+  quantity: string;
+  unit: UnitValue;
+};
 
 export type ParseRecipesResult = {
   rows: ParsedRecipeRow[];
+  /** Vacio cuando el archivo no trae hoja de Ingredientes: cargar solo encabezados es valido. */
+  ingredientes: ParsedIngredientRow[];
   errors: RowError[];
 };
 
@@ -95,6 +114,7 @@ export async function parseRecipesWorkbook(buffer: Buffer): Promise<ParseRecipes
   } catch {
     return {
       rows: [],
+      ingredientes: [],
       errors: [
         {
           excelRow: 0,
@@ -106,7 +126,7 @@ export async function parseRecipesWorkbook(buffer: Buffer): Promise<ParseRecipes
 
   const sheet = workbook.getWorksheet("Recetas") ?? workbook.worksheets[0];
   if (!sheet) {
-    return { rows: [], errors: [{ excelRow: 0, message: "El archivo no tiene ninguna hoja con datos." }] };
+    return { rows: [], ingredientes: [], errors: [{ excelRow: 0, message: "El archivo no tiene ninguna hoja con datos." }] };
   }
 
   const colNombre = columnaPorEncabezado(sheet, "NOMBRE") ?? 1;
@@ -119,6 +139,7 @@ export async function parseRecipesWorkbook(buffer: Buffer): Promise<ParseRecipes
   if (!colVendible) {
     return {
       rows: [],
+      ingredientes: [],
       errors: [
         {
           excelRow: 0,
@@ -149,7 +170,7 @@ export async function parseRecipesWorkbook(buffer: Buffer): Promise<ParseRecipes
     // Las filas completamente vacias se ignoran: son las que quedan al borrar los ejemplos.
     if (!name && !categoriaRaw && !rendimientoRaw && !unidadRaw && !vendibleRaw && !precioRaw) return;
 
-    const push = (message: string) => errors.push({ excelRow, message });
+    const push = (message: string) => errors.push({ excelRow, message, hoja: "Recetas" });
 
     if (!name) {
       push("Falta el nombre de la receta.");
@@ -254,9 +275,120 @@ export async function parseRecipesWorkbook(buffer: Buffer): Promise<ParseRecipes
     });
   });
 
-  if (rows.length === 0 && errors.length === 0) {
+  const ingredientes = leerIngredientes(workbook, errors);
+
+  if (rows.length === 0 && ingredientes.length === 0 && errors.length === 0) {
     errors.push({ excelRow: 0, message: "El archivo no tiene ninguna fila con datos." });
   }
 
-  return { rows, errors };
+  return { rows, ingredientes, errors };
+}
+
+/**
+ * La hoja de Ingredientes: que lleva cada receta y cuanto.
+ *
+ * Es una hoja aparte y no columnas a lo ancho ("Ingrediente 1", "Ingrediente 2"...) porque a lo
+ * ancho hay que decidir de antemano cuantos ingredientes cabe tener, y la receta numero
+ * treinta y uno no cabe. Asi es un renglon por ingrediente y no hay tope.
+ *
+ * Aqui NO se resuelven los nombres contra la base: eso lo hace quien guarda, que es el unico
+ * que puede saber si "SALSA VERDE" es un producto o una subreceta y si las unidades son
+ * compatibles. Esta funcion solo valida lo que se puede validar leyendo el archivo.
+ */
+function leerIngredientes(workbook: ExcelJS.Workbook, errors: RowError[]): ParsedIngredientRow[] {
+  const hoja = workbook.getWorksheet("Ingredientes");
+  // Sin hoja de ingredientes se cargan nada mas los encabezados, que es lo que hacia la version
+  // anterior de la plantilla. Los archivos ya llenos con aquella tienen que seguir funcionando.
+  if (!hoja) return [];
+
+  const colReceta = columnaPorEncabezado(hoja, "RECETA") ?? 1;
+  const colIngrediente = columnaPorEncabezado(hoja, "INGREDIENTE") ?? 2;
+  const colTipo = columnaPorEncabezado(hoja, "TIPO");
+  const colCantidad = columnaPorEncabezado(hoja, "CANTIDAD");
+  const colUnidad = columnaPorEncabezado(hoja, "UNIDAD");
+
+  const ingredientes: ParsedIngredientRow[] = [];
+  // Un mismo ingrediente dos veces en la misma receta: la segunda pisaria a la primera en
+  // silencio, y el costo saldria con la cantidad equivocada sin que nada avisara.
+  const vistos = new Map<string, number>();
+
+  const leer = (row: ExcelJS.Row, col: number | null): string =>
+    col ? cellText(row.getCell(col).value) : "";
+
+  hoja.eachRow((row, excelRow) => {
+    if (excelRow === 1) return;
+
+    const recipeName = leer(row, colReceta);
+    const ingredientName = leer(row, colIngrediente);
+    const tipoRaw = leer(row, colTipo);
+    const cantidadRaw = leer(row, colCantidad);
+    const unidadRaw = leer(row, colUnidad);
+
+    if (!recipeName && !ingredientName && !tipoRaw && !cantidadRaw && !unidadRaw) return;
+
+    const push = (message: string) => errors.push({ excelRow, message, hoja: "Ingredientes" });
+
+    if (!recipeName) {
+      push("Falta decir de que receta es este ingrediente.");
+      return;
+    }
+    if (!ingredientName) {
+      push(`Falta el ingrediente de "${recipeName}".`);
+      return;
+    }
+
+    const clave = `${recipeName.toUpperCase()}\u0000${ingredientName.toUpperCase()}`;
+    const anterior = vistos.get(clave);
+    if (anterior) {
+      push(`"${ingredientName}" ya venia en "${recipeName}" en la fila ${anterior}. Junta las dos cantidades en un solo renglon.`);
+      return;
+    }
+    vistos.set(clave, excelRow);
+
+    let tipo: ParsedIngredientRow["tipo"] = null;
+    if (tipoRaw) {
+      const t = tipoRaw.toUpperCase();
+      if (t.startsWith("PROD")) tipo = "PRODUCTO";
+      else if (t.startsWith("SUB")) tipo = "SUBRECETA";
+      else {
+        push(`Tipo "${tipoRaw}" no valido. Dejalo vacio, o escribe Producto o Subreceta.`);
+        return;
+      }
+    }
+
+    const cantidad = parseNumber(cantidadRaw);
+    if (!cantidad) {
+      push(
+        cantidadRaw
+          ? `Cantidad "${cantidadRaw}" no es un numero.`
+          : `Falta la cantidad de "${ingredientName}" en "${recipeName}".`,
+      );
+      return;
+    }
+    if (cantidad.lte(0)) {
+      push(`La cantidad de "${ingredientName}" debe ser mayor a cero.`);
+      return;
+    }
+
+    const unit = unidadRaw ? UNIT_BY_INPUT.get(unidadRaw.toUpperCase()) : undefined;
+    if (!unit) {
+      push(
+        unidadRaw
+          ? `Unidad "${unidadRaw}" no valida. Usa una de: ${UNITS.map((u) => UNIT_LABELS[u]).join(", ")}.`
+          : `Falta la unidad de "${ingredientName}" en "${recipeName}".`,
+      );
+      return;
+    }
+
+    ingredientes.push({
+      excelRow,
+      recipeName,
+      ingredientName,
+      tipo,
+      quantity: cantidad.toString(),
+      unit,
+    });
+  });
+
+  return ingredientes;
 }
