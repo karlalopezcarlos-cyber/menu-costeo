@@ -4,7 +4,7 @@ import { useActionState, useEffect, useState } from "react";
 import Link from "next/link";
 import { formatMoney } from "@/lib/format";
 import type { CuentaConSaldo } from "@/lib/cuentas/cuentas";
-import { archivarCuenta, crearCuenta, registrarTraspaso, type CuentaState } from "./actions";
+import { archivarCuenta, borrarCuenta, crearCuenta, registrarTraspaso, type CuentaState } from "./actions";
 import { todayDateInputValue } from "@/lib/date-inputs";
 
 export type BitacoraFila = {
@@ -150,16 +150,19 @@ function TablaCuentas({ activas, archivadas }: { activas: CuentaConSaldo[]; arch
                   )}
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <form action={archivarCuenta} className="inline">
-                    <input type="hidden" name="accountId" value={c.id} />
-                    <input type="hidden" name="activar" value="0" />
-                    <button
-                      type="submit"
-                      className="text-xs font-medium text-neutral-400 transition-colors hover:text-neutral-700"
-                    >
-                      Archivar
-                    </button>
-                  </form>
+                  <span className="inline-flex items-center gap-3">
+                    <form action={archivarCuenta} className="inline">
+                      <input type="hidden" name="accountId" value={c.id} />
+                      <input type="hidden" name="activar" value="0" />
+                      <button
+                        type="submit"
+                        className="text-xs font-medium text-neutral-400 transition-colors hover:text-neutral-700"
+                      >
+                        Archivar
+                      </button>
+                    </form>
+                    <BotonBorrar cuenta={c} />
+                  </span>
                 </td>
               </tr>
             ))}
@@ -188,6 +191,7 @@ function TablaCuentas({ activas, archivadas }: { activas: CuentaConSaldo[]; arch
                       Reactivar
                     </button>
                   </form>
+                  <BotonBorrar cuenta={c} />
                 </span>
               </li>
             ))}
@@ -429,6 +433,45 @@ function FormularioTraspaso({ cuentas, onListo }: { cuentas: CuentaConSaldo[]; o
           Cancelar
         </button>
       </div>
+    </form>
+  );
+}
+
+/**
+ * Borrar de raiz, para la cuenta que se dio de alta por error.
+ *
+ * Solo aparece cuando la cuenta no tiene un solo movimiento. Ensenar "Eliminar" en una cuenta
+ * con dinero y que al darle salga un error seria ofrecer algo que no existe: quien lo intente
+ * en medio de la jornada se queda pensando que la app fallo, no que la regla es esa.
+ *
+ * Y lleva confirmacion con el nombre adentro, porque "Archivar" y "Eliminar" quedan a dos
+ * centimetros uno del otro y solo uno de los dos se puede deshacer.
+ */
+function BotonBorrar({ cuenta }: { cuenta: CuentaConSaldo }) {
+  if (cuenta.movimientos > 0) return null;
+  return (
+    <form
+      action={borrarCuenta}
+      className="inline"
+      onSubmit={(e) => {
+        if (
+          !confirm(
+            `Esto borra "${cuenta.nombre}" para siempre y no se puede deshacer. ` +
+              "No tiene movimientos, asi que no se pierde dinero. ¿La borro?",
+          )
+        ) {
+          e.preventDefault();
+        }
+      }}
+    >
+      <input type="hidden" name="accountId" value={cuenta.id} />
+      <button
+        type="submit"
+        title="Borrarla de raiz. Solo se puede porque no tiene movimientos."
+        className="text-xs font-medium text-neutral-400 transition-colors hover:text-red-600"
+      >
+        Eliminar
+      </button>
     </form>
   );
 }

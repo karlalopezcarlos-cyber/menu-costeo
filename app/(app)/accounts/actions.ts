@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
@@ -554,4 +555,73 @@ export async function ponerSaldoReal(
   } catch (error) {
     return { error: error instanceof Error ? error.message : "No se pudo ajustar el saldo." };
   }
+}
+
+/**
+ * Borrar una cuenta de raiz, para cuando se dio de alta por error.
+ *
+ * Archivar sigue siendo lo normal: una cuenta por la que paso dinero no se borra nunca, porque
+ * borrarla dejaria huerfano todo ese dinero. Esto es para la otra cosa, la que no tiene
+ * remedio con archivar: la cuenta que no debio existir, que ahi se queda estorbando en la
+ * lista y confundiendo a quien captura.
+ *
+ * Tres candados, y el tercero no es obvio:
+ *
+ *  1. Sin movimientos. Es el que pidio Karla y es el que de verdad importa.
+ *  2. Sin arqueos. Un arqueo sin movimientos es raro pero es alguien que ya conto dinero ahi
+ *     y lo anoto; borrarlo seria tirar un dato que alguien escribio a mano.
+ *  3. Sin borrados en su bitacora. Si a esta cuenta ya le borraron movimientos, entonces no
+ *     es una cuenta que no debio existir: es una que quedo vacia. La diferencia importa,
+ *     porque sin este candado el camino "capturo, borro los movimientos, borro la cuenta"
+ *     deja la base igual que si nada hubiera pasado nunca.
+ */
+export async function borrarCuenta(formData: FormData): Promise<void> {
+  const user = await requireCuentas();
+  const id = String(formData.get("accountId") ?? "");
+
+  const cuenta = await prisma.account.findFirst({
+    where: { id, ...cuentasVisibles(user.organizationId, user.sucursalId) },
+    select: {
+      id: true,
+      name: true,
+      last4: true,
+      _count: { select: { movements: true, arqueos: true } },
+    },
+  });
+  if (!cuenta) throw new Error("Esa cuenta no existe o no es de esta sucursal.");
+
+  const etiqueta = etiquetaDeCuenta({ nombre: cuenta.name, ultimos4: cuenta.last4 });
+
+  if (cuenta._count.movements > 0) {
+    throw new Error(
+      `${etiqueta} tiene ${cuenta._count.movements} movimiento(s): no se puede borrar, archivala. ` +
+        "Borrarla dejaria huerfano el dinero que paso por ella.",
+    );
+  }
+  if (cuenta._count.arqueos > 0) {
+    throw new Error(
+      `${etiqueta} tiene arqueos capturados: no se puede borrar, archivala. Alguien ya conto dinero ahi.`,
+    );
+  }
+
+  const borrados = await prisma.accountActivity.count({
+    where: { accountId: id, type: { in: ["MOVIMIENTO_BORRADO", "DEPOSITO_BORRADO"] } },
+  });
+  if (borrados > 0) {
+    throw new Error(
+      `A ${etiqueta} ya le borraron movimientos antes, asi que no es una cuenta creada por error: ` +
+        "archivala para que su historial no desaparezca.",
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    // La bitacora de la cuenta se va con ella: apunta a la cuenta por llave foranea y no hay
+    // donde dejarla colgando. Es aceptable justo porque los candados de arriba garantizan que
+    // lo unico que dice es que se creo y, si acaso, que se le cambio el nombre.
+    await tx.accountActivity.deleteMany({ where: { accountId: id } });
+    await tx.account.delete({ where: { id } });
+  });
+
+  revalidatePath("/accounts");
+  redirect("/accounts");
 }
