@@ -53,6 +53,8 @@ async function main() {
     return;
   }
 
+  const creados: string[] = [];
+
   try {
     await prisma.$transaction(async (tx) => {
       const base = {
@@ -65,9 +67,10 @@ async function main() {
 
       // 1. Recien creada y vacia: se puede.
       const limpia = await tx.account.create({
-        data: { ...base, name: `__LIMPIA_${Date.now()}` },
+        data: { ...base, name: `ZZPRUEBA-LIMPIA-${Date.now()}` },
         select: { id: true },
       });
+      creados.push(limpia.id);
       await tx.accountActivity.create({
         data: {
           organizationId: suc.organizationId,
@@ -84,9 +87,10 @@ async function main() {
 
       // 2. Con un movimiento: no.
       const conMovimiento = await tx.account.create({
-        data: { ...base, name: `__CONMOV_${Date.now()}` },
+        data: { ...base, name: `ZZPRUEBA-CONMOV-${Date.now()}` },
         select: { id: true },
       });
+      creados.push(conMovimiento.id);
       await tx.accountMovement.create({
         data: {
           organizationId: suc.organizationId,
@@ -106,9 +110,10 @@ async function main() {
 
       // 3. Con arqueo pero sin movimientos: tampoco.
       const conArqueo = await tx.account.create({
-        data: { ...base, name: `__CONARQ_${Date.now()}` },
+        data: { ...base, name: `ZZPRUEBA-CONARQ-${Date.now()}` },
         select: { id: true },
       });
+      creados.push(conArqueo.id);
       await tx.arqueoDeCuenta.create({
         data: {
           organizationId: suc.organizationId,
@@ -126,9 +131,10 @@ async function main() {
       // 4. Vacia PERO con borrados en la bitacora: el candado que tapa el atajo de
       //    "capturo, borro los movimientos, borro la cuenta".
       const limpiada = await tx.account.create({
-        data: { ...base, name: `__LIMPIADA_${Date.now()}` },
+        data: { ...base, name: `ZZPRUEBA-LIMPIADA-${Date.now()}` },
         select: { id: true },
       });
+      creados.push(limpiada.id);
       await tx.accountActivity.create({
         data: {
           organizationId: suc.organizationId,
@@ -162,8 +168,12 @@ async function main() {
   }
 
   // La transaccion de verdad se deshizo.
-  const basura = await prisma.account.count({ where: { name: { startsWith: "__" } } });
-  afirmar(basura === 0, `la prueba dejo ${basura} cuentas de basura`);
+  //
+  // Por id y no por nombre: en SQL el guion bajo es comodin dentro de LIKE, asi que un
+  // `startsWith` con guiones bajos matchea casi cualquier nombre y declara basura lo que son
+  // las cuentas de verdad del cliente. Los ids no tienen ese problema.
+  const basura = await prisma.account.count({ where: { id: { in: creados } } });
+  afirmar(basura === 0, `la prueba dejo ${basura} cuentas en la base`);
 
   // Y el candado raro sigue escrito donde se aplica. Es la unica forma que tiene esta prueba
   // de enterarse si alguien quita esa regla de la accion de verdad.
