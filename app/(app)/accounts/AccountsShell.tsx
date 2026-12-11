@@ -440,15 +440,17 @@ function FormularioTraspaso({ cuentas, onListo }: { cuentas: CuentaConSaldo[]; o
 /**
  * Borrar de raiz, para la cuenta que se dio de alta por error.
  *
- * Solo aparece cuando la cuenta no tiene un solo movimiento. Ensenar "Eliminar" en una cuenta
- * con dinero y que al darle salga un error seria ofrecer algo que no existe: quien lo intente
- * en medio de la jornada se queda pensando que la app fallo, no que la regla es esa.
+ * Solo aparece cuando de verdad se puede borrar. Esa decision viene calculada desde el
+ * servidor con los mismos candados que aplica la accion, y no se deduce aqui: antes se miraba
+ * nada mas si tenia movimientos, se enseno en una cuenta que tenia otra cosa, y al darle salio
+ * una pantalla de error. Un boton que se ve pero no funciona se lee como que la app esta rota,
+ * no como que la regla es esa.
  *
  * Y lleva confirmacion con el nombre adentro, porque "Archivar" y "Eliminar" quedan a dos
  * centimetros uno del otro y solo uno de los dos se puede deshacer.
  */
 function BotonBorrar({ cuenta }: { cuenta: CuentaConSaldo }) {
-  if (cuenta.movimientos > 0) return null;
+  if (!cuenta.puedeBorrarse) return null;
   return (
     <form
       action={borrarCuenta}

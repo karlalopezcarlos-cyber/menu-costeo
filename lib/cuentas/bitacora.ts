@@ -29,7 +29,7 @@ export async function anotarEnCuenta(
   datos: {
     organizationId: string;
     sucursalId: string;
-    accountId: string;
+    accountId: string | null;
     type: AccountActivityType;
     message: string;
     createdByUserId: string | null;
@@ -52,7 +52,10 @@ export async function cargarBitacoraDeCuentas(
 ): Promise<EntradaBitacoraCuenta[]> {
   if (cuentaIds.length === 0) return [];
   const filas = await prisma.accountActivity.findMany({
-    where: { organizationId, accountId: { in: cuentaIds } },
+    // Los renglones sin cuenta son los de cuentas ya borradas: entran igual, porque si no,
+    // borrar una cuenta seguiria desapareciendo su historial de la pantalla aunque siga en la
+    // base. Van acotados a la organizacion, como todo lo demas.
+    where: { organizationId, OR: [{ accountId: { in: cuentaIds } }, { accountId: null }] },
     orderBy: { createdAt: "desc" },
     take: limite,
     select: {
@@ -69,7 +72,7 @@ export async function cargarBitacoraDeCuentas(
     id: f.id,
     tipo: f.type,
     mensaje: f.message,
-    cuenta: f.account.name,
+    cuenta: f.account?.name ?? "Cuenta borrada",
     quien: f.createdBy?.name?.trim() || f.createdBy?.email || "Alguien que ya no esta en el sistema",
     cuando: f.createdAt,
   }));

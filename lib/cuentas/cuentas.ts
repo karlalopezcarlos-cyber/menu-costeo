@@ -34,11 +34,21 @@ export type CuentaConSaldo = {
   saldoConciliado: number;
   /**
    * Cuantos movimientos tiene en total. Viaja aparte de los dos de abajo porque la pregunta
-   * "¿esta cuenta esta vacia?" -la que decide si se puede borrar- no se contesta sumando dos
-   * cifras de conciliacion: hacerlo asi ata una regla de borrado a un detalle que nada tiene
-   * que ver, y el dia que cambie una, la otra se rompe en silencio.
+   * "¿esta cuenta esta vacia?" no se contesta sumando dos cifras de conciliacion: hacerlo asi
+   * ata una regla a un detalle que nada tiene que ver, y el dia que cambie una, la otra se
+   * rompe en silencio.
    */
   movimientos: number;
+  /**
+   * Si se puede borrar de raiz: sin movimientos y sin arqueos, los mismos dos candados que
+   * aplica `borrarCuenta`.
+   *
+   * Viaja desde aqui y no se deduce en la pantalla porque ya paso lo contrario: el boton
+   * miraba solo los movimientos, se ensenaba en una cuenta que tenia otra cosa, y al darle
+   * salia una pantalla de error. Un boton que se ve pero no funciona se lee como que la app
+   * esta rota, no como que la regla es esa.
+   */
+  puedeBorrarse: boolean;
   /** Cuantos movimientos siguen sin marcar contra el estado de cuenta. */
   sinConciliar: number;
   /** Cuantos si estan marcados. Cero con un saldoConciliado distinto de cero = es el inicial. */
@@ -89,7 +99,7 @@ export async function cargarCuentasConSaldo(
   if (cuentas.length === 0) return [];
 
   const ids = cuentas.map((c) => c.id);
-  const [todos, conciliados] = await Promise.all([
+  const [todos, conciliados, arqueos] = await Promise.all([
     prisma.accountMovement.groupBy({
       by: ["accountId", "direction"],
       where: { accountId: { in: ids } },
@@ -102,7 +112,13 @@ export async function cargarCuentasConSaldo(
       _sum: { amount: true },
       _count: { _all: true },
     }),
+    prisma.arqueoDeCuenta.groupBy({
+      by: ["accountId"],
+      where: { accountId: { in: ids } },
+      _count: { _all: true },
+    }),
   ]);
+  const conArqueo = new Set(arqueos.map((a) => a.accountId));
 
   const neto = new Map<string, { saldo: number; movimientos: number }>();
   for (const fila of todos) {
@@ -139,6 +155,7 @@ export async function cargarCuentasConSaldo(
       saldo: inicial + n.saldo,
       saldoConciliado: inicial + k.saldo,
       movimientos: n.movimientos,
+      puedeBorrarse: n.movimientos === 0 && !conArqueo.has(c.id),
       sinConciliar: n.movimientos - k.movimientos,
       conciliados: k.movimientos,
       comisionPct: Number(c.commissionRate),

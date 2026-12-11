@@ -565,15 +565,18 @@ export async function ponerSaldoReal(
  * remedio con archivar: la cuenta que no debio existir, que ahi se queda estorbando en la
  * lista y confundiendo a quien captura.
  *
- * Tres candados, y el tercero no es obvio:
+ * Dos candados:
  *
- *  1. Sin movimientos. Es el que pidio Karla y es el que de verdad importa.
+ *  1. Sin movimientos. Es el que de verdad importa: borrar una cuenta con dinero dejaria
+ *     huerfano todo lo que paso por ella.
  *  2. Sin arqueos. Un arqueo sin movimientos es raro pero es alguien que ya conto dinero ahi
  *     y lo anoto; borrarlo seria tirar un dato que alguien escribio a mano.
- *  3. Sin borrados en su bitacora. Si a esta cuenta ya le borraron movimientos, entonces no
- *     es una cuenta que no debio existir: es una que quedo vacia. La diferencia importa,
- *     porque sin este candado el camino "capturo, borro los movimientos, borro la cuenta"
- *     deja la base igual que si nada hubiera pasado nunca.
+ *
+ * Hubo un tercero -no dejar borrar cuentas a las que ya les habian borrado movimientos- que
+ * existia nada mas porque la bitacora se iba con la cuenta, y entonces borrar era una forma de
+ * desaparecer el rastro. Ya no se va: la columna es opcional y la llave foranea la suelta. El
+ * candado sobraba y en la practica dejaba cuentas vacias imposibles de quitar, que es
+ * exactamente lo que esta funcion venia a resolver.
  */
 export async function borrarCuenta(formData: FormData): Promise<void> {
   const user = await requireCuentas();
@@ -604,21 +607,18 @@ export async function borrarCuenta(formData: FormData): Promise<void> {
     );
   }
 
-  const borrados = await prisma.accountActivity.count({
-    where: { accountId: id, type: { in: ["MOVIMIENTO_BORRADO", "DEPOSITO_BORRADO"] } },
-  });
-  if (borrados > 0) {
-    throw new Error(
-      `A ${etiqueta} ya le borraron movimientos antes, asi que no es una cuenta creada por error: ` +
-        "archivala para que su historial no desaparezca.",
-    );
-  }
-
   await prisma.$transaction(async (tx) => {
-    // La bitacora de la cuenta se va con ella: apunta a la cuenta por llave foranea y no hay
-    // donde dejarla colgando. Es aceptable justo porque los candados de arriba garantizan que
-    // lo unico que dice es que se creo y, si acaso, que se le cambio el nombre.
-    await tx.accountActivity.deleteMany({ where: { accountId: id } });
+    // Se anota ANTES de borrar, para que el renglon exista aunque algo truene despues. Queda
+    // apuntando a la cuenta y el SET NULL de la llave foranea lo suelta solo cuando la cuenta
+    // desaparece: el renglon se queda, sin cuenta, con el nombre escrito en el mensaje.
+    await anotarEnCuenta(tx, {
+      organizationId: user.organizationId,
+      sucursalId: user.sucursalId,
+      accountId: id,
+      type: "CUENTA_BORRADA",
+      message: `Borro de raiz la cuenta ${etiqueta}, que no tenia movimientos.`,
+      createdByUserId: user.id,
+    });
     await tx.account.delete({ where: { id } });
   });
 

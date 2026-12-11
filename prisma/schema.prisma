@@ -2327,6 +2327,8 @@ enum AccountActivityType {
   CONCILIACION
   /// Alguien dijo cuanto habia de verdad y el sistema guardo la diferencia.
   SALDO_AJUSTADO
+  /// La cuenta se borro de raiz. Queda sin accountId, por eso existe este tipo.
+  CUENTA_BORRADA
 }
 
 /// La bitacora de una cuenta: quien movio dinero, cuanto y cuando.
@@ -2339,8 +2341,12 @@ model AccountActivity {
   organization   Organization        @relation(fields: [organizationId], references: [id])
   sucursalId     String
   sucursal       Sucursal            @relation(fields: [sucursalId], references: [id])
-  accountId      String
-  account        Account             @relation(fields: [accountId], references: [id])
+  /// Nulo cuando la cuenta ya se borro. La bitacora NO se va con ella: si desapareciera,
+  /// borrar una cuenta seria la forma de borrar el rastro de lo que se hizo en ella, y el
+  /// trato de esta pantalla es que cada movimiento queda con nombre y hora. El mensaje ya
+  /// trae el nombre de la cuenta escrito, asi que el renglon se sigue entendiendo solo.
+  accountId      String?
+  account        Account?            @relation(fields: [accountId], references: [id], onDelete: SetNull)
   type           AccountActivityType
   message        String
 

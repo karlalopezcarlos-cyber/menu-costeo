@@ -39,10 +39,6 @@ async function sePuedeBorrar(tx: Prisma.TransactionClient, accountId: string): P
   if (!cuenta) return "no existe";
   if (cuenta._count.movements > 0) return "tiene movimientos";
   if (cuenta._count.arqueos > 0) return "tiene arqueos";
-  const borrados = await tx.accountActivity.count({
-    where: { accountId, type: { in: ["MOVIMIENTO_BORRADO", "DEPOSITO_BORRADO"] } },
-  });
-  if (borrados > 0) return "le borraron movimientos antes";
   return null;
 }
 
@@ -128,8 +124,10 @@ async function main() {
         "se dejo borrar una cuenta con arqueos capturados",
       );
 
-      // 4. Vacia PERO con borrados en la bitacora: el candado que tapa el atajo de
-      //    "capturo, borro los movimientos, borro la cuenta".
+      // 4. Una cuenta a la que ya le borraron movimientos SI se puede borrar. Hubo un
+      //    candado que lo impedia, y existia solo porque la bitacora se iba con la cuenta;
+      //    ahora sobrevive, asi que el candado sobraba y dejaba cuentas vacias atoradas para
+      //    siempre. Si alguien lo repone, este renglon se pone rojo.
       const limpiada = await tx.account.create({
         data: { ...base, name: `ZZPRUEBA-LIMPIADA-${Date.now()}` },
         select: { id: true },
@@ -145,20 +143,39 @@ async function main() {
         },
       });
       afirmar(
-        (await sePuedeBorrar(tx, limpiada.id)) === "le borraron movimientos antes",
-        "se dejo borrar una cuenta a la que ya le habian borrado movimientos",
+        (await sePuedeBorrar(tx, limpiada.id)) === null,
+        "una cuenta vacia a la que le borraron movimientos quedo imposible de borrar",
       );
 
-      // 5. Al borrar la limpia, su bitacora se va con ella y no queda colgando.
-      await tx.accountActivity.deleteMany({ where: { accountId: limpia.id } });
+      // 5. Lo que de verdad importa ahora: al borrar la cuenta, su bitacora NO se va con
+      //    ella. Si se fuera, borrar seria la manera de desaparecer el rastro de lo que se
+      //    hizo ahi, que es justo lo contrario de lo que promete la pantalla.
+      await tx.accountActivity.create({
+        data: {
+          organizationId: suc.organizationId,
+          sucursalId: suc.id,
+          accountId: limpia.id,
+          type: "CUENTA_BORRADA",
+          message: "Borro de raiz la cuenta de prueba.",
+        },
+      });
+      const antes = await tx.accountActivity.count({ where: { accountId: limpia.id } });
       await tx.account.delete({ where: { id: limpia.id } });
-      afirmar(
-        (await tx.accountActivity.count({ where: { accountId: limpia.id } })) === 0,
-        "quedaron renglones de bitacora apuntando a una cuenta borrada",
-      );
+
       afirmar(
         (await tx.account.count({ where: { id: limpia.id } })) === 0,
         "la cuenta no se borro",
+      );
+      afirmar(
+        (await tx.accountActivity.count({ where: { accountId: limpia.id } })) === 0,
+        "los renglones de bitacora siguen apuntando a una cuenta que ya no existe",
+      );
+      const sueltos = await tx.accountActivity.count({
+        where: { accountId: null, organizationId: suc.organizationId },
+      });
+      afirmar(
+        sueltos >= antes,
+        `la bitacora se perdio al borrar la cuenta: habia ${antes} renglones y quedaron ${sueltos} sueltos`,
       );
 
       throw new Error(SE_REVIENTA);
@@ -175,13 +192,19 @@ async function main() {
   const basura = await prisma.account.count({ where: { id: { in: creados } } });
   afirmar(basura === 0, `la prueba dejo ${basura} cuentas en la base`);
 
-  // Y el candado raro sigue escrito donde se aplica. Es la unica forma que tiene esta prueba
-  // de enterarse si alguien quita esa regla de la accion de verdad.
+  // Que el boton y la accion apliquen los MISMOS candados. Es la falla que ya ocurrio: la
+  // accion revisaba tres cosas, el boton una, y la cuenta que no cumplia las otras dos
+  // enseniaba un boton que tiraba una pantalla de error.
   const { readFileSync } = await import("node:fs");
-  const accion = readFileSync("app/(app)/accounts/actions.ts", "utf8");
+  const lista = readFileSync("lib/cuentas/cuentas.ts", "utf8");
   afirmar(
-    accion.includes("MOVIMIENTO_BORRADO") && accion.includes("DEPOSITO_BORRADO"),
-    "borrarCuenta ya no revisa los borrados de la bitacora: el atajo de limpiar y borrar quedo abierto",
+    lista.includes("puedeBorrarse: n.movimientos === 0 && !conArqueo.has(c.id)"),
+    "la lista ya no calcula puedeBorrarse con los dos candados: el boton puede volver a ensenarse donde truena",
+  );
+  const shell = readFileSync("app/(app)/accounts/AccountsShell.tsx", "utf8");
+  afirmar(
+    shell.includes("if (!cuenta.puedeBorrarse) return null;"),
+    "el boton de borrar dejo de usar puedeBorrarse y volvio a decidir por su cuenta",
   );
 
   console.log(`\n${ok + fallas.length} comprobaciones, ${fallas.length} fallas.`);
