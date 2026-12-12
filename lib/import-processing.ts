@@ -228,8 +228,12 @@ export async function recomputeDailySale(
   if (filas.length === 0) {
     // Ya no queda ningun renglon importado para ese dia: la venta que habian dejado se va con
     // ellos. Una venta capturada a mano no se toca.
+    //
+    // La sucursal es obligatoria aqui. Sin ella, recalcular un platillo de UNA sucursal borraba
+    // la venta de ese platillo en TODAS las del negocio, aunque la consulta de arriba solo
+    // hubiera mirado los renglones de esta.
     await prisma.dailySale.deleteMany({
-      where: { organizationId, recipeId, date, source: "import" },
+      where: { organizationId, sucursalId, recipeId, date, source: "import" },
     });
     return;
   }
@@ -250,7 +254,7 @@ export async function recomputeDailySale(
 
   await prisma.dailySale.upsert({
     where: {
-      organizationId_recipeId_date: { organizationId, recipeId, date },
+      organizationId_sucursalId_recipeId_date: { organizationId, sucursalId, recipeId, date },
     },
     create: {
       organizationId,

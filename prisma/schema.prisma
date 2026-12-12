@@ -1084,7 +1084,12 @@ model DailySale {
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 
-  @@unique([organizationId, recipeId, date])
+  /// La sucursal es parte de la llave: dos sucursales del MISMO negocio comparten el catalogo
+  /// de platillos, asi que sin ella no cabian las dos ventas del mismo platillo el mismo dia. La
+  /// segunda carga actualizaba el renglon de la otra sucursal —sus numeros, con el nombre
+  /// equivocado— y borrar ese dia en una se llevaba las ventas de la otra.
+  @@unique([organizationId, sucursalId, recipeId, date])
+  @@index([organizationId, recipeId, date])
   @@index([organizationId, date])
   @@index([sucursalId, date])
   @@index([createdByUserId])

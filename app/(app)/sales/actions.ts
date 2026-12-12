@@ -83,13 +83,23 @@ export async function upsertDailySale(
     // bitacora ("pasaron 10 a 12"), no solo el valor final.
     const anterior = await prisma.dailySale.findUnique({
       where: {
-        organizationId_recipeId_date: { organizationId: user.organizationId, recipeId: recipe.id, date },
+        organizationId_sucursalId_recipeId_date: {
+          organizationId: user.organizationId,
+          sucursalId: user.sucursalId,
+          recipeId: recipe.id,
+          date,
+        },
       },
     });
 
     const venta = await prisma.dailySale.upsert({
       where: {
-        organizationId_recipeId_date: { organizationId: user.organizationId, recipeId: recipe.id, date },
+        organizationId_sucursalId_recipeId_date: {
+          organizationId: user.organizationId,
+          sucursalId: user.sucursalId,
+          recipeId: recipe.id,
+          date,
+        },
       },
       create: {
         organizationId: user.organizationId,
@@ -352,8 +362,9 @@ export async function createSaleTicket(
       for (const item of items) {
         const existing = await tx.dailySale.findUnique({
           where: {
-            organizationId_recipeId_date: {
+            organizationId_sucursalId_recipeId_date: {
               organizationId: user.organizationId,
+              sucursalId: user.sucursalId,
               recipeId: item.recipe.id,
               date: saleDate,
             },
@@ -425,8 +436,9 @@ export async function deleteSaleTicket(ticketId: string): Promise<void> {
     for (const item of ticket.items) {
       const existing = await tx.dailySale.findUnique({
         where: {
-          organizationId_recipeId_date: {
+          organizationId_sucursalId_recipeId_date: {
             organizationId: user.organizationId,
+            sucursalId: user.sucursalId,
             recipeId: item.recipeId,
             date: ticket.date,
           },

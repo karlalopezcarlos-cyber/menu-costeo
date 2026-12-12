@@ -282,7 +282,7 @@ export default async function SalesPage({
         const [filas, ignoradas, conError] = await Promise.all([
           prisma.importRow.findMany({
             where: { importBatchId: loteCargado, status: "MATCHED" },
-            select: { date: true, quantitySold: true, unitPrice: true },
+            select: { matchedRecipeId: true, date: true, quantitySold: true, unitPrice: true },
           }),
           prisma.importRow.count({ where: { importBatchId: loteCargado, status: "IGNORED" } }),
           prisma.importRow.count({ where: { importBatchId: loteCargado, status: "ERROR" } }),
@@ -298,6 +298,39 @@ export default async function SalesPage({
           importe += cantidad * Number(fila.unitPrice);
         }
 
+        // Que el archivo emparejara todo no quiere decir que la venta quedara escrita. Antes
+        // esta tarjeta leia solo los renglones del archivo, asi que podia decir "ya quedo
+        // cargada" con el total del archivo mientras en los libros habia la mitad. Ahora se
+        // compara contra las ventas que de verdad existen, y si falta algo se dice.
+        const esperados = new Map<string, { importe: number }>();
+        for (const fila of filas) {
+          if (!fila.matchedRecipeId || !fila.date) continue;
+          const clave = `${fila.matchedRecipeId}|${fila.date.toISOString().slice(0, 10)}`;
+          const actual = esperados.get(clave) ?? { importe: 0 };
+          actual.importe += Number(fila.quantitySold) * Number(fila.unitPrice);
+          esperados.set(clave, actual);
+        }
+
+        const enLibros = await prisma.dailySale.findMany({
+          where: {
+            sucursalId: user.sucursalId,
+            recipeId: { in: [...new Set(filas.map((f) => f.matchedRecipeId).filter(Boolean) as string[])] },
+            date: { in: [...dias].map((d) => new Date(`${d}T00:00:00.000Z`)) },
+          },
+          select: { recipeId: true, date: true },
+        });
+        const hay = new Set(
+          enLibros.map((v) => `${v.recipeId}|${v.date.toISOString().slice(0, 10)}`),
+        );
+
+        let sinAterrizar = 0;
+        let importeSinAterrizar = 0;
+        for (const [clave, dato] of esperados) {
+          if (hay.has(clave)) continue;
+          sinAterrizar += 1;
+          importeSinAterrizar += dato.importe;
+        }
+
         return {
           fileName: batch.fileName,
           renglones: filas.length,
@@ -306,6 +339,8 @@ export default async function SalesPage({
           dias: dias.size,
           ignoradas,
           conError,
+          sinAterrizar,
+          importeSinAterrizar,
         };
       })()
     : null;
@@ -378,11 +413,19 @@ export default async function SalesPage({
       </div>
 
       {resumenCarga && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+        <div
+          className={`rounded-xl border p-4 ${
+            resumenCarga.sinAterrizar > 0
+              ? "border-red-300 bg-red-50"
+              : "border-emerald-200 bg-emerald-50"
+          }`}
+        >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <p className="text-sm font-semibold text-emerald-900">
-                La venta ya quedo cargada
+                {resumenCarga.sinAterrizar > 0
+                  ? "La venta quedo cargada a medias"
+                  : "La venta ya quedo cargada"}
               </p>
               <p className="mt-0.5 text-sm text-emerald-800">
                 {resumenCarga.renglones.toLocaleString("es-MX")} renglones ·{" "}
@@ -399,6 +442,15 @@ export default async function SalesPage({
                 <p className="mt-0.5 text-xs font-medium text-amber-800">
                   {resumenCarga.conError} renglones no se pudieron leer (fecha o cantidad
                   invalida) y quedaron fuera.
+                </p>
+              )}
+              {resumenCarga.sinAterrizar > 0 && (
+                <p className="mt-1 text-sm font-semibold text-red-700">
+                  Ojo: {resumenCarga.sinAterrizar.toLocaleString("es-MX")}{" "}
+                  {resumenCarga.sinAterrizar === 1 ? "platillo del archivo" : "platillos del archivo"}{" "}
+                  no aparecen en las ventas de esta sucursal, por{" "}
+                  <b>{formatMoney(resumenCarga.importeSinAterrizar)}</b>. Avisale a quien lleva el
+                  sistema antes de cerrar el dia.
                 </p>
               )}
             </div>
