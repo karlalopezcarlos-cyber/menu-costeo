@@ -111,7 +111,10 @@ export async function createExpense(
         };
       }
 
-      const amount = aDecimal(renglon.amount);
+      // El dinero se guarda al centavo. Se redondea AQUI, no se deja a Postgres: la columna es
+      // Decimal(14,2) y recortaria igual, pero en silencio, y el gasto acabaria valiendo algo
+      // distinto de lo que se tecleo sin que nadie se enterara.
+      const amount = aDecimal(renglon.amount)?.toDecimalPlaces(2) ?? null;
       if (!amount || amount.lte(0)) {
         return { error: `El monto de "${product.name}" debe ser mayor a cero.` };
       }
@@ -131,7 +134,7 @@ export async function createExpense(
         if (!puntos || puntos.lt(0) || puntos.gt(100)) {
           return { error: `El IVA de "${product.name}" debe ser un porcentaje entre 0 y 100.` };
         }
-        ivaRate = puntos.toString();
+        ivaRate = puntos.toDecimalPlaces(2).toString();
       }
 
       preparados.push({ product, amount, categoryId, ivaRate });
