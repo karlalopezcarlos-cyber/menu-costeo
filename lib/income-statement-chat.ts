@@ -35,7 +35,7 @@ export function buildIncomeStatementContext(
   const lines: string[] = [];
   lines.push(`Sucursal: ${result.sucursalName} (${result.organizationName})`);
   lines.push(`Grupos de costo: ${result.groups.map((g) => g.name).join(", ") || "sin grupos configurados"}`);
-  lines.push(`Periodo: ${result.initialDateLabel} al ${result.finalDateLabel} (${result.diasActivos} dias con venta registrada)`);
+  lines.push(`Periodo: ${result.movimientosDesdeLabel} al ${result.finalDateLabel} (${result.diasActivos} dias con venta registrada). El conteo inicial es del ${result.initialDateLabel} y ese dia no entra: lo que paso ese dia ya estaba contado.`);
   // Sin esto la IA explica porcentajes sin saber con que regla se midieron, y los dos reportes
   // se ven identicos.
   lines.push(

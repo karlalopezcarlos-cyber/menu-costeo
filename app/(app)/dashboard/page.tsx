@@ -228,7 +228,7 @@ export default async function DashboardPage({
             Estado de Resultados
           </h1>
           <p className="mt-1 text-sm text-neutral-500">
-            {result.initialDateLabel} - {result.finalDateLabel}
+            {result.periodoLabel}
           </p>
           {/* Que vista se esta leyendo, en el encabezado y no escondido en el filtro: los dos
               reportes se imprimen igual y se confunden en cuanto salen de la pantalla. */}
@@ -270,7 +270,9 @@ export default async function DashboardPage({
         <>
           <div className="rounded-xl border border-neutral-300 bg-neutral-50 p-4 text-sm text-neutral-700">
             <p className="font-semibold text-neutral-900">
-              Periodo en curso: del {result.initialDateLabel} a hoy.
+              {result.sinDiasEnPeriodo
+                ? `Periodo en curso: arranca despues del conteo del ${result.initialDateLabel}.`
+                : `Periodo en curso: del ${result.movimientosDesdeLabel} a hoy.`}
             </p>
             <p className="mt-1">
               Lo que ves es lo que va acumulado desde el ultimo inventario: ventas, compras,

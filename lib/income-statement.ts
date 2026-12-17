@@ -34,8 +34,17 @@ export type IncomeStatementResult = {
   groups: CostGroupRef[];
   sucursalName: string;
   organizationName: string;
+  /// La fecha del conteo inicial. Es el corte, NO el primer dia del periodo: lo que paso ese
+  /// dia ya esta dentro del conteo. Sirve para nombrar el conteo, no para encabezar el rango.
   initialDateLabel: string;
   finalDateLabel: string;
+  /// El primer dia que si entra en las cifras: el siguiente al conteo inicial.
+  movimientosDesdeLabel: string;
+  /// El rango ya armado para el encabezado, con el caso sin dias resuelto.
+  periodoLabel: string;
+  /// Se levanto el conteo inicial y todavia no pasa ningun dia: el reporte sale en ceros y el
+  /// rango no se puede escribir al derecho.
+  sinDiasEnPeriodo: boolean;
   /// El periodo se leyo hasta hoy, sin conteo final: no hay costo real de ventas.
   periodoEnCurso: boolean;
   diasActivos: number;
@@ -729,6 +738,12 @@ export async function computeIncomeStatement(
   // lte al final queda simetrico: ningun dia se cuenta dos veces ni se queda sin contar. Es el
   // mismo corte que usa la Auditoria (ver lib/audit.ts), que siempre lo hizo asi.
   const dateFilter = { gt: rangeStart, lte: rangeEnd };
+  // El encabezado decia la fecha del conteo inicial y eso no era cierto: ese dia no entra en
+  // ninguna cifra, porque el filtro de arriba es gt. El rango que se lee arranca al dia
+  // siguiente. Las fechas vienen de columnas DATE, asi que son medianoche en UTC y sumarles un
+  // dia no se topa con horarios de verano.
+  const movimientosDesde = new Date(rangeStart.getTime() + 24 * 60 * 60 * 1000);
+  const sinDiasEnPeriodo = movimientosDesde.getTime() > rangeEnd.getTime();
 
   const [
     sales,
@@ -1098,6 +1113,11 @@ export async function computeIncomeStatement(
     organizationName: organization.name,
     initialDateLabel: dateLabel(initialCount.date),
     finalDateLabel: dateLabel(rangeEnd),
+    movimientosDesdeLabel: dateLabel(movimientosDesde),
+    periodoLabel: sinDiasEnPeriodo
+      ? `Sin dias todavia (conteo del ${dateLabel(initialCount.date)})`
+      : `${dateLabel(movimientosDesde)} - ${dateLabel(rangeEnd)}`,
+    sinDiasEnPeriodo,
     periodoEnCurso,
     diasActivos,
     ventasNetasPV,

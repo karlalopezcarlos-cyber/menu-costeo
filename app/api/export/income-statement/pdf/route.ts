@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
   const rows = buildIncomeStatementRows(result);
   const buffer = await buildIncomeStatementPdf(result, rows);
 
-  const fileLabel = `${result.initialDateLabel}_${result.finalDateLabel}`.replace(/\//g, "-");
+  const fileLabel = `${result.movimientosDesdeLabel}_${result.finalDateLabel}`.replace(/\//g, "-");
 
   return new NextResponse(new Uint8Array(buffer), {
     headers: {

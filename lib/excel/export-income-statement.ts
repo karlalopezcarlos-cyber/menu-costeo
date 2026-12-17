@@ -39,7 +39,7 @@ export async function buildIncomeStatementWorkbook(
   for (let col = 2; col <= ultimaColumna; col++) sheet.getColumn(col).width = 13;
 
   sheet.addRow([`${result.organizationName} - ${result.sucursalName}`]).font = { bold: true, size: 12 };
-  sheet.addRow([`${result.initialDateLabel} - ${result.finalDateLabel}`]);
+  sheet.addRow([result.periodoLabel]);
   sheet.addRow([]);
 
   // El encabezado sale de los grupos que definio la organizacion: antes estaba clavado en

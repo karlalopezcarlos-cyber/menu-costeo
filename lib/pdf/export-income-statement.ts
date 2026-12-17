@@ -37,7 +37,7 @@ export async function buildIncomeStatementPdf(
       .fontSize(11)
       .fillColor("#555555")
       .text(`${result.organizationName} - ${result.sucursalName}`, left, doc.y);
-    doc.text(`${result.initialDateLabel} - ${result.finalDateLabel}`, left, doc.y);
+    doc.text(result.periodoLabel, left, doc.y);
     doc.fillColor("#000000");
     doc.moveDown(0.8);
 

@@ -91,8 +91,10 @@ export async function buildAuditPdf(data: AuditPdfData, logo: Buffer | null = nu
       .text(data.organizationName, { width: usableWidth, align: "center" });
     doc.moveDown(1.2);
 
-    const periodText = `Periodo: ${data.initialDateLabel} ${
-      data.finalDateLabel ? `a ${data.finalDateLabel}` : "(proyeccion a hoy)"
+    // "Periodo: 9/12 a 16/12" se leia como si el 9 estuviera dentro, y no lo esta: el conteo
+    // es el corte y los movimientos empiezan al dia siguiente. Se dice igual que en pantalla.
+    const periodText = `Movimientos desde el conteo del ${data.initialDateLabel} ${
+      data.finalDateLabel ? `hasta el ${data.finalDateLabel}` : "(proyeccion a hoy)"
     }`;
     doc.fontSize(12).fillColor("#000000").text(periodText, { width: usableWidth, align: "center" });
     doc.moveDown(0.3);
