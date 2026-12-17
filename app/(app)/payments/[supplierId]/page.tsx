@@ -247,7 +247,14 @@ export default async function SupplierPaymentsPage({
   const totalPurchased =
     loQueSeLeDebe(purchases) +
     gastos.reduce((sum, g) => sum + totalDeGasto(g.amount, Number(g.ivaRate)), 0);
-  const totalPaid = payments.reduce((sum, p) => sum + Number(p.amount), 0);
+  // Un gasto puede nacer pagado: al capturarlo se elige la cuenta y el egreso queda colgado del
+  // gasto, sin pasar nunca por supplierPayment. El renglon ya contaba ese dinero como abonado
+  // -por eso se veia "Pagado"- pero la tarjeta no, asi que el saldo seguia cobrando algo que ya
+  // habia salido de la caja. Es la misma regla que ya usaba computeAllSupplierBalances para la
+  // lista de proveedores; aqui se habia quedado fuera.
+  const pagadoAlCapturar = gastos.reduce((sum, g) => sum + Number(g.pago?.amount ?? 0), 0);
+  const totalPaid =
+    payments.reduce((sum, p) => sum + Number(p.amount), 0) + pagadoAlCapturar;
   const balance = totalPurchased - totalPaid;
 
   // Sin el panel de Cuentas se registra el pago al proveedor pero no de donde salio el dinero:
