@@ -223,7 +223,7 @@ export type SupplierDailyMovement = {
  * ano de operacion y diez proveedores son unos cuantos cientos de renglones, no miles.
  */
 export async function loadSupplierDailyMovements(sucursalId: string): Promise<SupplierDailyMovement[]> {
-  const [purchaseGroups, expenseGroups, paymentGroups] = await Promise.all([
+  const [purchaseGroups, expenseGroups, paymentGroups, gastosYaPagados] = await Promise.all([
     prisma.purchase.groupBy({
       by: ["supplierId", "purchaseDate", "ivaRate", "iepsRate"],
       where: { sucursalId, supplierId: { not: null } },
@@ -238,6 +238,14 @@ export async function loadSupplierDailyMovements(sucursalId: string): Promise<Su
       by: ["supplierId", "paidDate"],
       where: { sucursalId },
       _sum: { amount: true },
+    }),
+    // Un gasto que nacio pagado tambien es dinero que salio, aunque no haya SupplierPayment: el
+    // egreso quedo colgado del gasto. Sin esto la columna "Pagado en el periodo" se quedaba
+    // corta -el cargo del gasto si aparecia y su pago no- y el renglon parecia deberse.
+    // La misma regla que usa computeAllSupplierBalances para el saldo.
+    prisma.expense.findMany({
+      where: { sucursalId, supplierId: { not: null }, pago: { isNot: null } },
+      select: { supplierId: true, pago: { select: { amount: true, date: true } } },
     }),
   ]);
 
@@ -269,6 +277,12 @@ export async function loadSupplierDailyMovements(sucursalId: string): Promise<Su
   }
   for (const g of paymentGroups) {
     acumular(g.supplierId, dia(g.paidDate), "paid", Number(g._sum.amount ?? 0));
+  }
+  // Se fecha con el dia del egreso y no con el del gasto: la columna habla de cuando salio el
+  // dinero de la cuenta, y nada obliga a que sea el mismo dia en que se capturo el gasto.
+  for (const g of gastosYaPagados) {
+    if (!g.pago) continue;
+    acumular(g.supplierId as string, dia(g.pago.date), "paid", Number(g.pago.amount));
   }
 
   return [...porClave.values()];
