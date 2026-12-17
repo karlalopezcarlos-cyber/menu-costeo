@@ -141,7 +141,21 @@ export async function computeInventoryAudit(
     organization,
   ] = await Promise.all([
     prisma.product.findMany({
-      where: { organizationId, archivedAt: null },
+      // El mismo universo que puede contarse en Conteos (ver app/(app)/inventory/[countId]),
+      // porque esta pantalla compara justo contra ese conteo. Un producto de categoria de gasto
+      // --nomina, renta, luz, comisiones bancarias-- no es una existencia: su compra se va
+      // completa a Gastos, nadie lo inventaria, y aqui salia como un renglon en ceros que no se
+      // puede cuadrar nunca. Son 154 productos en cinco negocios, ninguno con un solo renglon
+      // de conteo en toda la base.
+      where: {
+        organizationId,
+        archivedAt: null,
+        OR: [
+          // Sin categoria se cuenta: no hay forma de saber que no se inventaria.
+          { categoryId: null },
+          { category: { isInventoriable: true, isExpense: false } },
+        ],
+      },
       orderBy: { name: "asc" },
       include: { category: { include: { costGroup: true } } },
     }),
