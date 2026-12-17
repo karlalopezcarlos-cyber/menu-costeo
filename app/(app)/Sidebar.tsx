@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { FondoBadge } from "@/components/brand/FondoLogo";
 
@@ -23,6 +23,18 @@ const GROUPS: { title: string; sections: string[] }[] = [
 
 function sectionOf(href: string): string {
   return href.split("/")[1] ?? "";
+}
+
+/**
+ * Para comparar lo que se teclea contra el nombre del modulo sin que estorben los acentos ni
+ * las mayusculas. Los nombres del menu estan escritos sin acento ("Produccion"), pero nadie
+ * escribe asi al buscar, y "producción" tiene que encontrarlo igual.
+ */
+function sinAcentos(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
 }
 
 /** Iconos de trazo, 20x20. Inline para no sumar una dependencia solo por esto. */
@@ -94,10 +106,22 @@ export default function Sidebar({
   onPinnedChange: (valor: boolean) => void;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const currentSection = pathname.split("/")[1] ?? "";
   const [asomada, setAsomada] = useState(false);
+  const [busqueda, setBusqueda] = useState("");
 
   const abierta = pinned || asomada;
+
+  /**
+   * Al cerrarse se olvida lo que se estaba buscando: volver a asomarse y encontrar el menu
+   * todavia filtrado por una palabra de hace rato se siente como si faltaran modulos.
+   * Con el menu fijo no se borra, porque ahi no hay un momento de "cerrarse".
+   */
+  function cerrar() {
+    setAsomada(false);
+    if (!pinned) setBusqueda("");
+  }
 
   const used = new Set<string>();
   const groups = GROUPS.map((group) => {
@@ -111,15 +135,35 @@ export default function Sidebar({
   const leftovers = items.filter((item) => !used.has(sectionOf(item.href)));
   if (leftovers.length > 0) groups.push({ title: "Otros", items: leftovers });
 
+  // Se filtra sobre los grupos ya armados, no sobre la lista suelta, para que lo que quede
+  // siga bajo su titulo: saber que "Kardex" vive en Analisis es la mitad de la respuesta.
+  const consulta = sinAcentos(busqueda.trim());
+  const gruposVisibles = consulta
+    ? groups
+        .map((group) => ({
+          title: group.title,
+          items: group.items.filter((item) => sinAcentos(item.label).includes(consulta)),
+        }))
+        .filter((group) => group.items.length > 0)
+    : groups;
+  // Enter se va al primero de la lista, que es lo que uno espera despues de teclear tres
+  // letras y ver un solo resultado.
+  const primerResultado = gruposVisibles[0]?.items[0] ?? null;
+
   return (
     <>
       {/* Menu lateral (pantallas medianas en adelante) */}
       <aside
         onMouseEnter={() => setAsomada(true)}
-        onMouseLeave={() => setAsomada(false)}
+        onMouseLeave={(e) => {
+          // Si el foco sigue adentro no se cierra: con el buscador, sacar el mouse mientras
+          // se teclea cerraba el menu y se perdia la palabra a medias.
+          if (e.currentTarget.contains(document.activeElement)) return;
+          cerrar();
+        }}
         onFocusCapture={() => setAsomada(true)}
         onBlurCapture={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setAsomada(false);
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) cerrar();
         }}
         className={`fixed inset-y-0 left-0 z-30 hidden flex-col overflow-hidden border-r border-neutral-800 bg-neutral-900 transition-[width] duration-200 ease-out lg:flex ${
           abierta ? "w-60" : "w-[4.5rem]"
@@ -163,8 +207,62 @@ export default function Sidebar({
           </button>
         </div>
 
+        {/* El buscador. Cerrado, del cuadro solo se ve la lupa, puesta en el mismo hueco de
+            w-12 que los iconos de abajo: la tira angosta sigue siendo una columna pareja de
+            dibujos y nada se mueve de lugar al abrirse. */}
+        <div className="shrink-0 px-3 pt-3">
+          <div className="relative">
+            <span
+              className="pointer-events-none absolute inset-y-0 left-0 flex w-12 items-center justify-center text-neutral-500"
+              aria-hidden
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-[19px] w-[19px]"
+              >
+                <path d="M11 4a7 7 0 100 14 7 7 0 000-14zM20 21l-4-4" />
+              </svg>
+            </span>
+            <input
+              type="text"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setBusqueda("");
+                  return;
+                }
+                if (e.key === "Enter" && primerResultado) {
+                  e.preventDefault();
+                  router.push(primerResultado.href);
+                  setBusqueda("");
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Buscar en el menu..."
+              aria-label="Buscar en el menu"
+              // Cerrado no se puede tabular hasta el: seria un cuadro invisible robandose el
+              // foco antes de llegar al primer modulo.
+              tabIndex={abierta ? 0 : -1}
+              className={`h-9 w-full rounded-md border border-neutral-800 bg-neutral-800/60 pl-12 pr-3 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none ${
+                abierta ? "" : "pointer-events-none opacity-0"
+              }`}
+            />
+          </div>
+        </div>
+
         <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4">
-          {groups.map((group) => (
+          {abierta && consulta && gruposVisibles.length === 0 && (
+            <p className="px-2.5 py-2 text-sm text-neutral-500">
+              Nada en el menu se llama asi.
+            </p>
+          )}
+          {gruposVisibles.map((group) => (
             <div key={group.title} className="mb-4 last:mb-0">
               {abierta ? (
                 <p className="h-[22px] px-2.5 pb-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-neutral-500">
