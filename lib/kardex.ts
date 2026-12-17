@@ -63,9 +63,13 @@ const USER_SELECT = {
   select: { name: true, firstName: true, lastName: true, email: true },
 } as const;
 
-function safeUsage(recipeId: string, graph: RecipeGraph): RecipeUsage | null {
+/**
+ * La fecha del movimiento decide con que version de la receta se descuenta. Sin ella, corregir
+ * una receta movia el consumo de meses ya cerrados. Ver itemsEnFecha en lib/costing.ts.
+ */
+function safeUsage(recipeId: string, graph: RecipeGraph, fecha?: Date | null): RecipeUsage | null {
   try {
-    return getRecipeUsagePerUnit(recipeId, graph);
+    return getRecipeUsagePerUnit(recipeId, graph, fecha);
   } catch {
     return null;
   }
@@ -223,7 +227,7 @@ export async function loadKardexRows(
       where: { sucursalId, date: rango },
       include: { recipe: { select: { name: true } }, createdBy: USER_SELECT },
     }),
-    loadOrgRecipeGraph(organizationId, sucursalId),
+    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }),
   ]);
 
   const productById = new Map(products.map((p) => [p.id, p]));
@@ -461,7 +465,7 @@ export async function loadKardexRows(
       });
     }
 
-    const usage = safeUsage(entry.subRecipeId, graph);
+    const usage = safeUsage(entry.subRecipeId, graph, entry.date);
     if (!usage) continue;
     const comun = {
       dateValue: entry.date.getTime(),
@@ -536,7 +540,7 @@ export async function loadKardexRows(
   };
 
   for (const sale of sales) {
-    const usage = safeUsage(sale.recipeId, graph);
+    const usage = safeUsage(sale.recipeId, graph, sale.date);
     if (!usage) continue;
     for (const [usedProductId, perUnit] of usage.products) {
       if (filtroSubreceta || (filtroProducto && usedProductId !== filtroProducto)) continue;
@@ -745,7 +749,7 @@ export async function computeInventarioAlCorte(
       orderBy: { name: "asc" },
       select: { id: true, name: true, yieldUnit: true, yieldQty: true },
     }),
-    loadOrgRecipeGraph(organizationId, sucursalId),
+    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }),
   ]);
 
   // Las claves llevan prefijo porque un id de producto y uno de subreceta viven en el mismo

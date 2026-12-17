@@ -20,6 +20,16 @@ type RecipeItemWithProduct = {
   product: { name: string; baseUnit: UnitValue; currentUnitCost: Decimal } | null;
 };
 
+/**
+ * Como estaba una receta antes de un cambio. `vigenteHasta` es EXCLUSIVA: esta foto vale para
+ * las ventas y producciones ANTERIORES a esa fecha. De ahi en adelante manda la siguiente foto,
+ * o lo que la receta diga hoy. Ver el modelo RecipeSnapshot.
+ */
+type FotoDeReceta = {
+  vigenteHasta: Date;
+  items: RecipeItemWithProduct[];
+};
+
 type RecipeNode = {
   id: string;
   name: string;
@@ -30,7 +40,30 @@ type RecipeNode = {
   /** Costo capturado a mano, para el rendimiento completo. Ver resolveRecipeCost. */
   manualCost: Decimal | null;
   items: RecipeItemWithProduct[];
+  /**
+   * Las fotos anteriores, de la mas vieja a la mas nueva. Viene vacia salvo que el grafo se
+   * haya cargado con `conHistorial` (ver loadOrgRecipeGraph), porque traerlas cuesta y casi
+   * ninguna pantalla pregunta por el pasado.
+   */
+  fotos: FotoDeReceta[];
 };
+
+/**
+ * Los ingredientes que la receta tenia en esa fecha.
+ *
+ * Sin fecha, o sin fotos cargadas, son los de hoy. Esa respuesta por omision es a proposito: es
+ * lo que Fondo hizo siempre, asi que ningun calculo cambia de comportamiento por accidente.
+ */
+function itemsEnFecha(recipe: RecipeNode, fecha?: Date | null): RecipeItemWithProduct[] {
+  if (!fecha || recipe.fotos.length === 0) return recipe.items;
+  const foto = recipe.fotos.find((f) => f.vigenteHasta.getTime() > fecha.getTime());
+  return foto ? foto.items : recipe.items;
+}
+
+/** El memo del costeo guarda un numero por receta Y POR FECHA: la misma receta cuesta distinto. */
+function claveMemo(recipeId: string, fecha?: Date | null): string {
+  return fecha ? `${recipeId}@${fecha.toISOString().slice(0, 10)}` : recipeId;
+}
 
 export type RecipeGraph = {
   recipes: Map<string, RecipeNode>;
@@ -118,9 +151,30 @@ export async function getSucursalProductCosts(
  * referencias a subrecetas que contienen, y el costo de cada producto (su compra mas reciente EN
  * ESA SUCURSAL, no el costo global del catalogo) quedan siempre dentro de la misma sucursal.
  */
+/** Un renglon tal como quedo guardado dentro de RecipeSnapshot.items. */
+type RenglonDeFoto = {
+  productId: string | null;
+  subRecipeId: string | null;
+  quantity: string;
+  unit: UnitValue;
+  baseUnit: UnitValue | null;
+};
+
 export async function loadOrgRecipeGraph(
   organizationId: string,
   sucursalId: string,
+  opciones?: {
+    /**
+     * Traer tambien las fotos anteriores de cada receta, para poder costear y descontar con los
+     * ingredientes que la receta tenia en la fecha de cada movimiento.
+     *
+     * Viene apagado a proposito. Esta consulta corre en casi toda la app y solo tres calculos
+     * preguntan por el pasado: el Kardex, la Auditoria y el costo teorico del Estado de
+     * Resultados. Las demas pantallas quieren la receta de hoy, y pagarian el historial de
+     * balde. Apagado, el comportamiento es exactamente el de siempre.
+     */
+    conHistorial?: boolean;
+  },
 ): Promise<RecipeGraph> {
   // El select es a proposito y hay que mantenerlo: esta consulta corre en casi toda la app
   // (Panel, Kardex, Auditoria, Recetas, Inventario, Mermas, Costeador, Ingenieria de menu y cada
@@ -150,12 +204,83 @@ export async function loadOrgRecipeGraph(
     },
   });
 
-  const productIds = [
-    ...new Set(
-      recipes.flatMap((r) => r.items.map((i) => i.productId).filter((id): id is string => !!id)),
-    ),
-  ];
+  const fotosPorReceta = new Map<string, { vigenteHasta: Date; renglones: RenglonDeFoto[] }[]>();
+  if (opciones?.conHistorial) {
+    const snapshots = await prisma.recipeSnapshot.findMany({
+      where: { organizationId },
+      select: { recipeId: true, vigenteHasta: true, items: true },
+      // Si el mismo dia se edito dos veces con la misma fecha, para lo anterior a ese dia vale
+      // la foto MAS VIEJA: es la receta con la que de verdad se vendio.
+      orderBy: [{ vigenteHasta: "asc" }, { createdAt: "asc" }],
+    });
+    for (const foto of snapshots) {
+      const renglones = Array.isArray(foto.items) ? (foto.items as unknown as RenglonDeFoto[]) : [];
+      const previas = fotosPorReceta.get(foto.recipeId) ?? [];
+      previas.push({ vigenteHasta: foto.vigenteHasta, renglones });
+      fotosPorReceta.set(foto.recipeId, previas);
+    }
+  }
+
+  const productIdsDeHoy = recipes.flatMap((r) =>
+    r.items.map((i) => i.productId).filter((id): id is string => !!id),
+  );
+  // Un producto que salio de todas las recetas sigue habiendo sido consumido en el pasado: su
+  // costo y su nombre hacen falta igual para leer las fotos viejas.
+  const productIdsDeFotos = [...fotosPorReceta.values()]
+    .flat()
+    .flatMap((f) => f.renglones.map((r) => r.productId).filter((id): id is string => !!id));
+
+  const productIds = [...new Set([...productIdsDeHoy, ...productIdsDeFotos])];
   const productCosts = await getSucursalProductCosts(sucursalId, productIds);
+
+  const soloEnFotos = [...new Set(productIdsDeFotos)].filter(
+    (id) => !productIdsDeHoy.includes(id),
+  );
+  const productosDeFotos = new Map<string, { name: string; baseUnit: UnitValue }>();
+  if (soloEnFotos.length > 0) {
+    const extras = await prisma.product.findMany({
+      where: { id: { in: soloEnFotos } },
+      select: { id: true, name: true, baseUnit: true },
+    });
+    for (const p of extras) {
+      productosDeFotos.set(p.id, { name: p.name, baseUnit: p.baseUnit as UnitValue });
+    }
+  }
+
+  const nombresDeHoy = new Map<string, { name: string; baseUnit: UnitValue }>();
+  for (const r of recipes) {
+    for (const i of r.items) {
+      if (i.product) {
+        nombresDeHoy.set(i.product.id, {
+          name: i.product.name,
+          baseUnit: i.product.baseUnit as UnitValue,
+        });
+      }
+    }
+  }
+
+  const hidratarFoto = (renglones: RenglonDeFoto[]): RecipeItemWithProduct[] =>
+    renglones.map((renglon, i) => {
+      const datos = renglon.productId
+        ? nombresDeHoy.get(renglon.productId) ?? productosDeFotos.get(renglon.productId)
+        : undefined;
+      return {
+        id: `foto:${i}`,
+        productId: renglon.productId,
+        subRecipeId: renglon.subRecipeId,
+        quantity: new Decimal(renglon.quantity),
+        unit: renglon.unit,
+        product: renglon.productId
+          ? {
+              name: datos?.name ?? "Producto que ya no esta en el catalogo",
+              // La unidad base guardada en la foto manda: si el producto cambio de unidad
+              // despues, convertir con la de hoy daria una cantidad que nunca se consumio.
+              baseUnit: renglon.baseUnit ?? datos?.baseUnit ?? renglon.unit,
+              currentUnitCost: productCosts.get(renglon.productId) ?? new Decimal(0),
+            }
+          : null,
+      };
+    });
 
   return {
     productCosts,
@@ -170,6 +295,10 @@ export async function loadOrgRecipeGraph(
           yieldUnit: r.yieldUnit as UnitValue,
           isPortion: r.isPortion,
           manualCost: r.manualCost === null ? null : new Decimal(r.manualCost),
+          fotos: (fotosPorReceta.get(r.id) ?? []).map((f) => ({
+            vigenteHasta: f.vigenteHasta,
+            items: hidratarFoto(f.renglones),
+          })),
           items: r.items.map((i) => ({
             id: i.id,
             productId: i.productId,
@@ -203,10 +332,12 @@ export function getRecipeCost(
   recipeId: string,
   graph: RecipeGraph,
   memo: Map<string, Decimal> = new Map(),
+  /** Con fecha se costea con los ingredientes de ese dia. Ver itemsEnFecha. */
+  fecha: Date | null = null,
   stack: Set<string> = new Set(),
   depth = 0,
 ): Decimal {
-  return resolveRecipeCost(recipeId, graph, memo, stack, depth).total;
+  return resolveRecipeCost(recipeId, graph, memo, fecha, stack, depth).total;
 }
 
 /**
@@ -228,14 +359,17 @@ export function resolveRecipeCost(
   recipeId: string,
   graph: RecipeGraph,
   memo: Map<string, Decimal> = new Map(),
+  /** Con fecha se costea con los ingredientes de ese dia. Ver itemsEnFecha. */
+  fecha: Date | null = null,
   stack: Set<string> = new Set(),
   depth = 0,
 ): { total: Decimal; origin: RecipeCostOrigin } {
   if (depth > MAX_DEPTH) {
     throw new Error("Profundidad de subrecetas excesiva (posible dato corrupto).");
   }
-  const cached = memo.get(recipeId);
-  if (cached) return { total: cached, origin: graph.costOrigins.get(recipeId) ?? "calculado" };
+  const clave = claveMemo(recipeId, fecha);
+  const cached = memo.get(clave);
+  if (cached) return { total: cached, origin: graph.costOrigins.get(clave) ?? "calculado" };
 
   const recipe = graph.recipes.get(recipeId);
   if (!recipe) throw new Error(`Receta ${recipeId} no encontrada.`);
@@ -245,10 +379,12 @@ export function resolveRecipeCost(
   }
   stack.add(recipeId);
 
+  const itemsDelDia = itemsEnFecha(recipe, fecha);
+
   // Una receta sin ingredientes no cuesta cero: no se sabe lo que cuesta. Son cosas distintas.
-  let falta = recipe.items.length === 0;
+  let falta = itemsDelDia.length === 0;
   let total = new Decimal(0);
-  for (const item of recipe.items) {
+  for (const item of itemsDelDia) {
     if (item.productId) {
       if (!item.product) {
         falta = true;
@@ -260,7 +396,7 @@ export function resolveRecipeCost(
     } else if (item.subRecipeId) {
       const subRecipe = graph.recipes.get(item.subRecipeId);
       if (!subRecipe) throw new Error(`Subreceta ${item.subRecipeId} no encontrada.`);
-      const sub = resolveRecipeCost(item.subRecipeId, graph, memo, stack, depth + 1);
+      const sub = resolveRecipeCost(item.subRecipeId, graph, memo, fecha, stack, depth + 1);
       // Una subreceta resuelta con costo capturado no contagia: ya tiene su numero.
       if (sub.origin === "incompleto") falta = true;
       if (subRecipe.yieldQty.isZero()) falta = true;
@@ -280,8 +416,8 @@ export function resolveRecipeCost(
     origin = "capturado";
   }
 
-  memo.set(recipeId, total);
-  graph.costOrigins.set(recipeId, origin);
+  memo.set(clave, total);
+  graph.costOrigins.set(clave, origin);
   return { total, origin };
 }
 
@@ -398,14 +534,23 @@ function addTo(map: Map<string, Decimal>, key: string, value: Decimal) {
  * aqui causaria doble descuento: una vez al producir la subreceta y otra vez al vender/usar
  * cualquier receta que la contenga.
  */
-export function getRecipeUsagePerUnit(recipeId: string, graph: RecipeGraph): RecipeUsage {
+export function getRecipeUsagePerUnit(
+  recipeId: string,
+  graph: RecipeGraph,
+  /**
+   * La fecha de la venta o de la produccion. Con ella se descuenta lo que la receta pedia ESE
+   * dia y no lo que pide hoy, que es lo que hacia que corregir una receta moviera el inventario
+   * de meses ya cerrados. Sin fecha, la receta de hoy.
+   */
+  fecha?: Date | null,
+): RecipeUsage {
   const recipe = graph.recipes.get(recipeId);
   if (!recipe) throw new Error(`Receta ${recipeId} no encontrada.`);
 
   const usage: RecipeUsage = { products: new Map(), subRecipes: new Map() };
   if (recipe.yieldQty.isZero()) return usage;
 
-  for (const item of recipe.items) {
+  for (const item of itemsEnFecha(recipe, fecha)) {
     if (item.productId && item.product) {
       const qtyInBase = convertQty(item.quantity, item.unit, item.product.baseUnit).dividedBy(
         recipe.yieldQty,

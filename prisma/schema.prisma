@@ -170,6 +170,7 @@ model Organization {
   dailySales                DailySale[]
   importBatches             ImportBatch[]
   recipeActivities          RecipeActivity[]
+  recipeSnapshots           RecipeSnapshot[]
   inventoryCounts           InventoryCount[]
   wasteEntries              WasteEntry[]
   purchaseOrders            PurchaseOrder[]
@@ -495,6 +496,7 @@ model User {
   purchasesCreated          Purchase[]                 @relation("PurchaseCreatedBy")
   importBatches             ImportBatch[]              @relation("ImportBatchUploadedBy")
   recipeActivities          RecipeActivity[]
+  recipeSnapshots           RecipeSnapshot[]
   inventoryCounts           InventoryCount[]           @relation("InventoryCountCreatedBy")
   wasteEntries              WasteEntry[]               @relation("WasteEntryCreatedBy")
   purchaseOrders            PurchaseOrder[]            @relation("PurchaseOrderCreatedBy")
@@ -944,6 +946,7 @@ model Recipe {
   dishAliases               DishAlias[]
   dailySales                DailySale[]
   activities                RecipeActivity[]
+  snapshots                 RecipeSnapshot[]
   inventoryCountItems       InventoryCountItem[]
   productionEntries         ProductionEntry[]
   auditComments             AuditComment[]
@@ -983,6 +986,38 @@ model RecipeActivity {
 
   @@index([recipeId, createdAt])
   @@map("recipe_activities")
+}
+
+/// Como estaba una receta ANTES de un cambio, para que ese cambio no arrastre al pasado.
+///
+/// Fondo no guarda lo que descontó cada venta: lo vuelve a calcular con la receta de hoy cada
+/// vez que alguien abre una pantalla. Eso esta bien mientras la receta no cambie, y deja de
+/// estarlo en cuanto alguien la corrige: el consumo de inventario y el costo teorico de meses
+/// ya cerrados se mueven solos, sin que nadie los haya tocado. Aqui queda lo que la receta
+/// decia antes, junto con la fecha a partir de la cual manda la nueva.
+///
+/// `vigenteHasta` es EXCLUSIVA: esta foto vale para las ventas y producciones ANTERIORES a esa
+/// fecha. De ahi en adelante manda la siguiente foto, o lo que la receta diga hoy.
+///
+/// Sin fotos, el comportamiento es el de siempre: todo el historial se calcula con la receta
+/// actual. Una foto solo nace cuando alguien elige una fecha al guardar.
+model RecipeSnapshot {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id])
+  recipeId        String
+  recipe          Recipe       @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  vigenteHasta    DateTime     @db.Date
+  /// Los ingredientes como estaban: [{ productId, subRecipeId, quantity, unit, baseUnit }].
+  /// `baseUnit` se copia aqui a proposito: hace falta para convertir cantidades, y el producto
+  /// puede haber salido de todas las recetas desde entonces.
+  items           Json
+  createdByUserId String?
+  createdBy       User?        @relation(fields: [createdByUserId], references: [id])
+  createdAt       DateTime     @default(now())
+
+  @@index([organizationId, recipeId, vigenteHasta])
+  @@map("recipe_snapshots")
 }
 
 /// Polimorfico: exactamente uno de productId / subRecipeId debe estar presente.

@@ -58,6 +58,8 @@ export default function EditorDeIngredientes({
   const [error, setError] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState<null | "revisando" | "guardando">(null);
   const [ventas, setVentas] = useState<Ventas | null>(null);
+  const [alcance, setAlcance] = useState<"desde" | "todo">("desde");
+  const [desde, setDesde] = useState(() => new Date().toLocaleDateString("en-CA"));
 
   const { filas, payload, cuenta } = useMemo(() => {
     // La ultima captura de un mismo ingrediente gana: volver a capturarlo es como se edita una
@@ -132,6 +134,21 @@ export default function EditorDeIngredientes({
 
   const hayCambios = cuenta > 0;
 
+  /**
+   * Como parte la fecha elegida las ventas que ya existen. Misma regla que el servidor: la foto
+   * vale para lo ANTERIOR a esa fecha, asi que una venta del dia elegido ya cuenta como nueva.
+   */
+  const reparto = useMemo(() => {
+    if (!ventas) return { antes: 0, despues: 0 };
+    let antes = 0;
+    let despues = 0;
+    for (const dia of ventas.fechas) {
+      if (dia.fecha < desde) antes += dia.renglones;
+      else despues += dia.renglones;
+    }
+    return { antes, despues };
+  }, [ventas, desde]);
+
   // Un borrador vive solo en la pantalla: si te vas, se pierde. Mas vale avisar.
   useEffect(() => {
     if (!hayCambios) return;
@@ -195,11 +212,11 @@ export default function EditorDeIngredientes({
     }
   }
 
-  async function aplicar() {
+  async function aplicar(recalcularDesde: string | null = null) {
     setVentas(null);
     setOcupado("guardando");
     try {
-      const resultado = await guardarCambiosDeReceta(recipeId, payload);
+      const resultado = await guardarCambiosDeReceta(recipeId, payload, recalcularDesde);
       setOcupado(null);
       if (resultado.error) {
         setError(resultado.error);
@@ -304,13 +321,52 @@ export default function EditorDeIngredientes({
                 </p>
               )}
 
-              <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
-                Al guardar, el descuento de inventario y el costo teorico de <strong>todas</strong>{" "}
-                esas ventas se recalculan con la receta nueva, incluidas las de meses ya cerrados.
-                Fondo no guarda el descuento de cada venta: lo vuelve a calcular con la receta de
-                hoy cada vez que alguien abre una pantalla, asi que el cambio alcanza a todo el
-                historial y no hay forma de dejar el pasado como estaba.
+              <p className="font-medium text-neutral-800">
+                ¿Desde cuando quieres que mande la receta nueva?
               </p>
+
+              <label className="flex cursor-pointer gap-3 rounded-md border border-neutral-200 p-3 hover:bg-neutral-50">
+                <input
+                  type="radio"
+                  name="alcance"
+                  className="mt-0.5"
+                  checked={alcance === "desde"}
+                  onChange={() => setAlcance("desde")}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium text-neutral-800">De esta fecha en adelante</span>
+                  <input
+                    type="date"
+                    value={desde}
+                    onChange={(e) => setDesde(e.target.value)}
+                    onClick={() => setAlcance("desde")}
+                    className="mt-2 rounded-md border border-neutral-300 px-2.5 py-1.5 text-sm"
+                  />
+                  <span className="mt-2 block text-[13px] text-neutral-500">
+                    Lo anterior se queda con la receta que tenia. {reparto.antes === 0
+                      ? "Con esta fecha no se queda ninguna venta fuera."
+                      : `Se recalculan ${reparto.despues.toLocaleString("es-MX")} de ${ventas.renglones.toLocaleString("es-MX")} ventas; las otras ${reparto.antes.toLocaleString("es-MX")} no se mueven.`}
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer gap-3 rounded-md border border-neutral-200 p-3 hover:bg-neutral-50">
+                <input
+                  type="radio"
+                  name="alcance"
+                  className="mt-0.5"
+                  checked={alcance === "todo"}
+                  onChange={() => setAlcance("todo")}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium text-neutral-800">Todo el historial</span>
+                  <span className="mt-1 block text-[13px] text-neutral-500">
+                    Las {ventas.renglones.toLocaleString("es-MX")} ventas se recalculan con la
+                    receta nueva, incluidas las de meses ya cerrados. Es lo correcto cuando la
+                    receta siempre estuvo mal.
+                  </span>
+                </span>
+              </label>
             </div>
 
             <div className="flex justify-end gap-2 pt-1">
@@ -323,10 +379,11 @@ export default function EditorDeIngredientes({
               </button>
               <button
                 type="button"
-                onClick={aplicar}
-                className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-neutral-800"
+                onClick={() => aplicar(alcance === "desde" ? desde : null)}
+                disabled={alcance === "desde" && !desde}
+                className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-neutral-800 disabled:opacity-50"
               >
-                Guardar de todos modos
+                Guardar
               </button>
             </div>
           </div>

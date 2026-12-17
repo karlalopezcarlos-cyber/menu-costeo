@@ -801,7 +801,7 @@ export async function computeIncomeStatement(
         subRecipe: { include: { category: true } },
       },
     }),
-    loadOrgRecipeGraph(organizationId, sucursalId),
+    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }),
   ]);
 
   // El precio de venta capturado es el de la carta y trae IVA. En la vista sin IVA se le quita
@@ -1011,25 +1011,21 @@ export async function computeIncomeStatement(
 
   const costoPotencial = zeroAmounts();
   const memo = new Map<string, Decimal>();
-  const salesByRecipe = new Map<string, { quantitySold: Decimal; group: string | null }>();
+  // Venta por venta, no juntando primero todo el periodo por platillo: cada una se costea con
+  // la receta que estaba vigente SU dia. Si una receta cambio a medio mes, los dos pedazos del
+  // mes valen distinto, y juntarlos antes borraria justo esa diferencia.
   for (const sale of sales) {
-    const existing = salesByRecipe.get(sale.recipeId);
-    const qty = new Decimal(sale.quantitySold);
-    if (existing) existing.quantitySold = existing.quantitySold.plus(qty);
-    else
-      salesByRecipe.set(sale.recipeId, {
-        quantitySold: qty,
-        group: sale.recipe.category?.costGroupId ?? null,
-      });
-  }
-  for (const [recipeId, agg] of salesByRecipe) {
     let unitCost = new Decimal(0);
     try {
-      unitCost = getRecipeCost(recipeId, graph, memo);
+      unitCost = getRecipeCost(sale.recipeId, graph, memo, sale.date);
     } catch {
       unitCost = new Decimal(0);
     }
-    addTo(costoPotencial, agg.group, unitCost.times(agg.quantitySold));
+    addTo(
+      costoPotencial,
+      sale.recipe.category?.costGroupId ?? null,
+      unitCost.times(new Decimal(sale.quantitySold)),
+    );
   }
 
   // Contra el costo NETO, no contra el bruto. El costo teorico dice lo que debieron costar los

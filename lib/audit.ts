@@ -81,9 +81,13 @@ function mergeInto(target: Map<string, Decimal>, source: Map<string, Decimal>, f
   }
 }
 
-function safeUsage(recipeId: string, graph: RecipeGraph): RecipeUsage | null {
+/**
+ * La fecha del movimiento decide con que version de la receta se descuenta. Sin ella, corregir
+ * una receta movia el consumo de meses ya cerrados. Ver itemsEnFecha en lib/costing.ts.
+ */
+function safeUsage(recipeId: string, graph: RecipeGraph, fecha?: Date | null): RecipeUsage | null {
   try {
-    return getRecipeUsagePerUnit(recipeId, graph);
+    return getRecipeUsagePerUnit(recipeId, graph, fecha);
   } catch {
     return null;
   }
@@ -156,11 +160,12 @@ export async function computeInventoryAudit(
     }),
     prisma.productionEntry.findMany({
       where: { sucursalId, date: dateFilter },
-      select: { subRecipeId: true, quantity: true },
+      // La fecha entra al select para descontar con la receta que estaba vigente ESE dia.
+      select: { subRecipeId: true, quantity: true, date: true },
     }),
     prisma.dailySale.findMany({
       where: { sucursalId, date: dateFilter },
-      select: { recipeId: true, quantitySold: true, unitPrice: true },
+      select: { recipeId: true, quantitySold: true, unitPrice: true, date: true },
     }),
     prisma.requisicionItem.findMany({
       where: { requisicion: { fromSucursalId: sucursalId, date: dateFilter } },
@@ -182,7 +187,7 @@ export async function computeInventoryAudit(
         outputs: { select: { productId: true, qty: true } },
       },
     }),
-    loadOrgRecipeGraph(organizationId, sucursalId),
+    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }),
     finalCountId
       ? prisma.auditComment.findMany({ where: { sucursalId, finalCountId } })
       : Promise.resolve([]),
@@ -333,7 +338,7 @@ export async function computeInventoryAudit(
   const productionConsumedByProductId = new Map<string, Decimal>();
   const productionConsumedBySubRecipeId = new Map<string, Decimal>();
   for (const entry of productionEntries) {
-    const usage = safeUsage(entry.subRecipeId, graph);
+    const usage = safeUsage(entry.subRecipeId, graph, entry.date);
     if (!usage) continue;
     const qty = new Decimal(entry.quantity);
     mergeInto(productionConsumedByProductId, usage.products, qty);
@@ -343,7 +348,7 @@ export async function computeInventoryAudit(
   const salesConsumedByProductId = new Map<string, Decimal>();
   const salesConsumedBySubRecipeId = new Map<string, Decimal>();
   for (const sale of sales) {
-    const usage = safeUsage(sale.recipeId, graph);
+    const usage = safeUsage(sale.recipeId, graph, sale.date);
     if (!usage) continue;
     const qty = new Decimal(sale.quantitySold);
     mergeInto(salesConsumedByProductId, usage.products, qty);
@@ -753,7 +758,7 @@ export async function computeItemKardex(
           select: { date: true, outputQty: true, folio: true, product: { select: { name: true } } },
         })
       : Promise.resolve([]),
-    loadOrgRecipeGraph(organizationId, sucursalId),
+    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }),
   ]);
 
   const itemBaseUnit =
@@ -831,7 +836,7 @@ export async function computeItemKardex(
 
   allProduction.forEach((entry, index) => {
     if (entry.subRecipeId === itemId) return;
-    const usage = safeUsage(entry.subRecipeId, graph);
+    const usage = safeUsage(entry.subRecipeId, graph, entry.date);
     if (!usage) return;
     const perUnit = itemType === "product" ? usage.products.get(itemId) : usage.subRecipes.get(itemId);
     if (!perUnit || perUnit.isZero()) return;
@@ -901,7 +906,7 @@ export async function computeItemKardex(
   });
 
   sales.forEach((sale, index) => {
-    const usage = safeUsage(sale.recipeId, graph);
+    const usage = safeUsage(sale.recipeId, graph, sale.date);
     if (!usage) return;
     const perUnit = itemType === "product" ? usage.products.get(itemId) : usage.subRecipes.get(itemId);
     if (!perUnit || perUnit.isZero()) return;

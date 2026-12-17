@@ -471,6 +471,11 @@ export async function ventasQueDependenDeLaReceta(recipeId: string): Promise<{
   platillos: string[];
   /** Hay ventas que no son del platillo mismo sino de otro que lo lleva como subreceta. */
   porSubreceta: boolean;
+  /**
+   * Cuantas ventas cayeron en cada dia. Con esto la pantalla puede decir, antes de guardar,
+   * cuantas se van a recalcular y cuantas se quedan como estan segun la fecha que se elija.
+   */
+  fechas: { fecha: string; renglones: number }[];
 }> {
   const user = await requireSucursalContext();
 
@@ -498,7 +503,7 @@ export async function ventasQueDependenDeLaReceta(recipeId: string): Promise<{
 
   const ids = [...afectadas];
 
-  const [resumen, porRenglon] = await Promise.all([
+  const [resumen, porRenglon, porDia] = await Promise.all([
     prisma.dailySale.aggregate({
       where: { organizationId: user.organizationId, recipeId: { in: ids } },
       _count: { _all: true },
@@ -510,6 +515,12 @@ export async function ventasQueDependenDeLaReceta(recipeId: string): Promise<{
       by: ["recipeId", "sucursalId"],
       where: { organizationId: user.organizationId, recipeId: { in: ids } },
       _sum: { quantitySold: true },
+    }),
+    prisma.dailySale.groupBy({
+      by: ["date"],
+      where: { organizationId: user.organizationId, recipeId: { in: ids } },
+      _count: { _all: true },
+      orderBy: { date: "asc" },
     }),
   ]);
 
@@ -537,12 +548,24 @@ export async function ventasQueDependenDeLaReceta(recipeId: string): Promise<{
     sucursales: sucursales.size,
     platillos,
     porSubreceta: [...unidadesPorReceta.keys()].some((id) => id !== recipeId),
+    fechas: porDia.map((d) => ({
+      fecha: d.date.toISOString().slice(0, 10),
+      renglones: d._count._all,
+    })),
   };
 }
 
 export async function guardarCambiosDeReceta(
   recipeId: string,
   cambios: CambiosDeReceta,
+  /**
+   * Desde que dia manda la receta nueva, en YYYY-MM-DD. Lo anterior a esa fecha se sigue
+   * calculando con la receta de antes, porque aqui se guarda una foto de como estaba.
+   *
+   * null = recalcular todo el historial, que es lo que Fondo hizo siempre: sin foto, cada
+   * pantalla vuelve a calcular el pasado con la receta de hoy.
+   */
+  recalcularDesde: string | null = null,
 ): Promise<{ error?: string; guardados?: number }> {
   try {
     const user = await requireSucursalContext();
@@ -567,8 +590,20 @@ export async function guardarCambiosDeReceta(
       );
     }
 
+    let fechaFoto: Date | null = null;
+    if (recalcularDesde) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(recalcularDesde)) throw new Error("Fecha invalida.");
+      fechaFoto = new Date(`${recalcularDesde}T00:00:00.000Z`);
+      if (Number.isNaN(fechaFoto.getTime())) throw new Error("Fecha invalida.");
+    }
+
     const quitarSet = new Set(quitarIds);
-    const itemsActuales = await prisma.recipeItem.findMany({ where: { recipeId: recipe.id } });
+    const itemsActuales = await prisma.recipeItem.findMany({
+      where: { recipeId: recipe.id },
+      // La unidad base del producto se copia a la foto: si manana cambia, convertir la cantidad
+      // vieja con la unidad nueva daria un consumo que nunca ocurrio.
+      include: { product: { select: { baseUnit: true } } },
+    });
 
     type Plan = {
       itemIdAActualizar: string | null;
@@ -651,6 +686,27 @@ export async function guardarCambiosDeReceta(
     const bitacora: { type: "ITEM_ADDED" | "ITEM_REMOVED"; message: string }[] = [];
 
     await prisma.$transaction(async (tx) => {
+      // La foto va PRIMERO y dentro de la misma transaccion: retrata la receta como esta antes
+      // de tocarla. Si se tomara despues, retrataria la receta nueva y el pasado se moveria
+      // igual, que es justo lo que se quiere evitar.
+      if (fechaFoto) {
+        await tx.recipeSnapshot.create({
+          data: {
+            organizationId: user.organizationId,
+            recipeId: recipe.id,
+            vigenteHasta: fechaFoto,
+            items: itemsActuales.map((item) => ({
+              productId: item.productId,
+              subRecipeId: item.subRecipeId,
+              quantity: item.quantity.toString(),
+              unit: item.unit,
+              baseUnit: item.product?.baseUnit ?? null,
+            })),
+            createdByUserId: user.id,
+          },
+        });
+      }
+
       for (const item of porQuitar) {
         if (!quitarSet.has(item.id)) continue; // lo rescato una captura nueva
         await tx.recipeItem.delete({ where: { id: item.id } });
