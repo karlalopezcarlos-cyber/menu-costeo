@@ -17,6 +17,11 @@ export type CaptureRow = {
   id: string;
   name: string;
   categoryName: string | null;
+  /**
+   * El grupo de costo de su categoria: Alimentos, Bebidas, Suministros. Cada negocio define
+   * los suyos, asi que no se puede clavar una lista aqui; sale de los renglones.
+   */
+  groupName: string | null;
   baseUnit: UnitValue;
   unitLabel: string;
   yieldPercentage: number;
@@ -50,6 +55,7 @@ export default function InventoryCaptureTable({
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [groupFilter, setGroupFilter] = useState("all");
   const [quantities, setQuantities] = useState<Record<string, string>>(() =>
     Object.fromEntries(rows.map((r) => [r.key, r.initialQuantity ? String(r.initialQuantity) : ""])),
   );
@@ -124,19 +130,37 @@ export default function InventoryCaptureTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quantities, costBasis, countId, intento]);
 
+  const groupOptions = useMemo(() => {
+    const names = new Set<string>();
+    let hasUngrouped = false;
+    for (const row of rows) {
+      if (row.groupName) names.add(row.groupName);
+      else hasUngrouped = true;
+    }
+    return { names: [...names].sort((a, b) => a.localeCompare(b)), hasUngrouped };
+  }, [rows]);
+
+  // Las categorias que se ofrecen siguen al grupo elegido: con "Bebidas" puesto, ver en la
+  // lista categorias de cocina es ofrecer combinaciones que no devuelven nada.
   const categoryOptions = useMemo(() => {
     const names = new Set<string>();
     let hasUncategorized = false;
     for (const row of rows) {
+      if (groupFilter === "none" && row.groupName !== null) continue;
+      if (groupFilter !== "all" && groupFilter !== "none" && row.groupName !== groupFilter) continue;
       if (row.categoryName) names.add(row.categoryName);
       else hasUncategorized = true;
     }
     return { names: [...names].sort((a, b) => a.localeCompare(b)), hasUncategorized };
-  }, [rows]);
+  }, [rows, groupFilter]);
 
   function matchesFilter(row: CaptureRow): boolean {
     const q = search.trim().toLowerCase();
     if (q && !row.name.toLowerCase().includes(q)) return false;
+    if (groupFilter === "none" && row.groupName !== null) return false;
+    if (groupFilter !== "all" && groupFilter !== "none" && row.groupName !== groupFilter) {
+      return false;
+    }
     if (categoryFilter === "none" && row.categoryName !== null) return false;
     if (categoryFilter !== "all" && categoryFilter !== "none" && row.categoryName !== categoryFilter) {
       return false;
@@ -220,7 +244,17 @@ export default function InventoryCaptureTable({
   );
 
   const boundSave = saveInventoryCount.bind(null, countId);
-  const visibleCount = sortedRows.filter(matchesFilter).length;
+  const visibleRows = sortedRows.filter(matchesFilter);
+  const visibleCount = visibleRows.length;
+  const hayFiltro = Boolean(search.trim()) || categoryFilter !== "all" || groupFilter !== "all";
+  // Cuanto vale lo que se esta viendo. La razon de filtrar por Alimentos en una pantalla que
+  // valua es saber cuanto son los alimentos; sin esto el filtro solo sirve para teclear menos.
+  // El numero grande no se toca: ese es el conteo completo, que es lo que se guarda.
+  const filteredTotal = useMemo(
+    () => visibleRows.reduce((sum, row) => sum + quantityOf(row) * unitCostOf(row), 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [visibleRows, quantities, costBasis],
+  );
 
   return (
     <form action={boundSave} onKeyDown={blockEnterSubmit} className="space-y-3">
@@ -228,6 +262,12 @@ export default function InventoryCaptureTable({
         <div>
           <p className="text-sm text-neutral-500">Valor de inventario</p>
           <p className="text-2xl font-semibold tracking-tight text-neutral-900">{formatMoney(grandTotal)}</p>
+          {hayFiltro && (
+            <p className="mt-0.5 text-xs text-neutral-500">
+              De lo filtrado: <span className="font-medium text-neutral-700">{formatMoney(filteredTotal)}</span>{" "}
+              en {visibleCount} {visibleCount === 1 ? "renglon" : "renglones"}
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-3">
           {autoSaveStatus === "saving" && (
@@ -264,6 +304,24 @@ export default function InventoryCaptureTable({
           className="w-full max-w-xs rounded-md border border-neutral-200 px-3 py-2 text-sm"
         />
         <select
+          value={groupFilter}
+          onChange={(e) => {
+            setGroupFilter(e.target.value);
+            // La categoria elegida puede no existir dentro del grupo nuevo, y dejarla puesta
+            // deja la tabla vacia sin que se vea por que.
+            setCategoryFilter("all");
+          }}
+          className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
+        >
+          <option value="all">Todos los grupos</option>
+          {groupOptions.names.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+          {groupOptions.hasUngrouped && <option value="none">Sin grupo</option>}
+        </select>
+        <select
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
           className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
@@ -276,12 +334,13 @@ export default function InventoryCaptureTable({
           ))}
           {categoryOptions.hasUncategorized && <option value="none">Sin categoria</option>}
         </select>
-        {(search || categoryFilter !== "all") && (
+        {(search || categoryFilter !== "all" || groupFilter !== "all") && (
           <button
             type="button"
             onClick={() => {
               setSearch("");
               setCategoryFilter("all");
+              setGroupFilter("all");
             }}
             className="text-sm text-neutral-500 hover:underline"
           >
