@@ -1,0 +1,14 @@
+-- Un concepto nuevo de salida: CONSUMO DE PERSONAL.
+--
+-- Hasta hoy la comida del personal se capturaba como SERVICIO, revuelta con las cortesias a
+-- clientes y la atencion a mesa. Son dos cosas distintas de leer: una es un beneficio al
+-- equipo y la otra es un gasto de venta, y mezcladas no se puede decir cuanto es cada una.
+--
+-- Solo agrega el valor al enum. No mueve ningun registro: las salidas que ya estan capturadas
+-- como SERVICIO se quedan como SERVICIO, porque desde aqui no hay forma de saber cual de las
+-- dos cosas fue. Reclasificar las viejas, si hace falta, se hace a mano desde la pantalla.
+--
+-- ALTER TYPE ... ADD VALUE dentro de una transaccion es valido desde Postgres 12 mientras el
+-- valor nuevo no se use en esa misma transaccion, y aqui no se usa. La base corre Postgres 18.
+-- IF NOT EXISTS la deja volver a correrse sin tronar.
+ALTER TYPE "WasteConcept" ADD VALUE IF NOT EXISTS 'PERSONAL' AFTER 'SERVICIO';

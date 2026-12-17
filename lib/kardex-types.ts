@@ -15,6 +15,7 @@ export type KardexType =
   | "venta"
   | "merma"
   | "servicio"
+  | "personal"
   | "pruebas"
   | "requisicion_salida";
 
@@ -28,6 +29,7 @@ export const KARDEX_TYPE_LABELS: Record<KardexType, string> = {
   venta: "Venta",
   merma: "Merma",
   servicio: "Salida a servicio",
+  personal: "Consumo de personal",
   pruebas: "Pruebas",
   requisicion_salida: "Requisicion (salida)",
 };

@@ -1,18 +1,22 @@
 export type WasteItemType = "product" | "subrecipe" | "plu";
 
 /** Conceptos de salida. Las tres descuentan inventario igual; cambia a donde se atribuye. */
-export const WASTE_CONCEPTS = ["MERMA", "SERVICIO", "PRUEBAS"] as const;
+export const WASTE_CONCEPTS = ["MERMA", "SERVICIO", "PERSONAL", "PRUEBAS"] as const;
 export type WasteConceptValue = (typeof WASTE_CONCEPTS)[number];
 
 export const WASTE_CONCEPT_LABELS: Record<WasteConceptValue, string> = {
   MERMA: "Merma",
   SERVICIO: "Salida a servicio",
+  PERSONAL: "Consumo de personal",
   PRUEBAS: "Pruebas",
 };
 
 export const WASTE_CONCEPT_HELP: Record<WasteConceptValue, string> = {
   MERMA: "Se echo a perder, se cayo, caduco",
-  SERVICIO: "Cortesias, consumo de personal, atencion a clientes",
+  // Ya no dice "consumo de personal": eso tiene concepto propio desde que se separo, y
+  // dejarlo aqui mandaba la comida del equipo al mismo saco que las cortesias.
+  SERVICIO: "Cortesias a clientes, atencion a mesa",
+  PERSONAL: "Comida del equipo: desayunos, comidas y cenas del personal",
   PRUEBAS: "Pruebas de cocina, desarrollo de platillos, capacitacion",
 };
 

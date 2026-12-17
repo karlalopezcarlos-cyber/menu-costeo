@@ -23,9 +23,11 @@ type WasteRowInput = {
  * hoy" o "lo que salio a servicio hoy", no una mezcla. Si hiciera falta mezclar, son dos
  * capturas, y asi el total por concepto nunca queda a medias.
  */
-function parseConcept(value: FormDataEntryValue | null): "MERMA" | "SERVICIO" | "PRUEBAS" {
+function parseConcept(
+  value: FormDataEntryValue | null,
+): "MERMA" | "SERVICIO" | "PERSONAL" | "PRUEBAS" {
   const raw = String(value ?? "MERMA");
-  if (raw === "SERVICIO" || raw === "PRUEBAS") return raw;
+  if (raw === "SERVICIO" || raw === "PERSONAL" || raw === "PRUEBAS") return raw;
   return "MERMA";
 }
 

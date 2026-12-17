@@ -1477,8 +1477,10 @@ enum ExpenseGroup {
 enum WasteConcept {
   /// Se echo a perder, se cayo, caduco.
   MERMA
-  /// Salio a servicio: cortesias, consumo de personal, atencion a clientes.
+  /// Salio a servicio: cortesias a clientes, atencion a mesa.
   SERVICIO
+  /// Se lo comio el equipo: comida de personal.
+  PERSONAL
   /// Se gasto probando: pruebas de cocina, desarrollo de platillos, capacitacion.
   PRUEBAS
 }

@@ -240,7 +240,9 @@ export default function WasteTable({
                         ? "bg-red-50 text-red-700"
                         : row.concept === "SERVICIO"
                           ? "bg-blue-50 text-blue-700"
-                          : "bg-neutral-100 text-neutral-600"
+                          : row.concept === "PERSONAL"
+                            ? "bg-amber-50 text-amber-700"
+                            : "bg-neutral-100 text-neutral-600"
                     }`}
                   >
                     {WASTE_CONCEPT_LABELS[row.concept]}

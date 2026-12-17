@@ -823,9 +823,11 @@ export async function computeItemKardex(
         const concepto =
           entry.concept === "SERVICIO"
             ? "Salida a servicio"
-            : entry.concept === "PRUEBAS"
-              ? "Pruebas"
-              : "Merma";
+            : entry.concept === "PERSONAL"
+              ? "Consumo de personal"
+              : entry.concept === "PRUEBAS"
+                ? "Pruebas"
+                : "Merma";
         return entry.comment ? `${concepto} - ${entry.comment}` : concepto;
       })(),
       qtyDelta: -qtyInBase.toNumber(),

@@ -37,6 +37,7 @@ const CLASIFICACION: Record<KardexType, "consumo" | "merma" | "traspaso" | "entr
   // Cortesias, consumo de personal y pruebas de cocina tambien se reponen: si no contaran, la
   // compra sugerida se quedaria corta todos los meses. Se muestran en su propia columna.
   servicio: "consumo",
+  personal: "consumo",
   pruebas: "consumo",
   // La merma va aparte a proposito: es perdida, no demanda. Metida en la rotacion haria creer
   // que un producto se mueve mas de lo que se vende, y la respuesta correcta a una merma alta

@@ -308,7 +308,13 @@ export async function loadKardexRows(
 
   for (const entry of wasteEntries) {
     const type: KardexType =
-      entry.concept === "SERVICIO" ? "servicio" : entry.concept === "PRUEBAS" ? "pruebas" : "merma";
+      entry.concept === "SERVICIO"
+        ? "servicio"
+        : entry.concept === "PERSONAL"
+          ? "personal"
+          : entry.concept === "PRUEBAS"
+            ? "pruebas"
+            : "merma";
     const comun = {
       id: `merma-${entry.id}`,
       dateValue: entry.date.getTime(),
