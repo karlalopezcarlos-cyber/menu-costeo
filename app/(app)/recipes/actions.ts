@@ -7,7 +7,7 @@ import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { UNITS, UNIT_LABELS, UNIT_META, type UnitValue } from "@/lib/units";
-import { loadOrgRecipeGraph, wouldCreateCycle } from "@/lib/costing";
+import { loadOrgRecipeGraph } from "@/lib/costing";
 import { logRecipeActivity, describeQuantity } from "@/lib/recipe-activity";
 import { formatMoney } from "@/lib/format";
 
@@ -107,143 +107,6 @@ export async function createRecipe(
 
   revalidatePath("/recipes");
   redirect(`/recipes/${recipeId}`);
-}
-
-export async function addRecipeItem(
-  recipeId: string,
-  _prevState: { error?: string } | undefined,
-  formData: FormData,
-): Promise<{ error?: string }> {
-  try {
-    const user = await requireSucursalContext();
-
-    const componentType = String(formData.get("componentType") ?? "");
-    const quantity = new Decimal(String(formData.get("quantity") ?? "0"));
-    const unit = parseUnit(formData.get("unit"));
-
-    if (quantity.lte(0)) throw new Error("La cantidad debe ser mayor a cero.");
-
-    const recipe = await prisma.recipe.findFirst({
-      where: { id: recipeId, organizationId: user.organizationId },
-    });
-    if (!recipe) throw new Error("Receta no encontrada.");
-
-    if (componentType === "product") {
-      const productId = String(formData.get("productId") ?? "");
-      const product = await prisma.product.findFirst({
-        where: { id: productId, organizationId: user.organizationId },
-      });
-      if (!product) throw new Error("Producto no encontrado.");
-
-      assertUnidadCompatible(unit, product.baseUnit as UnitValue, product.name, "producto");
-
-      // Si el producto ya esta en la receta, se sobrescribe cantidad/unidad del renglon existente
-      // en vez de crear un duplicado.
-      const existingItem = await prisma.recipeItem.findFirst({
-        where: { recipeId: recipe.id, productId: product.id },
-      });
-      if (existingItem) {
-        await prisma.recipeItem.update({
-          where: { id: existingItem.id },
-          data: { quantity: quantity.toString(), unit },
-        });
-      } else {
-        await prisma.recipeItem.create({
-          data: { recipeId: recipe.id, productId: product.id, quantity: quantity.toString(), unit },
-        });
-      }
-
-      await logRecipeActivity({
-        organizationId: user.organizationId,
-        sucursalId: user.sucursalId,
-        recipeId: recipe.id,
-        type: "ITEM_ADDED",
-        message: existingItem
-          ? `Se cambio "${product.name}" de ${describeQuantity(existingItem.quantity, existingItem.unit as UnitValue)} a ${describeQuantity(quantity, unit)}`
-          : `Se agrego "${product.name}" (${quantity.toString()} ${UNIT_LABELS[unit]})`,
-        createdByUserId: user.id,
-      });
-    } else if (componentType === "subrecipe") {
-      const subRecipeId = String(formData.get("subRecipeId") ?? "");
-      const subRecipe = await prisma.recipe.findFirst({
-        where: { id: subRecipeId, organizationId: user.organizationId },
-      });
-      if (!subRecipe) throw new Error("Subreceta no encontrada.");
-
-      assertUnidadCompatible(unit, subRecipe.yieldUnit as UnitValue, subRecipe.name, "subreceta");
-
-      const graph = await loadOrgRecipeGraph(user.organizationId, user.sucursalId);
-      if (wouldCreateCycle(recipe.id, subRecipe.id, graph)) {
-        throw new Error(
-          `No se puede agregar "${subRecipe.name}": crearia una referencia circular de subrecetas.`,
-        );
-      }
-
-      const existingSubItem = await prisma.recipeItem.findFirst({
-        where: { recipeId: recipe.id, subRecipeId: subRecipe.id },
-      });
-      if (existingSubItem) {
-        await prisma.recipeItem.update({
-          where: { id: existingSubItem.id },
-          data: { quantity: quantity.toString(), unit },
-        });
-      } else {
-        await prisma.recipeItem.create({
-          data: { recipeId: recipe.id, subRecipeId: subRecipe.id, quantity: quantity.toString(), unit },
-        });
-      }
-
-      await logRecipeActivity({
-        organizationId: user.organizationId,
-        sucursalId: user.sucursalId,
-        recipeId: recipe.id,
-        type: "ITEM_ADDED",
-        message: existingSubItem
-          ? `Se cambio la subreceta "${subRecipe.name}" de ${describeQuantity(existingSubItem.quantity, existingSubItem.unit as UnitValue)} a ${describeQuantity(quantity, unit)}`
-          : `Se agrego la subreceta "${subRecipe.name}" (${quantity.toString()} ${UNIT_LABELS[unit]})`,
-        createdByUserId: user.id,
-      });
-    } else {
-      throw new Error("Tipo de ingrediente invalido.");
-    }
-
-    revalidatePath(`/recipes/${recipeId}`);
-    revalidatePath(`/recipes/${recipeId}/activity`);
-    return {};
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : "Error al agregar el ingrediente." };
-  }
-}
-
-export async function removeRecipeItem(recipeId: string, itemId: string) {
-  const user = await requireSucursalContext();
-
-  const recipe = await prisma.recipe.findFirst({
-    where: { id: recipeId, organizationId: user.organizationId },
-  });
-  if (!recipe) throw new Error("Receta no encontrada.");
-
-  const item = await prisma.recipeItem.findFirst({
-    where: { id: itemId, recipeId: recipe.id },
-    include: { product: true, subRecipe: true },
-  });
-  if (!item) throw new Error("Ingrediente no encontrado.");
-
-  await prisma.recipeItem.delete({ where: { id: item.id } });
-
-  const label = item.product?.name ?? item.subRecipe?.name ?? "ingrediente";
-  const kind = item.subRecipeId ? "la subreceta " : "";
-  await logRecipeActivity({
-    organizationId: user.organizationId,
-    sucursalId: user.sucursalId,
-    recipeId: recipe.id,
-    type: "ITEM_REMOVED",
-    message: `Se quito ${kind}"${label}" (${item.quantity.toString()} ${UNIT_LABELS[item.unit as UnitValue]})`,
-    createdByUserId: user.id,
-  });
-
-  revalidatePath(`/recipes/${recipeId}`);
-  revalidatePath(`/recipes/${recipeId}/activity`);
 }
 
 export async function updateRecipeDetails(
@@ -516,4 +379,323 @@ export async function removeRecipePhoto(recipeId: string) {
   });
 
   revalidatePath(`/recipes/${recipeId}`);
+}
+
+/* ------------------------------------------------------------------------------------------ *
+ * Guardar los cambios de la receta en un solo golpe
+ *
+ * Antes cada ingrediente se aplicaba solo: al soltar el boton de Agregar, o la ✕, el cambio ya
+ * estaba en la base y ya habia movido el descuento de inventario y el costo de TODAS las ventas
+ * pasadas de ese platillo. No habia donde arrepentirse, y una receta a medio capturar valia como
+ * receta buena mientras se terminaba.
+ *
+ * Ahora los cambios se juntan en la pantalla y llegan aqui todos juntos, dentro de una sola
+ * transaccion: o entran todos o no entra ninguno. Eso es lo que hace posible avisar ANTES de
+ * guardar que el platillo ya tiene ventas registradas.
+ * ------------------------------------------------------------------------------------------ */
+
+export type RenglonPendiente = {
+  componentType: "product" | "subrecipe";
+  /** productId o subRecipeId, segun componentType. */
+  refId: string;
+  quantity: string;
+  unit: UnitValue;
+};
+
+export type CambiosDeReceta = {
+  agregar: RenglonPendiente[];
+  /** Ids de RecipeItem a quitar. */
+  quitar: string[];
+};
+
+/**
+ * ¿Algun ingrediente nuevo cerraria un circulo de subrecetas? Se comprueba sobre como quedaria
+ * la receta DESPUES de todo el borrador, no sobre como esta hoy: ahora los cambios llegan
+ * juntos, y dos que por separado son inocentes pueden cerrar el circulo entre los dos.
+ */
+function buscarCirculo(
+  recipeId: string,
+  graph: Awaited<ReturnType<typeof loadOrgRecipeGraph>>,
+  quitarIds: Set<string>,
+  subrecetasNuevas: string[],
+): string | null {
+  const hijos = new Map<string, string[]>();
+  for (const [id, nodo] of graph.recipes) {
+    hijos.set(
+      id,
+      nodo.items
+        .filter((item) => item.subRecipeId && !quitarIds.has(item.id))
+        .map((item) => item.subRecipeId as string),
+    );
+  }
+
+  const alcanza = (desde: string, meta: string): boolean => {
+    if (desde === meta) return true;
+    const vistos = new Set<string>();
+    const pila = [desde];
+    while (pila.length > 0) {
+      const actual = pila.pop() as string;
+      if (actual === meta) return true;
+      if (vistos.has(actual)) continue;
+      vistos.add(actual);
+      for (const hijo of hijos.get(actual) ?? []) pila.push(hijo);
+    }
+    return false;
+  };
+
+  for (const subId of subrecetasNuevas) {
+    if (alcanza(subId, recipeId)) return subId;
+    // Se cuelga la arista antes de revisar la siguiente, para cachar tambien el circulo que
+    // solo se cierra entre dos ingredientes nuevos.
+    hijos.set(recipeId, [...(hijos.get(recipeId) ?? []), subId]);
+  }
+  return null;
+}
+
+/**
+ * Ventas ya registradas que dependen de esta receta: las del platillo mismo y las de cualquier
+ * platillo que la lleve como subreceta, por hondo que este. Son las que van a cambiar de
+ * descuento de inventario y de costo teorico en cuanto se guarde.
+ *
+ * Se cuenta en TODO el negocio, no solo en la sucursal donde se esta parado: el catalogo de
+ * recetas es del negocio y tocarlo aqui mueve los numeros de las demas sucursales tambien.
+ */
+export async function ventasQueDependenDeLaReceta(recipeId: string): Promise<{
+  hay: boolean;
+  renglones: number;
+  unidades: number;
+  desde: string | null;
+  hasta: string | null;
+  sucursales: number;
+  /** Nombres de los platillos con venta, el de mas venta primero. A lo mas 5. */
+  platillos: string[];
+  /** Hay ventas que no son del platillo mismo sino de otro que lo lleva como subreceta. */
+  porSubreceta: boolean;
+}> {
+  const user = await requireSucursalContext();
+
+  const graph = await loadOrgRecipeGraph(user.organizationId, user.sucursalId);
+
+  // De abajo hacia arriba: quien me contiene, y quien contiene a ese.
+  const padres = new Map<string, string[]>();
+  for (const [id, nodo] of graph.recipes) {
+    for (const item of nodo.items) {
+      if (!item.subRecipeId) continue;
+      padres.set(item.subRecipeId, [...(padres.get(item.subRecipeId) ?? []), id]);
+    }
+  }
+
+  const afectadas = new Set<string>([recipeId]);
+  const pila = [recipeId];
+  while (pila.length > 0) {
+    const actual = pila.pop() as string;
+    for (const padre of padres.get(actual) ?? []) {
+      if (afectadas.has(padre)) continue;
+      afectadas.add(padre);
+      pila.push(padre);
+    }
+  }
+
+  const ids = [...afectadas];
+
+  const [resumen, porRenglon] = await Promise.all([
+    prisma.dailySale.aggregate({
+      where: { organizationId: user.organizationId, recipeId: { in: ids } },
+      _count: { _all: true },
+      _sum: { quantitySold: true },
+      _min: { date: true },
+      _max: { date: true },
+    }),
+    prisma.dailySale.groupBy({
+      by: ["recipeId", "sucursalId"],
+      where: { organizationId: user.organizationId, recipeId: { in: ids } },
+      _sum: { quantitySold: true },
+    }),
+  ]);
+
+  const unidadesPorReceta = new Map<string, number>();
+  const sucursales = new Set<string>();
+  for (const fila of porRenglon) {
+    sucursales.add(fila.sucursalId);
+    const previo = unidadesPorReceta.get(fila.recipeId) ?? 0;
+    unidadesPorReceta.set(fila.recipeId, previo + Number(fila._sum.quantitySold ?? 0));
+  }
+
+  const platillos = [...unidadesPorReceta.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([id]) => graph.recipes.get(id)?.name ?? "platillo sin nombre");
+
+  const aIso = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
+
+  return {
+    hay: resumen._count._all > 0,
+    renglones: resumen._count._all,
+    unidades: Number(resumen._sum.quantitySold ?? 0),
+    desde: aIso(resumen._min.date),
+    hasta: aIso(resumen._max.date),
+    sucursales: sucursales.size,
+    platillos,
+    porSubreceta: [...unidadesPorReceta.keys()].some((id) => id !== recipeId),
+  };
+}
+
+export async function guardarCambiosDeReceta(
+  recipeId: string,
+  cambios: CambiosDeReceta,
+): Promise<{ error?: string; guardados?: number }> {
+  try {
+    const user = await requireSucursalContext();
+
+    const recipe = await prisma.recipe.findFirst({
+      where: { id: recipeId, organizationId: user.organizationId },
+    });
+    if (!recipe) throw new Error("Receta no encontrada.");
+
+    const quitarIds = [...new Set(cambios.quitar)];
+    if (quitarIds.length === 0 && cambios.agregar.length === 0) return { guardados: 0 };
+
+    // --- Se valida TODO antes de escribir nada -------------------------------------------
+
+    const porQuitar = await prisma.recipeItem.findMany({
+      where: { id: { in: quitarIds }, recipeId: recipe.id },
+      include: { product: true, subRecipe: true },
+    });
+    if (porQuitar.length !== quitarIds.length) {
+      throw new Error(
+        "Alguno de los ingredientes que quieres quitar ya no esta en la receta. Recarga la pantalla y vuelve a intentarlo.",
+      );
+    }
+
+    const quitarSet = new Set(quitarIds);
+    const itemsActuales = await prisma.recipeItem.findMany({ where: { recipeId: recipe.id } });
+
+    type Plan = {
+      itemIdAActualizar: string | null;
+      data: { productId?: string; subRecipeId?: string; quantity: string; unit: UnitValue };
+      mensaje: string;
+    };
+    const plan: Plan[] = [];
+    const subrecetasNuevas: string[] = [];
+
+    // Si llegara dos veces el mismo ingrediente, gana la ultima captura. Sin esto se crearian
+    // dos renglones del mismo producto en la receta.
+    const agregarUnicos = [
+      ...new Map(
+        cambios.agregar.map((r) => [`${r.componentType}:${r.refId}`, r] as const),
+      ).values(),
+    ];
+
+    for (const renglon of agregarUnicos) {
+      const quantity = new Decimal(renglon.quantity);
+      if (!quantity.isFinite() || quantity.lte(0)) {
+        throw new Error("La cantidad debe ser mayor a cero.");
+      }
+      if (!(UNITS as readonly string[]).includes(renglon.unit)) {
+        throw new Error("Unidad invalida.");
+      }
+
+      if (renglon.componentType === "product") {
+        const product = await prisma.product.findFirst({
+          where: { id: renglon.refId, organizationId: user.organizationId },
+        });
+        if (!product) throw new Error("Producto no encontrado.");
+        assertUnidadCompatible(renglon.unit, product.baseUnit as UnitValue, product.name, "producto");
+
+        // Capturar de nuevo un ingrediente que ya estaba es como se edita una cantidad: pisa el
+        // renglon en vez de duplicarlo. Si ademas se marco para quitar, gana la captura nueva.
+        const existente = itemsActuales.find((i) => i.productId === product.id);
+        if (existente) quitarSet.delete(existente.id);
+
+        plan.push({
+          itemIdAActualizar: existente?.id ?? null,
+          data: { productId: product.id, quantity: quantity.toString(), unit: renglon.unit },
+          mensaje: existente
+            ? `Se cambio "${product.name}" de ${describeQuantity(existente.quantity, existente.unit as UnitValue)} a ${describeQuantity(quantity, renglon.unit)}`
+            : `Se agrego "${product.name}" (${quantity.toString()} ${UNIT_LABELS[renglon.unit]})`,
+        });
+      } else {
+        const subRecipe = await prisma.recipe.findFirst({
+          where: { id: renglon.refId, organizationId: user.organizationId },
+        });
+        if (!subRecipe) throw new Error("Subreceta no encontrada.");
+        assertUnidadCompatible(renglon.unit, subRecipe.yieldUnit as UnitValue, subRecipe.name, "subreceta");
+
+        const existente = itemsActuales.find((i) => i.subRecipeId === subRecipe.id);
+        if (existente) quitarSet.delete(existente.id);
+        if (!existente) subrecetasNuevas.push(subRecipe.id);
+
+        plan.push({
+          itemIdAActualizar: existente?.id ?? null,
+          data: { subRecipeId: subRecipe.id, quantity: quantity.toString(), unit: renglon.unit },
+          mensaje: existente
+            ? `Se cambio la subreceta "${subRecipe.name}" de ${describeQuantity(existente.quantity, existente.unit as UnitValue)} a ${describeQuantity(quantity, renglon.unit)}`
+            : `Se agrego la subreceta "${subRecipe.name}" (${quantity.toString()} ${UNIT_LABELS[renglon.unit]})`,
+        });
+      }
+    }
+
+    if (subrecetasNuevas.length > 0) {
+      const graph = await loadOrgRecipeGraph(user.organizationId, user.sucursalId);
+      const culpable = buscarCirculo(recipe.id, graph, quitarSet, subrecetasNuevas);
+      if (culpable) {
+        const nombre = graph.recipes.get(culpable)?.name ?? "esa subreceta";
+        throw new Error(
+          `No se puede agregar "${nombre}": crearia una referencia circular de subrecetas.`,
+        );
+      }
+    }
+
+    // --- Recien ahora se escribe, y todo junto --------------------------------------------
+
+    const bitacora: { type: "ITEM_ADDED" | "ITEM_REMOVED"; message: string }[] = [];
+
+    await prisma.$transaction(async (tx) => {
+      for (const item of porQuitar) {
+        if (!quitarSet.has(item.id)) continue; // lo rescato una captura nueva
+        await tx.recipeItem.delete({ where: { id: item.id } });
+        const label = item.product?.name ?? item.subRecipe?.name ?? "ingrediente";
+        const kind = item.subRecipeId ? "la subreceta " : "";
+        bitacora.push({
+          type: "ITEM_REMOVED",
+          message: `Se quito ${kind}"${label}" (${item.quantity.toString()} ${UNIT_LABELS[item.unit as UnitValue]})`,
+        });
+      }
+
+      for (const paso of plan) {
+        if (paso.itemIdAActualizar) {
+          await tx.recipeItem.update({
+            where: { id: paso.itemIdAActualizar },
+            data: { quantity: paso.data.quantity, unit: paso.data.unit },
+          });
+        } else {
+          await tx.recipeItem.create({ data: { recipeId: recipe.id, ...paso.data } });
+        }
+        bitacora.push({ type: "ITEM_ADDED", message: paso.mensaje });
+      }
+
+      // La bitacora va DENTRO de la transaccion a proposito: si algo truena, tampoco quedan
+      // apuntados cambios que nunca ocurrieron.
+      if (bitacora.length > 0) {
+        await tx.recipeActivity.createMany({
+          data: bitacora.map((entrada) => ({
+            organizationId: user.organizationId,
+            sucursalId: user.sucursalId,
+            recipeId: recipe.id,
+            type: entrada.type,
+            message: entrada.message,
+            createdByUserId: user.id,
+          })),
+        });
+      }
+    });
+
+    revalidatePath(`/recipes/${recipeId}`);
+    revalidatePath(`/recipes/${recipeId}/activity`);
+    return { guardados: bitacora.length };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "No se pudieron guardar los cambios.",
+    };
+  }
 }

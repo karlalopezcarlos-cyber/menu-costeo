@@ -5,11 +5,11 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { loadOrgRecipeGraph, getRecipeCost, resolveRecipeCost, type RecipeCostOrigin } from "@/lib/costing";
 import { convertQty, UNIT_LABELS, type UnitValue } from "@/lib/units";
 import { updateRecipeInstructions, updateRecipeStoreDescription } from "../actions";
-import AddRecipeItemForm from "./AddRecipeItemForm";
+import EditorDeIngredientes from "./EditorDeIngredientes";
 import EditRecipeDetailsForm from "./EditRecipeDetailsForm";
 import RecipePhotoForm from "./RecipePhotoForm";
 import PriceSimulator from "./PriceSimulator";
-import RecipeIngredientsTable, { type IngredientRow } from "./RecipeIngredientsTable";
+import { type IngredientRow } from "./RecipeIngredientsTable";
 import type { RecipeGraph } from "@/lib/costing";
 import Decimal from "decimal.js";
 import { formatMoney } from "@/lib/format";
@@ -179,6 +179,7 @@ export default async function RecipeDetailPage({
       label,
       isSubRecipe: !!item.subRecipeId,
       subRecipeId: item.subRecipeId,
+      productId: item.productId,
       categoryName: item.product?.category?.name ?? null,
       quantity: item.quantity.toString(),
       unitLabel: UNIT_LABELS[item.unit as UnitValue],
@@ -275,10 +276,9 @@ export default async function RecipeDetailPage({
         )}
       </div>
 
-      <RecipeIngredientsTable recipeId={recipe.id} rows={rows} />
-
-      <AddRecipeItemForm
+      <EditorDeIngredientes
         recipeId={recipe.id}
+        rows={rows}
         recipeYieldQty={recipe.yieldQty.toString()}
         recipeYieldUnit={recipe.yieldUnit as UnitValue}
         products={products.map((p) => ({ ...p, baseUnit: p.baseUnit as UnitValue }))}

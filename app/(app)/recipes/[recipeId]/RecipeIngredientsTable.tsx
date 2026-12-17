@@ -2,13 +2,14 @@
 
 import { Fragment, useMemo, useState } from "react";
 import Link from "next/link";
-import { removeRecipeItem } from "../actions";
 
 export type IngredientRow = {
   id: string;
   label: string;
   isSubRecipe: boolean;
   subRecipeId: string | null;
+  /** Hace falta para emparejar un ingrediente recien capturado con el renglon que ya existia. */
+  productId: string | null;
   /** Categoria del producto (catalogo), null si es subreceta o el producto no tiene categoria. */
   categoryName: string | null;
   quantity: string;
@@ -19,6 +20,13 @@ export type IngredientRow = {
   lineCostValue: number | null;
   /** Folio de la ultima compra de este producto (la que determina su costo actual), si aplica. */
   latestPurchaseFolio: number | null;
+  /**
+   * Como se ve este renglon mientras el borrador no se guarda: recien capturado, marcado para
+   * quitar, o con la cantidad cambiada. Sin esto el renglon es uno ya guardado en la base.
+   */
+  pendiente?: "nuevo" | "quitado" | "cambiado";
+  /** Lo que decia el renglon antes del cambio, solo para los "cambiado". */
+  cantidadAnterior?: string | null;
   breakdown?: {
     yieldLabel: string;
     totalCost: string | null;
@@ -67,9 +75,15 @@ function sortValue(row: IngredientRow, key: SortKey): string | number | null {
 export default function RecipeIngredientsTable({
   recipeId,
   rows,
+  onQuitar,
+  onDeshacer,
 }: {
   recipeId: string;
   rows: IngredientRow[];
+  /** Marca el renglon para quitarse. No borra nada: eso pasa hasta que se guarda. */
+  onQuitar: (row: IngredientRow) => void;
+  /** Deshace lo pendiente de ese renglon (quitarlo, cambiarlo o haberlo capturado). */
+  onDeshacer: (row: IngredientRow) => void;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
@@ -176,10 +190,15 @@ export default function RecipeIngredientsTable({
           )}
           {visibleRows.map((row) => {
             const isExpanded = expanded.has(row.id);
-            const removeAction = removeRecipeItem.bind(null, recipeId, row.id);
+            const tinte =
+              row.pendiente === "quitado"
+                ? "bg-red-50/60 text-neutral-400 line-through"
+                : row.pendiente
+                  ? "bg-emerald-50/60"
+                  : "hover:bg-neutral-50/60";
             return (
               <Fragment key={row.id}>
-                <tr className="border-t border-neutral-100 hover:bg-neutral-50/60">
+                <tr className={`border-t border-neutral-100 ${tinte}`}>
                   <td className="truncate px-3 py-1.5">
                     <span className="inline-flex w-3.5 shrink-0 justify-center align-middle">
                       {row.isSubRecipe && (
@@ -214,7 +233,14 @@ export default function RecipeIngredientsTable({
                       )
                     )}
                   </td>
-                  <td className="px-3 py-1.5 text-right text-sm font-semibold text-neutral-800">{row.quantity}</td>
+                  <td className="px-3 py-1.5 text-right text-sm font-semibold text-neutral-800">
+                    {row.pendiente === "cambiado" && row.cantidadAnterior && (
+                      <span className="mr-1 text-xs font-normal text-neutral-400 line-through">
+                        {row.cantidadAnterior}
+                      </span>
+                    )}
+                    {row.quantity}
+                  </td>
                   <td className="px-3 py-1.5 text-right text-sm font-semibold text-neutral-800">{row.unitLabel}</td>
                   <td className="px-3 py-1.5 text-right text-sm font-semibold text-neutral-800">
                     {row.unitCost ? (
@@ -238,16 +264,27 @@ export default function RecipeIngredientsTable({
                     {row.lineCost ? row.lineCost : "-"}
                   </td>
                   <td className="px-1 py-1.5 text-right">
-                    <form action={removeAction}>
+                    {row.pendiente ? (
                       <button
-                        type="submit"
+                        type="button"
+                        onClick={() => onDeshacer(row)}
+                        title="Deshacer este cambio"
+                        aria-label="Deshacer este cambio"
+                        className="text-neutral-400 no-underline hover:text-neutral-900"
+                      >
+                        ↩
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onQuitar(row)}
                         title="Quitar ingrediente"
                         aria-label="Quitar ingrediente"
                         className="text-neutral-300 hover:text-red-600"
                       >
                         ✕
                       </button>
-                    </form>
+                    )}
                   </td>
                 </tr>
                 {row.isSubRecipe && isExpanded && (
