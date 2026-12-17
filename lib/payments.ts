@@ -32,12 +32,12 @@ export async function computeAllSupplierBalances(
       where: { sucursalId, supplierId: { not: null } },
       _sum: { totalPrice: true },
     }),
-    // Por tasa tambien: el gasto guarda el monto sin impuesto y lo que se le debe al proveedor
-    // es ese monto con su IVA encima, igual que en compras.
-    prisma.expense.groupBy({
-      by: ["supplierId", "ivaRate"],
+    // Gasto por gasto y no agrupado por tasa: lo que se le debe se redondea al centavo en cada
+    // documento, igual que el egreso con que se paga. Redondear la suma de todos da un resultado
+    // distinto al de sumar los redondeados, y esa diferencia es justo el centavo que no cuadraba.
+    prisma.expense.findMany({
       where: { sucursalId, supplierId: { not: null } },
-      _sum: { amount: true },
+      select: { supplierId: true, amount: true, ivaRate: true },
     }),
     prisma.supplierPayment.groupBy({
       by: ["supplierId"],
@@ -62,7 +62,7 @@ export async function computeAllSupplierBalances(
     );
   }
   for (const g of expenseGroups) {
-    sumar(g.supplierId as string, totalDeGasto(g._sum.amount ?? 0, Number(g.ivaRate)));
+    sumar(g.supplierId as string, totalDeGasto(g.amount, Number(g.ivaRate)));
   }
 
   const paidBySupplier = new Map(paymentGroups.map((g) => [g.supplierId, Number(g._sum.amount ?? 0)]));
@@ -229,10 +229,11 @@ export async function loadSupplierDailyMovements(sucursalId: string): Promise<Su
       where: { sucursalId, supplierId: { not: null } },
       _sum: { totalPrice: true },
     }),
-    prisma.expense.groupBy({
-      by: ["supplierId", "date", "ivaRate"],
+    // Gasto por gasto, por la misma razon que en computeAllSupplierBalances: el redondeo al
+    // centavo es por documento.
+    prisma.expense.findMany({
       where: { sucursalId, supplierId: { not: null } },
-      _sum: { amount: true },
+      select: { supplierId: true, date: true, amount: true, ivaRate: true },
     }),
     prisma.supplierPayment.groupBy({
       by: ["supplierId", "paidDate"],
@@ -272,7 +273,7 @@ export async function loadSupplierDailyMovements(sucursalId: string): Promise<Su
       g.supplierId as string,
       dia(g.date),
       "purchased",
-      totalDeGasto(g._sum.amount ?? 0, Number(g.ivaRate)),
+      totalDeGasto(g.amount, Number(g.ivaRate)),
     );
   }
   for (const g of paymentGroups) {

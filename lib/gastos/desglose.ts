@@ -22,7 +22,11 @@ export type DesgloseDeRecibo = {
  * total es el que sale de la cuenta y el que se le debe al proveedor.
  */
 export function totalDeGasto(amount: Decimal.Value, ivaRate: Decimal.Value): number {
-  return conIva(amount, ivaRate);
+  // Al centavo, porque es dinero que alguien paga: 90.72 al 16% da 105.2352 y lo que sale de la
+  // cuenta son 105.24. El egreso ya se guardaba redondeado -- la columna es Decimal(,2)-- asi
+  // que dejar este sin redondear hacia que un gasto pagado completo siguiera debiendo fracciones
+  // de centavo, y en Pagos eso se acumulaba hasta verse como un centavo en rojo.
+  return new Decimal(conIva(amount, ivaRate)).toDecimalPlaces(2).toNumber();
 }
 
 /**
