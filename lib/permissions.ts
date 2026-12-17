@@ -3,7 +3,7 @@ import type { Panel, UserPermission } from "@/generated/prisma/client";
 export const PANEL_DEFS: { key: Panel; section: string; href: string; label: string }[] = [
   { key: "DASHBOARD", section: "dashboard", href: "/dashboard", label: "Panel" },
   { key: "PRODUCTS", section: "products", href: "/products", label: "Productos" },
-  { key: "WASTE", section: "waste", href: "/waste", label: "Consumos internos-Mermas" },
+  { key: "WASTE", section: "waste", href: "/waste", label: "Consumos y mermas" },
   { key: "RECIPES", section: "recipes", href: "/recipes", label: "Recetas" },
   { key: "COSTEADOR", section: "costeador", href: "/costeador", label: "Costeador" },
   { key: "PRODUCTION", section: "production", href: "/production", label: "Produccion" },
