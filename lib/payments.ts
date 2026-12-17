@@ -23,30 +23,44 @@ import { totalDeGasto } from "@/lib/gastos/desglose";
  */
 export async function computeAllSupplierBalances(
   sucursalId: string,
+  /**
+   * Corta el saldo a una fecha: solo cuentan los documentos y los abonos de ese dia o antes.
+   * Sin ella se lee todo el historial, que es lo que quiere la pantalla de Pagos. El Estado de
+   * Resultados si la usa, porque su saldo es "al cierre del periodo".
+   *
+   * El cargo se corta por la fecha del documento y el abono por la fecha en que salio el
+   * dinero; no son la misma fecha y cortar las dos por el documento esconderia pagos.
+   */
+  hasta?: Date,
 ): Promise<Map<string, { totalPurchased: number; totalPaid: number; balance: number }>> {
+  const hastaDoc = hasta ? { lte: hasta } : undefined;
   const [purchaseGroups, expenseGroups, paymentGroups, gastosYaPagados] = await Promise.all([
     // Se agrupa tambien por tasas porque el impuesto se calcula por tasa y luego se suma: una
     // misma factura puede traer renglones con IVA distinto.
     prisma.purchase.groupBy({
       by: ["supplierId", "ivaRate", "iepsRate"],
-      where: { sucursalId, supplierId: { not: null } },
+      where: { sucursalId, supplierId: { not: null }, purchaseDate: hastaDoc },
       _sum: { totalPrice: true },
     }),
     // Gasto por gasto y no agrupado por tasa: lo que se le debe se redondea al centavo en cada
     // documento, igual que el egreso con que se paga. Redondear la suma de todos da un resultado
     // distinto al de sumar los redondeados, y esa diferencia es justo el centavo que no cuadraba.
     prisma.expense.findMany({
-      where: { sucursalId, supplierId: { not: null } },
+      where: { sucursalId, supplierId: { not: null }, date: hastaDoc },
       select: { supplierId: true, amount: true, ivaRate: true },
     }),
     prisma.supplierPayment.groupBy({
       by: ["supplierId"],
-      where: { sucursalId },
+      where: { sucursalId, paidDate: hastaDoc },
       _sum: { amount: true },
     }),
     // Gastos que se capturaron eligiendo cuenta: ya salio el dinero, no se deben.
     prisma.expense.findMany({
-      where: { sucursalId, supplierId: { not: null }, pago: { isNot: null } },
+      where: {
+        sucursalId,
+        supplierId: { not: null },
+        pago: hasta ? { is: { date: { lte: hasta } } } : { isNot: null },
+      },
       select: { supplierId: true, pago: { select: { amount: true } } },
     }),
   ]);

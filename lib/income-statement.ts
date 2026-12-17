@@ -2,6 +2,7 @@ import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { computeTaxes, conIva, sinIva } from "@/lib/taxes";
 import { totalDeGasto } from "@/lib/gastos/desglose";
+import { computeAllSupplierBalances } from "@/lib/payments";
 import { ZONA_HORARIA } from "@/lib/format";
 import { loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
 import type { CostBehavior, ExpenseGroup } from "@/generated/prisma/client";
@@ -753,8 +754,8 @@ export async function computeIncomeStatement(
     gastos,
     payments,
     ingresosManuales,
-    compradoAlCierre,
-    pagadoAlCierre,
+    saldosDeProveedores,
+    gastosPagadosEnElPeriodo,
     creditos,
     graph,
   ] = await Promise.all([
@@ -796,16 +797,23 @@ export async function computeIncomeStatement(
       where: { sucursalId, date: dateFilter },
       select: { amount: true, ivaRate: true, costGroupId: true },
     }),
-    // Saldo al cierre: todo lo comprado y lo pagado hasta la fecha final, no solo lo del
-    // periodo. Un saldo es una deuda acumulada; cortarla al periodo dejaria fuera lo que ya se
-    // venia debiendo.
-    prisma.purchase.aggregate({
-      where: { sucursalId, supplierId: { not: null }, purchaseDate: { lte: rangeEnd } },
-      _sum: { totalPrice: true },
-    }),
-    prisma.supplierPayment.aggregate({
-      where: { sucursalId, paidDate: { lte: rangeEnd } },
-      _sum: { amount: true },
+    // Saldo al cierre: todo lo que se le debe a proveedores hasta la fecha final, no solo lo
+    // del periodo. Un saldo es una deuda acumulada; cortarla al periodo dejaria fuera lo que ya
+    // se venia debiendo.
+    //
+    // Se pide a la misma funcion que alimenta la pantalla de Pagos, y no a dos sumas sueltas
+    // como antes, porque aquellas mezclaban tres bases distintas y el renglon salia corto: del
+    // lado cargado contaban el subtotal de las compras SIN su IVA y dejaban los gastos fuera,
+    // mientras que del lado pagado restaban todos los abonos, los de esos mismos gastos
+    // incluidos. Un negocio al que se le capturan gastos con proveedor veia una deuda menor a
+    // la real, y si tenia mas gastos que compras podia verla en negativo.
+    computeAllSupplierBalances(sucursalId, rangeEnd),
+    // Lo pagado dentro del periodo por el otro camino: un gasto que nacio pagado no genera
+    // SupplierPayment, y sin esto "Monto pagado" se quedaba corto por ese dinero. Se fecha con
+    // el egreso, que es cuando de verdad salio de la cuenta.
+    prisma.expense.findMany({
+      where: { sucursalId, supplierId: { not: null }, pago: { is: { date: dateFilter } } },
+      select: { pago: { select: { amount: true } } },
     }),
     // Todo lo registrado en Mermas y salidas: los tres conceptos. Se separan al valuar, porque
     // no se tratan igual (ver mas abajo).
@@ -1098,9 +1106,12 @@ export async function computeIncomeStatement(
     diasActivos,
   });
 
-  const montoPagado = payments.reduce((sum, p) => sum + Number(p.amount), 0);
-  const saldoProveedores =
-    Number(compradoAlCierre._sum.totalPrice ?? 0) - Number(pagadoAlCierre._sum.amount ?? 0);
+  const montoPagado =
+    payments.reduce((sum, p) => sum + Number(p.amount), 0) +
+    gastosPagadosEnElPeriodo.reduce((sum, g) => sum + Number(g.pago?.amount ?? 0), 0);
+  // Se suman los saldos por proveedor y no las dos sumas por separado: a quien se le pago de
+  // mas queda en negativo y rebaja la deuda, que es como se lee un saldo a proveedores.
+  const saldoProveedores = [...saldosDeProveedores.values()].reduce((sum, s) => sum + s.balance, 0);
 
   return {
     // La columna de "sin grupo" solo aparece si de verdad hay algo ahi: si todo esta acomodado,
