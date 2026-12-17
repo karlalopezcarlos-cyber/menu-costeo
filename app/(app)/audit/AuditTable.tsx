@@ -65,7 +65,7 @@ const NUMERIC_KEYS = new Set<SortKey>([
  * casi siempre traen un guion.
  */
 const COLUMNS: { key: SortKey; label: string; width: number; hint?: string }[] = [
-  { key: "category", label: "Categoria", width: 5 },
+  { key: "category", label: "Categoria", width: 7 },
   { key: "name", label: "Nombre", width: 10 },
   { key: "unit", label: "Unidad", width: 3 },
   { key: "initial", label: "Inicial", width: 4, hint: "Lo que habia en el conteo inicial" },
@@ -84,7 +84,7 @@ const COLUMNS: { key: SortKey; label: string; width: number; hint?: string }[] =
   { key: "previousVarianceQty", label: "Var. ant.", width: 4, hint: "Variacion del periodo anterior, contra el conteo previo a este" },
   { key: "varianceAmount", label: "Var. $", width: 5, hint: "La variacion valuada a su costo unitario" },
   { key: "variancePct", label: "Var. %", width: 4, hint: "La variacion contra lo teorico, en porcentaje" },
-  { key: "comment", label: "Comentario", width: 14 },
+  { key: "comment", label: "Comentario", width: 12 },
 ];
 
 function fmt(n: number): string {
@@ -405,8 +405,12 @@ export default function AuditTable({
                   cuadra ? "bg-emerald-50 hover:bg-emerald-100" : "hover:bg-neutral-50"
                 }`}
               >
-                <td className="px-2 py-2 text-neutral-500">{row.categoryName ?? "-"}</td>
-                <td className="px-2 py-2">
+                {/* wrap-anywhere, igual que en el encabezado: con table-fixed una palabra que
+                    no quepa no se parte sola, se sale de la celda y se encima sobre la
+                    columna de junto. Hay categorias de 41 caracteres y palabras de 16
+                    ("(Administrativo)"), asi que ninguna anchura razonable las contiene. */}
+                <td className="px-2 py-2 wrap-anywhere text-xs text-neutral-500">{row.categoryName ?? "-"}</td>
+                <td className="px-2 py-2 wrap-anywhere">
                   <Link href={kardexHref} target="_blank" className="hover:underline" title="Ver kardex de movimientos">
                     {row.name}
                   </Link>
