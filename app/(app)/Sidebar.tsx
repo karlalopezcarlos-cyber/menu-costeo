@@ -100,10 +100,13 @@ export default function Sidebar({
   items,
   pinned,
   onPinnedChange,
+  onAbrirAsistente,
 }: {
   items: NavItem[];
   pinned: boolean;
   onPinnedChange: (valor: boolean) => void;
+  /** Abre el panel del asistente, que vive en AppShell para no cerrarse al cambiar de pantalla. */
+  onAbrirAsistente: () => void;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -254,6 +257,35 @@ export default function Sidebar({
               }`}
             />
           </div>
+        </div>
+
+        {/* El asistente. Debajo del buscador porque son las dos formas de llegar a algo sin
+            saber donde esta: si sabes como se llama lo buscas, y si no sabes, preguntas.
+            Cerrado queda solo el icono, en el mismo hueco de w-12 que todo lo demas. */}
+        <div className="shrink-0 px-3 pt-2">
+          <button
+            type="button"
+            onClick={onAbrirAsistente}
+            title="Preguntarle al asistente"
+            className="flex h-9 w-full items-center rounded-md text-left text-sm text-[#d8b24a] transition-colors hover:bg-neutral-800/60"
+          >
+            <span className="flex w-12 shrink-0 items-center justify-center" aria-hidden>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-[19px] w-[19px]"
+              >
+                <path d="M21 12a8 8 0 11-3.2-6.4M9.5 9a2.5 2.5 0 114 2c-.9.7-1.5 1.2-1.5 2.3M12 17h.01" />
+              </svg>
+            </span>
+            <span className={`truncate pr-3 ${abierta ? "" : "pointer-events-none opacity-0"}`}>
+              Preguntarle al asistente
+            </span>
+          </button>
         </div>
 
         <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4">
