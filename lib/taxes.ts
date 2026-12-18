@@ -82,6 +82,22 @@ export const TASAS_IVA_COMUNES = [16, 8, 0];
  * de carta y el total del recibo. No es restar la tasa, es dividir entre 1 mas la tasa; restar
  * 16% de un precio con IVA deja un numero que no es nada.
  */
+/**
+ * Lo contrario de `computeTaxes`: de un total que ya trae impuestos, saca el subtotal.
+ *
+ * Hace falta porque las facturas de proveedor vienen en bruto -- el papel dice $255.00, no
+ * $219.83 -- y hasta ahora quien capturaba tenia que dividir a mano antes de teclear.
+ *
+ * No es restar las tasas. El IEPS se calcula sobre el subtotal y luego entra a la base del
+ * IVA, asi que el total es subtotal x (1 + ieps) x (1 + iva) y el camino de regreso es dividir
+ * entre las dos, en ese orden.
+ */
+export function sinImpuestos(total: Decimal.Value, rates: TaxRates): Decimal {
+  const bruto = new Decimal(total);
+  const conIeps = bruto.dividedBy(new Decimal(1).plus(new Decimal(rates.ivaRate || 0).dividedBy(100)));
+  return conIeps.dividedBy(new Decimal(1).plus(new Decimal(rates.iepsRate || 0).dividedBy(100)));
+}
+
 export function sinIva(conIva: Decimal.Value, ivaRate: number): Decimal {
   const bruto = new Decimal(conIva);
   if (ivaRate === 0) return bruto;
