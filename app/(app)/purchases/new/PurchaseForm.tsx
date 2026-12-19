@@ -536,23 +536,23 @@ export default function PurchaseForm({
           />
         </div>
         <div className="space-y-1">
-          <label htmlFor="supplierId" className="text-sm font-medium text-neutral-700">
-            Proveedor (opcional)
-          </label>
-          <select
-            id="supplierId"
+          <label className="text-sm font-medium text-neutral-700">Proveedor (opcional)</label>
+          {/* Buscador y no una lista desplegable: hay sucursales con mas de cuarenta
+              proveedores y encontrar PEÑAFIEL entre ellos era bajar con la rueda del raton
+              hasta la P. Es el mismo componente que Gastos y que el renglon de producto de
+              aqui abajo, con el mismo teclado: tres letras, flechas, Enter. */}
+          <SearchableSelect
             name="supplierId"
             value={supplierId}
-            onChange={(e) => setSupplierId(e.target.value)}
-            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-          >
-            <option value="">Sin proveedor</option>
-            {suppliers.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+            onChange={setSupplierId}
+            placeholder="Escribe para buscar al proveedor..."
+            // "Sin proveedor" va como una opcion mas y no como un boton aparte: es la unica
+            // forma de volver a dejarlo vacio despues de haber elegido uno por equivocacion.
+            options={[
+              { id: "", label: "Sin proveedor" },
+              ...suppliers.map((s) => ({ id: s.id, label: s.name })),
+            ]}
+          />
         </div>
         <div className="space-y-1">
           <label htmlFor="invoiceFolio" className="text-sm font-medium text-neutral-700">
