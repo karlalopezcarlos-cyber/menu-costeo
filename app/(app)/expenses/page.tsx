@@ -1,26 +1,75 @@
-import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { formatMoney } from "@/lib/format";
+import { monthStartDateInputValue, todayDateInputValue } from "@/lib/date-inputs";
+import {
+  hasAnyExpenseInvoiceFilter,
+  loadExpenseInvoices,
+  type ExpenseInvoiceFilters,
+} from "@/lib/gastos/facturas";
+import ExpensesShell from "./ExpensesShell";
+import ExpenseInvoicesTable from "./ExpenseInvoicesTable";
 import ExpensesTable, { type ExpenseRow } from "./ExpensesTable";
 
 function toDateInputValue(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
+function readParam(value: string | string[] | undefined): string {
+  return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+}
+
 export default async function ExpensesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ from?: string; to?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
   const user = await requireSucursalContext();
 
+  if (readParam(params.tab) === "facturas") {
+    const filters: ExpenseInvoiceFilters = {
+      search: readParam(params.q),
+      dateFrom: readParam(params.from),
+      dateTo: readParam(params.to),
+      supplier: readParam(params.supplier),
+    };
+    // Sin filtros y sin haber tocado nada: el mes en curso, igual que en Compras. En cuanto se
+    // usa cualquier filtro se respeta tal cual, para poder buscar en todo el historial.
+    const touched = readParam(params.touched) === "1";
+    const isDefaultMonth = !touched && !hasAnyExpenseInvoiceFilter(filters);
+    const monthStart = monthStartDateInputValue();
+    const today = todayDateInputValue();
+    const effectiveFilters = isDefaultMonth
+      ? { ...filters, dateFrom: monthStart, dateTo: today }
+      : filters;
+
+    const resumen = await loadExpenseInvoices(user.sucursalId, effectiveFilters);
+
+    return (
+      <ExpensesShell tab="facturas">
+        <ExpenseInvoicesTable
+          rows={resumen.rows}
+          bySupplier={resumen.bySupplier}
+          invoiceCount={resumen.invoiceCount}
+          desglose={resumen.desglose}
+          supplierOptions={resumen.supplierOptions}
+          filters={filters}
+          isDefaultMonth={isDefaultMonth}
+          defaultFrom={monthStart}
+          defaultTo={today}
+        />
+      </ExpensesShell>
+    );
+  }
+
   const now = new Date();
   const defaultFrom = new Date(Date.UTC(now.getFullYear(), now.getMonth(), 1));
   const defaultTo = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-  const from = params.from ? new Date(`${params.from}T00:00:00Z`) : defaultFrom;
-  const to = params.to ? new Date(`${params.to}T00:00:00Z`) : defaultTo;
+  const fromParam = readParam(params.from);
+  const toParam = readParam(params.to);
+  const from = fromParam ? new Date(`${fromParam}T00:00:00Z`) : defaultFrom;
+  const to = toParam ? new Date(`${toParam}T00:00:00Z`) : defaultTo;
 
   const expenses = await prisma.expense.findMany({
     where: { sucursalId: user.sucursalId, date: { gte: from, lte: to } },
@@ -51,33 +100,7 @@ export default async function ExpensesPage({
   const total = rows.reduce((sum, row) => sum + row.amount, 0);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-neutral-200 pb-5">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand-500">Compras</p>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-neutral-900">Gastos</h1>
-          <p className="mt-1 max-w-3xl text-sm text-neutral-500">
-            Lo que se paga para operar y no pasa por el almacen: renta, luz, nomina,
-            mantenimiento, publicidad. No son productos, no se inventarian y no entran al costo
-            de ventas; salen en su propio renglon del Estado de Resultados.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Link
-            href="/settings/expense-categories"
-            className="text-sm font-medium text-neutral-500 transition-colors hover:text-brand-600"
-          >
-            Tipos de gasto
-          </Link>
-          <Link
-            href="/expenses/new"
-            className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800"
-          >
-            Registrar gasto
-          </Link>
-        </div>
-      </div>
-
+    <ExpensesShell tab="conceptos">
       <form className="flex flex-wrap items-end gap-3">
         <div className="space-y-1">
           <label htmlFor="from" className="text-sm font-medium text-neutral-700">
@@ -118,6 +141,6 @@ export default async function ExpensesPage({
       </form>
 
       <ExpensesTable rows={rows} />
-    </div>
+    </ExpensesShell>
   );
 }
