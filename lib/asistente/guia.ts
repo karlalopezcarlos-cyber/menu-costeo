@@ -74,7 +74,7 @@ Pantalla: Inventario (/inventory) para empezar uno; se captura adentro del conte
   el sistema esperaba. Ahi se ve donde se fue el costo.
 
 ### Registrar una merma o consumo interno
-Pantalla: Registrar merma (/waste/new).
+Pantalla: Nuevo registro de consumo o merma (/waste/new).
 - Cuatro conceptos: Merma (se echo a perder o se tiro), Salida a servicio (cortesias a
   clientes, atencion a mesa), Consumo de personal (comida del equipo) y Pruebas.
 

@@ -529,7 +529,7 @@ export const INCOME_STATEMENT_ROW_DESCRIPTIONS: Record<string, string> = {
   "Costo de ventas":
     "Lo que salio del almacen en el periodo: inventario inicial + otras compras + compras directas - inventario final. Es todo lo que salio, se haya vendido o no: la merma y las cortesias todavia estan aqui adentro, y se leen en el renglon de abajo. El % es respecto a la Venta total.",
   "Creditos al costo":
-    "Lo que salio del inventario sin venderse: merma (se echo a perder, se cayo, caduco), consumo operativo (cortesias y consumo de personal) y pruebas de menu. Los tres se capturan en el modulo de Mermas y salidas. No se restan de la utilidad por separado porque ya vienen dentro del Costo de ventas de arriba; este renglon sirve para saber cuanto de ese costo no fue venta.",
+    "Lo que salio del inventario sin venderse: merma (se echo a perder, se cayo, caduco), consumo operativo (cortesias y consumo de personal) y pruebas de menu. Los tres se capturan en el modulo de Consumos y mermas. No se restan de la utilidad por separado porque ya vienen dentro del Costo de ventas de arriba; este renglon sirve para saber cuanto de ese costo no fue venta.",
   "Costo neto de ventas":
     "Costo de ventas - Creditos al costo: lo que costo exclusivamente lo que si se vendio. Es el numero que se compara contra el Costo teorico de ventas, porque el teorico solo habla de los platillos vendidos.",
   "Costo teorico de ventas":
@@ -815,7 +815,7 @@ export async function computeIncomeStatement(
       where: { sucursalId, supplierId: { not: null }, pago: { is: { date: dateFilter } } },
       select: { pago: { select: { amount: true } } },
     }),
-    // Todo lo registrado en Mermas y salidas: los tres conceptos. Se separan al valuar, porque
+    // Todo lo registrado en Consumos y mermas: los tres conceptos. Se separan al valuar, porque
     // no se tratan igual (ver mas abajo).
     prisma.wasteEntry.findMany({
       where: { sucursalId, date: dateFilter },

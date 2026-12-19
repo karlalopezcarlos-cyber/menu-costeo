@@ -34,7 +34,7 @@ export const PANTALLAS: Pantalla[] = [
   { ruta: "/inventory/rotacion", nombre: "Rotacion", cuando: "Ver que se mueve y que lleva tiempo parado." },
   { ruta: "/existencias", nombre: "Existencias", cuando: "Ver cuanto deberia haber hoy de cada insumo segun el sistema." },
   { ruta: "/waste", nombre: "Consumos y mermas", cuando: "Ver lo que se tiro, se dio de cortesia, se probo o se comio el personal." },
-  { ruta: "/waste/new", nombre: "Registrar merma", cuando: "Anotar una merma, una cortesia, una prueba o consumo del personal." },
+  { ruta: "/waste/new", nombre: "Nuevo registro de consumo o merma", cuando: "Anotar una merma, una cortesia, una prueba o consumo del personal." },
 
   // Ventas
   { ruta: "/sales", nombre: "Ventas", cuando: "Ver las ventas cargadas por dia." },

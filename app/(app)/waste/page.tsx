@@ -67,13 +67,13 @@ export default async function WastePage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">
-          Mermas y salidas
+          Consumos y mermas
         </h1>
         <Link
           href="/waste/new"
           className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800"
         >
-          Registrar merma
+          Nuevo registro
         </Link>
       </div>
 
