@@ -1539,7 +1539,10 @@ model Expense {
   /// SIN IVA, igual que `totalPrice` en una compra: el impuesto se suma encima con `ivaRate`.
   /// Este es el numero que entra al Estado de Resultados, porque el IVA es acreditable y no es
   /// costo del negocio; lo que sale de la cuenta es `amount` mas su IVA.
-  amount          Decimal           @db.Decimal(14, 2)
+  ///
+  /// Seis decimales y no dos porque este numero se deriva: el recibo dice $500.00 con IVA y
+  /// esto es 431.034482758... Guardarlo como 431.03 hacia que el total volviera a dar $499.99.
+  amount          Decimal           @db.Decimal(14, 6)
   /// El IVA que causa este gasto, en por ciento, para sumarlo sobre `amount`. Copiada del tipo
   /// de gasto al capturar, para que corregir la tasa de un tipo no cambie recibos viejos. Los
   /// gastos anteriores a esta funcion quedaron en 0 y se tratan como si no trajeran IVA.

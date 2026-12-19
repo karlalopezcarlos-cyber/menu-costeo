@@ -2,6 +2,7 @@
 
 import { useActionState, useMemo, useState } from "react";
 import Link from "next/link";
+import Decimal from "decimal.js";
 import { blockEnterSubmit } from "@/lib/ui/block-enter-submit";
 import SearchableSelect from "../../_components/SearchableSelect";
 import { formatMoney } from "@/lib/format";
@@ -85,20 +86,27 @@ export default function ExpenseForm({
   }
 
   /**
-   * El dinero se guarda al centavo. Antes el campo exigia pasos de 0.01 y el navegador
-   * bloqueaba la captura: pegar un monto con mas decimales (los que salen de prorratear, o los
-   * que trae una factura) dejaba el formulario trabado sin poder guardar.
+   * Cada campo se redondea, al salir de el, a los decimales que de verdad caben en su columna.
    *
-   * Ahora se acepta lo que sea y se redondea al salir del campo, a la vista. Redondear aqui no
-   * es un detalle de pantalla: la columna es Decimal(14,2), asi que si no se hiciera, Postgres
-   * lo redondearia igual pero en silencio y la pantalla seguiria mostrando otra cifra.
+   * Redondear aqui no es un detalle de pantalla: si no se hiciera, Postgres recortaria igual
+   * pero en silencio y la pantalla seguiria mostrando otra cifra. Y redondear de mas tampoco
+   * es inofensivo: el monto sin IVA de un recibo de $500 al 16% es 431.034482758..., y
+   * dejarlo en 431.03 hacia que el total volviera a decir $499.99 contra un papel que dice
+   * $500.00. Por eso el monto admite seis decimales --los mismos que la columna-- y la tasa
+   * dos, que es lo que cabe en la suya.
    */
-  function alCentavo(key: string, campo: "amount" | "ivaOverride", crudo: string) {
+  function alSalirDelCampo(key: string, campo: "amount" | "ivaOverride", crudo: string) {
     const texto = crudo.trim();
     if (!texto) return;
-    const n = Number(texto);
-    if (!Number.isFinite(n)) return;
-    const redondeado = n.toFixed(2);
+    let n: Decimal;
+    try {
+      n = new Decimal(texto);
+    } catch {
+      return;
+    }
+    if (!n.isFinite()) return;
+    // toString y no toFixed: "431.03" no se convierte en "431.030000".
+    const redondeado = n.toDecimalPlaces(campo === "amount" ? 6 : 2).toString();
     if (redondeado !== texto) cambiar(key, { [campo]: redondeado });
   }
 
@@ -256,7 +264,7 @@ export default function ExpenseForm({
                 aria-label="Monto sin IVA"
                 value={renglon.amount}
                 onChange={(e) => cambiar(renglon.key, { amount: e.target.value })}
-                onBlur={(e) => alCentavo(renglon.key, "amount", e.target.value)}
+                onBlur={(e) => alSalirDelCampo(renglon.key, "amount", e.target.value)}
                 className="w-full rounded-md border border-neutral-200 px-3 py-2 text-right text-sm"
               />
 
@@ -267,7 +275,7 @@ export default function ExpenseForm({
                 max="100"
                 aria-label="IVA en por ciento"
                 value={tasaDe(renglon)}
-                onBlur={(e) => alCentavo(renglon.key, "ivaOverride", e.target.value)}
+                onBlur={(e) => alSalirDelCampo(renglon.key, "ivaOverride", e.target.value)}
                 // Se selecciona al entrar: el campo trae un 0 y, sin esto, teclear 20 dejaba
                 // "020" en pantalla.
                 onFocus={(e) => e.target.select()}

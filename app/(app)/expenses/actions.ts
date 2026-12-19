@@ -112,10 +112,12 @@ export async function createExpense(
         };
       }
 
-      // El dinero se guarda al centavo. Se redondea AQUI, no se deja a Postgres: la columna es
-      // Decimal(14,2) y recortaria igual, pero en silencio, y el gasto acabaria valiendo algo
-      // distinto de lo que se tecleo sin que nadie se enterara.
-      const amount = aDecimal(renglon.amount)?.toDecimalPlaces(2) ?? null;
+      // Se redondea AQUI, no se deja a Postgres: la columna recortaria igual, pero en
+      // silencio, y el gasto acabaria valiendo algo distinto de lo que se tecleo sin que nadie
+      // se enterara. Seis decimales, los que cabe la columna: el monto sin IVA de un recibo de
+      // $500 al 16% es 431.034482758..., y guardarlo al centavo hacia que el total volviera a
+      // dar $499.99 contra un papel que dice $500.00.
+      const amount = aDecimal(renglon.amount)?.toDecimalPlaces(6) ?? null;
       if (!amount || amount.lte(0)) {
         return { error: `El monto de "${product.name}" debe ser mayor a cero.` };
       }
