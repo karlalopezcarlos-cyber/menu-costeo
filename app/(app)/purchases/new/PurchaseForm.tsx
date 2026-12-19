@@ -122,7 +122,6 @@ export default function PurchaseForm({
   pendingOrders,
   initialPedidoId,
   suggestedFolio,
-  capturaConIvaInicial,
 }: {
   products: ProductOption[];
   suppliers: SupplierOption[];
@@ -131,8 +130,6 @@ export default function PurchaseForm({
   initialPedidoId?: string;
   /** Folio interno que le tocaria a esta compra (COM-0043); se usa como sugerencia. */
   suggestedFolio: string;
-  /** La preferencia de captura guardada en cookie; el servidor la lee y la manda ya resuelta. */
-  capturaConIvaInicial: boolean;
 }) {
   const [state, formAction, pending] = useActionState(createPurchase, initialState);
   const nextKeyRef = useRef(1);
@@ -195,9 +192,8 @@ export default function PurchaseForm({
         };
       }
 
-      // El precio sugerido sale de la ultima compra, que se guardo como subtotal; si se esta
-      // capturando en bruto hay que volver a ponerle el impuesto para que el renglon diga lo
-      // mismo que va a decir el papel.
+      // El precio sugerido sale de la ultima compra, que se guardo como subtotal; hay que
+      // volver a ponerle el impuesto para que el renglon diga lo mismo que va a decir el papel.
       const lastPurchase = lastPurchaseByProduct[item.productId];
       const subtotalSugerido = lastPurchase?.unitCostBase
         ? Number(lastPurchase.unitCostBase) * item.pending
@@ -206,38 +202,20 @@ export default function PurchaseForm({
       const totalPrice =
         subtotalSugerido === null
           ? ""
-          : capturaConIva
-            ? new Decimal(
-                computeTaxes(subtotalSugerido, {
-                  ivaRate: Number(producto?.ivaRate ?? 0) || 0,
-                  iepsRate: Number(producto?.iepsRate ?? 0) || 0,
-                }).total,
-              )
-                .toDecimalPlaces(2)
-                .toString()
-            : subtotalSugerido.toFixed(2);
+          : new Decimal(
+              computeTaxes(subtotalSugerido, {
+                ivaRate: Number(producto?.ivaRate ?? 0) || 0,
+                iepsRate: Number(producto?.iepsRate ?? 0) || 0,
+              }).total,
+            )
+              .toDecimalPlaces(2)
+              .toString();
 
       return { ...base, ...fill, totalPrice };
     });
   }
 
   const initialOrder = initialPedidoId ? pendingOrderById.get(initialPedidoId) : undefined;
-
-  /**
-   * Como viene escrito el monto que se teclea en cada renglon.
-   *
-   * Las notas de proveedor casi siempre traen el total con IVA --el papel dice $255.00-- y
-   * hasta ahora habia que dividir entre 1.16 antes de capturar. Con esto prendido se teclea
-   * lo que dice el papel y Fondo saca el subtotal. Lo que se guarda no cambia: la compra
-   * sigue almacenando el subtotal, que es lo que es costo.
-   *
-   * La eleccion se recuerda en una cookie que lee el servidor, no en localStorage: asi el
-   * primer pintado ya sale en el modo correcto. Leerla despues de montar habria dejado un
-   * parpadeo y, peor, habria reinterpretado los renglones que vienen de un pedido pendiente.
-   *
-   * Se declara antes que los renglones porque rowsFromOrder la consulta.
-   */
-  const [capturaConIva, setCapturaConIva] = useState(capturaConIvaInicial);
 
   const [rows, setRows] = useState<Row[]>(() =>
     initialOrder && initialOrder.items.length > 0 ? rowsFromOrder(initialOrder) : [emptyRow("row-0")],
@@ -368,38 +346,10 @@ export default function PurchaseForm({
     [ratesFor],
   );
 
-  /**
-   * Al prender o apagar el modo, lo ya tecleado se convierte para que el renglon siga
-   * diciendo la misma compra. Sin esto, prender el interruptor con $219.83 escrito lo
-   * reinterpretaria como bruto y el costo caeria 16% sin que nadie lo haya pedido.
-   */
-  const convertirFilas = useCallback(
-    (aBruto: boolean) => {
-      setRows((prev) =>
-        prev.map((row) => {
-          const n = Number(row.totalPrice);
-          if (!row.totalPrice.trim() || !Number.isFinite(n) || n <= 0) return row;
-          const rates = tasasDe(row);
-          const convertido = aBruto
-            ? new Decimal(computeTaxes(n, rates).total)
-            : sinImpuestos(n, rates);
-          return { ...row, totalPrice: convertido.toDecimalPlaces(2).toString() };
-        }),
-      );
-    },
-    [tasasDe],
-  );
-
-  function cambiarModo(aBruto: boolean) {
-    setCapturaConIva(aBruto);
-    convertirFilas(aBruto);
-    document.cookie = `comprasConIva=${aBruto ? "1" : "0"}; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax`;
-  }
-
   /** Un subtotal sugerido (de la ultima compra o de un pedido), escrito como lo espera el campo. */
   const aModoActual = useCallback(
     (subtotal: string, productId: string): string => {
-      if (!capturaConIva || !subtotal.trim()) return subtotal;
+      if (!subtotal.trim()) return subtotal;
       const n = Number(subtotal);
       if (!Number.isFinite(n) || n <= 0) return subtotal;
       const product = productById.get(productId);
@@ -412,14 +362,15 @@ export default function PurchaseForm({
         .toDecimalPlaces(2)
         .toString();
     },
-    [capturaConIva, productById],
+    [productById],
   );
 
   /**
    * El subtotal del renglon: lo que se guarda y lo que es costo.
    *
-   * Con la captura en bruto prendida, lo tecleado trae impuestos y hay que quitarselos; sin
-   * ella, lo tecleado ya es el subtotal y se usa tal cual.
+   * Lo que se teclea es el total del papel, con impuestos incluidos, asi que hay que
+   * quitarselos. Un renglon con impuesto en cero pasa igual, porque dividir entre uno no
+   * cambia nada: no hay dos modos de captura, hay un solo camino.
    *
    * No se redondea a dos decimales a proposito. 255 entre 1.16 da 219.8275862, y redondear a
    * 219.83 hace que el total vuelva a dar 255.0028: tres milesimas de mas por renglon que en
@@ -429,7 +380,6 @@ export default function PurchaseForm({
    * redondea al mostrar, asi que nadie ve el numero largo.
    */
   function subtotalDe(row: Row): string {
-    if (!capturaConIva) return row.totalPrice;
     const bruto = Number(row.totalPrice);
     if (!row.totalPrice.trim() || !Number.isFinite(bruto) || bruto <= 0) return row.totalPrice;
     return sinImpuestos(bruto, tasasDe(row)).toString();
@@ -480,9 +430,9 @@ export default function PurchaseForm({
         }),
       ),
     // subtotalDe se crea en cada render, asi que no puede ir en la lista; lo que de verdad
-    // cambia su resultado --el modo de captura y las tasas-- si esta aqui.
+    // cambia su resultado --los renglones y las tasas-- si esta aqui.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, ratesFor, capturaConIva],
+    [rows, ratesFor],
   );
 
   const hasYieldAdjustedRow = rows.some((row) => {
@@ -507,9 +457,9 @@ export default function PurchaseForm({
         })),
       ),
     // subtotalDe se crea en cada render, asi que no puede ir en la lista; lo que de verdad
-    // cambia su resultado --el modo de captura y las tasas-- si esta aqui.
+    // cambia su resultado --los renglones y las tasas-- si esta aqui.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, ratesFor, capturaConIva],
+    [rows, ratesFor],
   );
 
   // El total del papel, cuando se adjunto uno. Es contra esto que se compara lo capturado.
@@ -624,25 +574,6 @@ export default function PurchaseForm({
       </div>
 
       <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-5">
-        {/* Como viene escrito el monto del papel. Arriba de los renglones y no escondido en
-            una configuracion: cambia lo que significa cada numero que se teclea abajo. */}
-        <label className="mb-4 flex w-fit items-center gap-2 rounded-md bg-neutral-50 px-3 py-2 text-sm text-neutral-700">
-          <input
-            type="checkbox"
-            checked={capturaConIva}
-            onChange={(e) => cambiarModo(e.target.checked)}
-            className="h-4 w-4 rounded border-neutral-300"
-          />
-          <span>
-            Los montos que tecleo <span className="font-medium">traen IVA incluido</span>
-          </span>
-          <span className="text-xs text-neutral-500">
-            {capturaConIva
-              ? "Teclea lo que dice el papel; Fondo le quita el impuesto."
-              : "Teclea el subtotal, sin impuesto, como viene desglosado en la factura."}
-          </span>
-        </label>
-
         <div className="space-y-2">
           <div className={`grid ${GRID_COLS} gap-2 px-1 text-xs font-medium text-neutral-500`}>
             <span></span>
@@ -650,7 +581,7 @@ export default function PurchaseForm({
             <span>Cantidad</span>
             <span>Unidad</span>
             <span>Impuesto</span>
-            <span>{capturaConIva ? "Total con IVA" : "Total sin IVA"}</span>
+            <span>Total con IVA</span>
             <span>Costo resultante</span>
             <span></span>
           </div>
@@ -824,7 +755,7 @@ export default function PurchaseForm({
                     min="0"
                     value={row.totalPrice}
                     onChange={(e) => updateRow(row.key, { totalPrice: e.target.value })}
-                    placeholder={capturaConIva ? "34.80" : "30"}
+                    placeholder="34.80"
                     className="w-full rounded-md border border-neutral-200 py-2 pl-5 pr-2 text-sm font-medium"
                   />
                 </div>

@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { computeUnitCost, type UnitValue } from "@/lib/units";
@@ -15,9 +14,6 @@ export default async function NewPurchasePage({
 }) {
   const { pedido } = await searchParams;
   const user = await requireSucursalContext();
-  // Si quien captura teclea los montos con IVA incluido. Se lee aqui y no en el navegador
-  // para que el formulario salga en el modo correcto desde el primer pintado.
-  const capturaConIva = (await cookies()).get("comprasConIva")?.value === "1";
 
   const [organization, products, suppliers, recentPurchases, openOrders] = await Promise.all([
     prisma.organization.findUniqueOrThrow({
@@ -161,7 +157,6 @@ export default async function NewPurchasePage({
           lastPurchaseByProduct={lastPurchaseByProduct}
           pendingOrders={pendingOrders}
           initialPedidoId={pedido ?? ""}
-          capturaConIvaInicial={capturaConIva}
         />
       )}
     </div>
