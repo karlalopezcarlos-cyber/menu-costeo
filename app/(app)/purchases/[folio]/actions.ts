@@ -140,7 +140,7 @@ export async function updatePurchase(
         presentationQty: presentationQty.toString(),
         presentationUnit,
         presentationLabel,
-        totalPrice: totalPrice.toString(),
+        totalPrice: totalPrice.toDecimalPlaces(6).toString(),
         computedUnitCost: computedUnitCost.toString(),
         ivaRate,
         iepsRate,
@@ -247,7 +247,7 @@ export async function addPurchaseItem(
         presentationLabel,
         presentationQty: presentationQty.toString(),
         presentationUnit,
-        totalPrice: totalPrice.toString(),
+        totalPrice: totalPrice.toDecimalPlaces(6).toString(),
         computedUnitCost: computedUnitCost.toString(),
         // Las tasas se copian del producto AQUI y no se vuelven a leer: corregir manana la
         // tasa de un producto no puede cambiar lo que decia esta factura.

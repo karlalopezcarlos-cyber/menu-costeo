@@ -718,7 +718,10 @@ model Purchase {
   presentationUnit  Unit
   /// Siempre sin impuesto: es el subtotal de la factura. El IVA y el IEPS se calculan encima
   /// con las tasas congeladas de abajo y nunca entran al costo.
-  totalPrice        Decimal      @db.Decimal(12, 2)
+  /// SIN IVA: el impuesto se suma encima con `ivaRate` y `iepsRate`. Seis decimales y no dos
+  /// porque este numero se deriva: la nota dice $255.00 con IVA y esto es 219.827586...
+  /// Guardarlo al centavo hacia que el total reconstruido se fuera un centavo del papel.
+  totalPrice        Decimal      @db.Decimal(14, 6)
   computedUnitCost  Decimal      @db.Decimal(14, 6)
   /// Tasas copiadas del producto al momento de capturar, igual que el costo unitario: corregir
   /// la tasa de un producto no puede cambiar lo que decia una factura de hace tres meses.
@@ -878,7 +881,10 @@ model OtroIngreso {
   costGroup       CostGroup?       @relation(fields: [costGroupId], references: [id])
   /// SIN IVA: el impuesto se suma encima con `ivaRate`, igual que en compras y en gastos. Este
   /// es el numero que entra al Estado de Resultados; lo que entra a la cuenta es con IVA.
-  amount          Decimal          @db.Decimal(14, 2)
+  ///
+  /// Seis decimales por la misma razon que en gastos y en compras: se deriva de un total con
+  /// IVA, y al centavo el total reconstruido no cuadra contra el papel.
+  amount          Decimal          @db.Decimal(14, 6)
   /// El IVA que causa este ingreso, en por ciento, congelado al capturarlo.
   ivaRate         Decimal          @default(0) @db.Decimal(5, 2)
   invoiceFolio    String?

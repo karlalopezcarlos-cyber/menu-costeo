@@ -164,7 +164,10 @@ export async function createPurchase(
         presentationLabel,
         presentationQty: presentationQty.toString(),
         presentationUnit,
-        totalPrice: totalPrice.toString(),
+        // A seis decimales, los que cabe la columna: lo tecleado trae IVA y el subtotal sale
+        // de dividirlo, asi que casi siempre es un numero largo. Se redondea aqui y no en
+        // Postgres para que lo guardado sea lo que la pantalla mostro.
+        totalPrice: totalPrice.toDecimalPlaces(6).toString(),
         computedUnitCost: computedUnitCost.toString(),
         // Lo que se vio en pantalla, no lo que diga el catalogo manana: corregir despues la
         // tasa de un producto no puede cambiar lo que decia esta factura. Y si se corrigio el

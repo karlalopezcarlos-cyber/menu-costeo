@@ -107,7 +107,9 @@ export async function createOtroIngreso(
           date: fecha,
           concept,
           costGroupId,
-          amount: amount.toString(),
+          // A seis decimales, los que cabe la columna: el monto sin IVA sale de dividir un
+          // total y casi siempre es un numero largo.
+          amount: amount.toDecimalPlaces(6).toString(),
           ivaRate: ivaRate.toString(),
           invoiceFolio,
           comment,

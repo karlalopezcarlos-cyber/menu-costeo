@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from "react";
 import Link from "next/link";
+import Decimal from "decimal.js";
 import { formatMoney } from "@/lib/format";
 import { conIva } from "@/lib/taxes";
 import { createOtroIngreso, type OtroIngresoState } from "../actions";
@@ -25,6 +26,29 @@ export default function OtroIngresoForm({
 
   const monto = Number(amount) || 0;
   const total = conIva(monto, Number(ivaRate) || 0);
+
+  /**
+   * Al salir del campo se redondea a los decimales que de verdad caben en su columna.
+   *
+   * El paso del campo era 0.01 y el navegador no dejaba ni teclear mas decimales, asi que un
+   * ingreso de $500.00 con IVA --cuyo monto sin impuesto es 431.034482758...-- se tenia que
+   * capturar como 431.03 y el total volvia a decir $499.99. El monto admite seis decimales,
+   * los de su columna; la tasa dos, que es lo que cabe en la suya.
+   */
+  function alSalir(valor: string, decimales: number, poner: (v: string) => void) {
+    const texto = valor.trim();
+    if (!texto) return;
+    let n: Decimal;
+    try {
+      n = new Decimal(texto);
+    } catch {
+      return;
+    }
+    if (!n.isFinite()) return;
+    // toString y no toFixed: "431.03" no se convierte en "431.030000".
+    const redondeado = n.toDecimalPlaces(decimales).toString();
+    if (redondeado !== texto) poner(redondeado);
+  }
 
   return (
     <form
@@ -97,12 +121,13 @@ export default function OtroIngresoForm({
             id="amount"
             name="amount"
             type="number"
-            step="0.01"
+            step="any"
             min="0"
             required
             placeholder="0.00"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
+            onBlur={(e) => alSalir(e.target.value, 6, setAmount)}
             className="w-full rounded-md border border-neutral-200 px-3 py-2 text-right text-sm"
           />
         </div>
@@ -114,13 +139,14 @@ export default function OtroIngresoForm({
             id="ivaRate"
             name="ivaRate"
             type="number"
-            step="0.01"
+            step="any"
             min="0"
             max="100"
             value={ivaRate}
             // Se selecciona al entrar: el campo trae un 0 y, sin esto, teclear 16 deja "016".
             onFocus={(e) => e.target.select()}
             onChange={(e) => setIvaRate(e.target.value)}
+            onBlur={(e) => alSalir(e.target.value, 2, setIvaRate)}
             className="w-full rounded-md border border-neutral-200 px-3 py-2 text-right text-sm"
           />
         </div>
