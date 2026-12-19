@@ -22,6 +22,8 @@ export type ExpenseInvoiceRow = {
   /** Los conceptos que trae ese papel, para reconocerlo sin tener que abrirlo. */
   conceptos: string[];
   lineCount: number;
+  /** Los gastos que forman el papel; con esto se borra completo desde la lista. */
+  expenseIds: string[];
   /** Monto sin IVA, IVA y lo que se pago: el mismo desglose que usa la captura. */
   desglose: DesgloseDeRecibo;
 };
@@ -135,6 +137,7 @@ export async function loadExpenseInvoices(
     const actual = grupos.get(key);
     if (actual) {
       actual.lineCount += 1;
+      actual.expenseIds.push(gasto.id);
       if (!actual.conceptos.includes(gasto.concept)) actual.conceptos.push(gasto.concept);
       actual.renglones.push({ amount: Number(gasto.amount), ivaRate: Number(gasto.ivaRate) });
       continue;
@@ -149,6 +152,7 @@ export async function loadExpenseInvoices(
       supplierName: proveedor,
       conceptos: [gasto.concept],
       lineCount: 1,
+      expenseIds: [gasto.id],
       desglose: { subtotal: 0, iva: 0, total: 0 },
       renglones: [{ amount: Number(gasto.amount), ivaRate: Number(gasto.ivaRate) }],
     });

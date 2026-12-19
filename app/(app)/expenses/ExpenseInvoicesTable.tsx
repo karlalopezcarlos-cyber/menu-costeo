@@ -1,8 +1,9 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { formatMoney } from "@/lib/format";
+import { deleteExpenseGroup } from "./actions";
 import type {
   ExpenseInvoiceFilters,
   ExpenseInvoiceRow,
@@ -35,6 +36,10 @@ export default function ExpenseInvoicesTable({
   const router = useRouter();
   const pathname = usePathname();
 
+  const [pending, startTransition] = useTransition();
+  const [borrando, setBorrando] = useState<string | null>(null);
+  const [bloqueo, setBloqueo] = useState<string | null>(null);
+
   const [searchInput, setSearchInput] = useState(filters.search);
   const [dateFrom, setDateFrom] = useState(isDefaultMonth ? defaultFrom : filters.dateFrom);
   const [dateTo, setDateTo] = useState(isDefaultMonth ? defaultTo : filters.dateTo);
@@ -66,8 +71,35 @@ export default function ExpenseInvoicesTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchInput]);
 
+  function eliminar(row: ExpenseInvoiceRow) {
+    const queEs = row.sinFolio ? `el gasto "${row.label}"` : `la factura ${row.label}`;
+    const cuantos =
+      row.lineCount === 1 ? "su concepto" : `sus ${row.lineCount} conceptos`;
+    if (
+      !confirm(
+        `¿Eliminar ${queEs} de ${row.supplierName ?? "sin proveedor"}?\n\n` +
+          `Se borran ${cuantos} por ${formatMoney(row.desglose.total)}, y con ellos la salida de ` +
+          `dinero de la cuenta si se habia pagado. Esta accion no se puede deshacer.`,
+      )
+    ) {
+      return;
+    }
+    setBloqueo(null);
+    setBorrando(row.key);
+    startTransition(async () => {
+      const resultado = await deleteExpenseGroup(row.expenseIds);
+      setBorrando(null);
+      if (resultado?.error) setBloqueo(resultado.error);
+    });
+  }
+
   return (
     <div className="space-y-3">
+      {bloqueo && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          {bloqueo}
+        </p>
+      )}
       <div className="flex flex-wrap items-end gap-3">
         <input
           type="text"
@@ -252,12 +284,13 @@ export default function ExpenseInvoicesTable({
               <th className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em]">
                 A pagar
               </th>
+              <th className="px-4 py-3" />
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-neutral-400">
+                <td colSpan={8} className="px-4 py-6 text-center text-neutral-400">
                   Ninguna factura coincide con los filtros.
                 </td>
               </tr>
@@ -290,6 +323,16 @@ export default function ExpenseInvoicesTable({
                 </td>
                 <td className="px-4 py-3 text-right font-medium tabular-nums">
                   {formatMoney(row.desglose.total)}
+                </td>
+                <td className="px-4 py-3 text-right">
+                  <button
+                    type="button"
+                    onClick={() => eliminar(row)}
+                    disabled={pending}
+                    className="text-sm text-neutral-400 transition-colors hover:text-red-600 disabled:opacity-50"
+                  >
+                    {borrando === row.key ? "Eliminando..." : "Eliminar"}
+                  </button>
                 </td>
               </tr>
             ))}

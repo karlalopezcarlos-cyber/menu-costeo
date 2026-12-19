@@ -10,6 +10,7 @@ import { anotarEnCuenta } from "@/lib/cuentas/bitacora";
 import { cuentasVisibles, etiquetaDeCuenta } from "@/lib/cuentas/cuentas";
 import { formatMoney } from "@/lib/format";
 import { totalDeGasto } from "@/lib/gastos/desglose";
+import { quitarGastosDeUnPapel } from "@/lib/gastos/borrar";
 
 export type ExpenseState = { error?: string };
 
@@ -228,53 +229,52 @@ export async function createExpense(
   redirect("/expenses");
 }
 
+/**
+ * Borra de un jalon todos los gastos de un mismo papel, desde la vista Por factura.
+ *
+ * El trabajo vive en quitarGastosDeUnPapel, que recibe la transaccion: asi todo se borra junto
+ * o no se borra nada, y la logica se puede probar contra la base y revertirla.
+ *
+ * Devuelve el motivo en vez de reventar: quien borra necesita leer por que no se pudo, no ver
+ * una pantalla de error.
+ */
+export async function deleteExpenseGroup(expenseIds: string[]): Promise<{ error?: string }> {
+  const user = await requireSucursalContext();
+
+  const resultado = await prisma.$transaction((tx) =>
+    quitarGastosDeUnPapel(
+      tx,
+      { organizationId: user.organizationId, sucursalId: user.sucursalId, userId: user.id },
+      expenseIds,
+    ),
+  );
+  if (resultado.error) return { error: resultado.error };
+
+  revalidatePath("/expenses");
+  revalidatePath("/dashboard");
+  revalidatePath("/accounts");
+  return {};
+}
+
+/**
+ * Borra un solo gasto, desde la lista por concepto.
+ *
+ * Usa la misma funcion que el borrado de la factura completa: las dos razones por las que un
+ * gasto no se puede quitar viven en un solo lugar, y asi no se arregla una y se olvida la otra.
+ * Aqui si revienta en vez de devolver el motivo, porque es el contrato que ya esperaba la
+ * tabla de la lista.
+ */
 export async function deleteExpense(expenseId: string) {
   const user = await requireSucursalContext();
 
-  const gasto = await prisma.expense.findFirst({
-    where: { id: expenseId, sucursalId: user.sucursalId },
-  });
-  if (!gasto) throw new Error("Gasto no encontrado.");
-
-  // Si fue la comision de un deposito de venta, su gasto no se toca por separado: se va con el
-  // deposito. Quitarlo aqui dejaria el deposito apuntando a un gasto que ya no existe.
-  const esComision = await prisma.saleDeposit.findFirst({
-    where: { commissionExpenseId: gasto.id },
-    select: { date: true },
-  });
-  if (esComision) {
-    const dia = esComision.date.toLocaleDateString("es-MX", { timeZone: "UTC", day: "numeric", month: "long" });
-    throw new Error(
-      `Este gasto es la comision del deposito de la venta del ${dia}. Se quita deshaciendo ese deposito desde Ventas por dia.`,
-    );
-  }
-
-  const egreso = await prisma.accountMovement.findUnique({
-    where: { expenseId: gasto.id },
-    select: { id: true, accountId: true, amount: true, reconciledAt: true, account: { select: { name: true, last4: true } } },
-  });
-  if (egreso?.reconciledAt) {
-    throw new Error(
-      "La salida de dinero de este gasto ya esta conciliada contra el estado de cuenta. Quitale la conciliacion desde la cuenta antes de borrarlo.",
-    );
-  }
-
-  await prisma.$transaction(async (tx) => {
-    // El egreso se va con el gasto: dejarlo haria que la cuenta siguiera teniendo una salida
-    // que ya no explica nada.
-    if (egreso) {
-      await tx.accountMovement.delete({ where: { id: egreso.id } });
-      await anotarEnCuenta(tx, {
-        organizationId: user.organizationId,
-        sucursalId: user.sucursalId,
-        accountId: egreso.accountId,
-        type: "MOVIMIENTO_BORRADO",
-        message: `Se borro el gasto "${gasto.concept}" y con el su salida de ${formatMoney(Number(egreso.amount))} desde ${etiquetaDeCuenta({ nombre: egreso.account.name, ultimos4: egreso.account.last4 })}.`,
-        createdByUserId: user.id,
-      });
-    }
-    await tx.expense.delete({ where: { id: gasto.id } });
-  });
+  const resultado = await prisma.$transaction((tx) =>
+    quitarGastosDeUnPapel(
+      tx,
+      { organizationId: user.organizationId, sucursalId: user.sucursalId, userId: user.id },
+      [expenseId],
+    ),
+  );
+  if (resultado.error) throw new Error(resultado.error);
 
   revalidatePath("/expenses");
   revalidatePath("/dashboard");
