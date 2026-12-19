@@ -11,6 +11,8 @@ export type VarianceFilter = "all" | "counted" | "with" | "without";
 export type AuditRowFilters = {
   search: string;
   typeFilter: "all" | "product" | "subrecipe";
+  /** Grupo de costo (Alimentos, Bebidas, Suministros...). "all" o "none" para los que no tienen. */
+  groupFilter: string;
   categoryFilter: string;
   varianceFilter: VarianceFilter;
   onlyDifferences: boolean;
@@ -47,6 +49,14 @@ export function filterAuditRows(rows: AuditRow[], filters: AuditRowFilters): Aud
   return rows.filter((row) => {
     if (q && !row.name.toLowerCase().includes(q)) return false;
     if (filters.typeFilter !== "all" && row.itemType !== filters.typeFilter) return false;
+    if (filters.groupFilter === "none" && row.costGroupName !== null) return false;
+    if (
+      filters.groupFilter !== "all" &&
+      filters.groupFilter !== "none" &&
+      row.costGroupName !== filters.groupFilter
+    ) {
+      return false;
+    }
     if (filters.categoryFilter === "none" && row.categoryName !== null) return false;
     if (
       filters.categoryFilter !== "all" &&

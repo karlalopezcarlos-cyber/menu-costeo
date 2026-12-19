@@ -118,21 +118,36 @@ export default function AuditTable({
   const [sortKey, setSortKey] = useState<SortKey>("category");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [search, setSearch] = useState("");
+  const [groupFilter, setGroupFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState<"all" | "product" | "subrecipe">("all");
   const [varianceFilter, setVarianceFilter] = useState<VarianceFilter>("all");
   const [onlyDifferences, setOnlyDifferences] = useState(false);
   const [onlyWithComment, setOnlyWithComment] = useState(false);
 
+  const groupOptions = useMemo(() => {
+    const names = new Set<string>();
+    let hasUngrouped = false;
+    for (const row of rows) {
+      if (row.costGroupName) names.add(row.costGroupName);
+      else hasUngrouped = true;
+    }
+    return { names: [...names].sort((a, b) => a.localeCompare(b)), hasUngrouped };
+  }, [rows]);
+
+  // Las categorias que se ofrecen siguen al grupo elegido: con "Bebidas" puesto, ver en la
+  // lista categorias de cocina es ofrecer combinaciones que no devuelven nada.
   const categoryOptions = useMemo(() => {
     const names = new Set<string>();
     let hasUncategorized = false;
     for (const row of rows) {
+      if (groupFilter === "none" && row.costGroupName !== null) continue;
+      if (groupFilter !== "all" && groupFilter !== "none" && row.costGroupName !== groupFilter) continue;
       if (row.categoryName) names.add(row.categoryName);
       else hasUncategorized = true;
     }
     return { names: [...names].sort((a, b) => a.localeCompare(b)), hasUncategorized };
-  }, [rows]);
+  }, [rows, groupFilter]);
 
   function handleSort(key: SortKey) {
     if (sortKey === key) {
@@ -213,12 +228,22 @@ export default function AuditTable({
       filterAuditRows(sortedRows, {
         search,
         typeFilter,
+        groupFilter,
         categoryFilter,
         varianceFilter,
         onlyDifferences,
         onlyWithComment,
       }),
-    [sortedRows, search, categoryFilter, typeFilter, varianceFilter, onlyDifferences, onlyWithComment],
+    [
+      sortedRows,
+      search,
+      groupFilter,
+      categoryFilter,
+      typeFilter,
+      varianceFilter,
+      onlyDifferences,
+      onlyWithComment,
+    ],
   );
 
   const { totalShortageAmount, totalSurplusAmount } = useMemo(() => sumVarianceAmounts(visibleRows), [visibleRows]);
@@ -230,6 +255,7 @@ export default function AuditTable({
 
   const hasFilters =
     !!search ||
+    groupFilter !== "all" ||
     categoryFilter !== "all" ||
     typeFilter !== "all" ||
     varianceFilter !== "all" ||
@@ -242,6 +268,7 @@ export default function AuditTable({
   const pdfParams = new URLSearchParams({
     initial: initialCountId,
     type: typeFilter,
+    group: groupFilter,
     category: categoryFilter,
     variance: varianceFilter,
     onlyDifferences: String(onlyDifferences),
@@ -268,6 +295,24 @@ export default function AuditTable({
         <option value="all">Productos y subrecetas</option>
         <option value="product">Solo productos</option>
         <option value="subrecipe">Solo subrecetas</option>
+      </select>
+      <select
+        value={groupFilter}
+        onChange={(e) => {
+          setGroupFilter(e.target.value);
+          // La categoria elegida puede no existir dentro del grupo nuevo, y dejarla puesta
+          // deja la tabla vacia sin que se vea por que.
+          setCategoryFilter("all");
+        }}
+        className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
+      >
+        <option value="all">Todos los grupos</option>
+        {groupOptions.names.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+        {groupOptions.hasUngrouped && <option value="none">Sin grupo</option>}
       </select>
       <select
         value={categoryFilter}
@@ -315,6 +360,7 @@ export default function AuditTable({
           type="button"
           onClick={() => {
             setSearch("");
+            setGroupFilter("all");
             setCategoryFilter("all");
             setTypeFilter("all");
             setVarianceFilter("all");

@@ -22,12 +22,15 @@ export async function GET() {
         ],
       },
       orderBy: { name: "asc" },
-      include: { category: { select: { name: true } }, presentations: true },
+      include: {
+        category: { select: { name: true, costGroup: { select: { name: true } } } },
+        presentations: true,
+      },
     }),
     prisma.recipe.findMany({
       where: { organizationId: user.organizationId, archivedAt: null, isMenuItem: false },
       orderBy: { name: "asc" },
-      include: { category: { select: { name: true } } },
+      include: { category: { select: { name: true, costGroup: { select: { name: true } } } } },
     }),
   ]);
 
@@ -46,6 +49,7 @@ export async function GET() {
         ),
       ];
       return {
+        groupName: product.category?.costGroup?.name ?? null,
         categoryName: product.category?.name ?? null,
         type: "Producto" as const,
         name: product.name,
@@ -54,6 +58,7 @@ export async function GET() {
       };
     }),
     ...subRecipes.map((recipe) => ({
+      groupName: recipe.category?.costGroup?.name ?? null,
       categoryName: recipe.category?.name ?? null,
       type: "Subreceta" as const,
       name: recipe.name,
@@ -62,6 +67,9 @@ export async function GET() {
     })),
   ].sort(
     (a, b) =>
+      // Primero el grupo: asi la hoja sale ya partida en Alimentos / Bebidas / Suministros y
+      // se puede cortar por ahi sin filtrar nada.
+      (a.groupName ?? "zzz").localeCompare(b.groupName ?? "zzz", "es") ||
       (a.categoryName ?? "zzz").localeCompare(b.categoryName ?? "zzz", "es") ||
       a.name.localeCompare(b.name, "es"),
   );

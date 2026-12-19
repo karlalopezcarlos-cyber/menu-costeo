@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 
 export type CountTemplateRow = {
+  groupName: string | null;
   categoryName: string | null;
   type: "Producto" | "Subreceta";
   name: string;
@@ -11,8 +12,13 @@ export type CountTemplateRow = {
 /**
  * Formato en blanco para salir a contar el almacen con una tabla y una pluma.
  *
- * Trae todo lo inventariable ordenado por categoria y nombre, con la columna de cantidad vacia.
- * Los gastos (renta, luz, servicios) no aparecen: no son existencias que alguien pueda contar.
+ * Trae todo lo inventariable ordenado por grupo, categoria y nombre, con la columna de cantidad
+ * vacia. Los gastos (renta, luz, servicios) no aparecen: no son existencias que alguien pueda
+ * contar.
+ *
+ * El grupo (Alimentos, Bebidas, Suministros) va en su propia columna y entra en el autofiltro,
+ * que es como se filtra en una hoja de calculo: se elige Bebidas, se imprime, y la barra cuenta
+ * nada mas lo suyo sin cargar las ocho hojas de la cocina.
  */
 export async function buildInventoryCountTemplateWorkbook(
   rows: CountTemplateRow[],
@@ -21,6 +27,7 @@ export async function buildInventoryCountTemplateWorkbook(
   const sheet = workbook.addWorksheet("Conteo");
 
   sheet.columns = [
+    { key: "group", width: 14 },
     { key: "category", width: 22 },
     { key: "type", width: 11 },
     { key: "name", width: 38 },
@@ -33,7 +40,7 @@ export async function buildInventoryCountTemplateWorkbook(
   titulo.font = { bold: true, size: 14 };
   titulo.height = 22;
 
-  const datos = sheet.addRow(["Fecha:", "", "Conto:", "", "", ""]);
+  const datos = sheet.addRow(["Fecha:", "", "Conto:", "", "", "", ""]);
   datos.font = { bold: true };
   for (const col of ["B", "D"]) {
     datos.getCell(col).border = { bottom: { style: "thin", color: { argb: "FF9A948A" } } };
@@ -42,6 +49,7 @@ export async function buildInventoryCountTemplateWorkbook(
   sheet.addRow([]);
 
   const header = sheet.addRow([
+    "Grupo",
     "Categoria",
     "Tipo",
     "Nombre",
@@ -58,6 +66,7 @@ export async function buildInventoryCountTemplateWorkbook(
 
   for (const row of rows) {
     const added = sheet.addRow({
+      group: row.groupName ?? "Sin grupo",
       category: row.categoryName ?? "Sin categoria",
       type: row.type,
       name: row.name,
@@ -78,7 +87,7 @@ export async function buildInventoryCountTemplateWorkbook(
   sheet.views = [{ state: "frozen", ySplit: headerRowNumber }];
   sheet.autoFilter = {
     from: { row: headerRowNumber, column: 1 },
-    to: { row: headerRowNumber + rows.length, column: 6 },
+    to: { row: headerRowNumber + rows.length, column: 7 },
   };
 
   // Para imprimirlo: cabe a lo ancho y el encabezado se repite en cada hoja.

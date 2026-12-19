@@ -22,6 +22,7 @@ export async function GET(request: NextRequest) {
   const filters: AuditRowFilters = {
     search: params.get("search") ?? "",
     typeFilter: (params.get("type") as AuditRowFilters["typeFilter"]) ?? "all",
+    groupFilter: params.get("group") ?? "all",
     categoryFilter: params.get("category") ?? "all",
     varianceFilter: (params.get("variance") as AuditRowFilters["varianceFilter"]) ?? "all",
     onlyDifferences: params.get("onlyDifferences") === "true",
@@ -41,6 +42,9 @@ export async function GET(request: NextRequest) {
   if (filters.search) filtersSummary.push(`Busqueda: "${filters.search}"`);
   if (filters.typeFilter !== "all") {
     filtersSummary.push(filters.typeFilter === "product" ? "Solo productos" : "Solo subrecetas");
+  }
+  if (filters.groupFilter !== "all") {
+    filtersSummary.push(`Grupo: ${filters.groupFilter === "none" ? "Sin grupo" : filters.groupFilter}`);
   }
   if (filters.categoryFilter !== "all") {
     filtersSummary.push(`Categoria: ${filters.categoryFilter === "none" ? "Sin categoria" : filters.categoryFilter}`);
