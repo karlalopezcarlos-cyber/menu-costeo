@@ -5,7 +5,6 @@ import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
-import { exigirPeriodoAbierto } from "@/lib/cierres";
 import { requireCuentas } from "@/lib/cuentas/acceso";
 import { anotarEnCuenta } from "@/lib/cuentas/bitacora";
 import { cuentasVisibles, etiquetaDeCuenta, saldoDeCuentaAlDia } from "@/lib/cuentas/cuentas";
@@ -191,6 +190,20 @@ export async function archivarCuenta(formData: FormData): Promise<void> {
 // ---------------------------------------------------------------------------------------
 
 /**
+ * Cuentas NO respeta el cierre de periodo, a proposito, igual que los pagos a proveedores.
+ *
+ * Un movimiento de banco se fecha el dia en que el dinero se movio, no el dia en que alguien
+ * lo captura, y se captura tarde porque asi llega el estado de cuenta. Con el candado puesto,
+ * un periodo cerrado nunca se podia terminar de conciliar.
+ *
+ * Se puede porque nada de esta pantalla entra al Estado de Resultados ni al kardex: aqui no se
+ * crean gastos, solo movimientos, traspasos y arqueos, que son saldos de cuenta. El resultado
+ * del periodo cerrado no se mueve.
+ *
+ * Los depositos de la venta SI respetan el cierre, y la diferencia es a proposito: un deposito
+ * registra ademas la comision de la terminal como gasto, y un gasto si pesa en la utilidad.
+ */
+/**
  * Un ingreso o un egreso capturado a mano en una cuenta.
  *
  * Es la valvula de escape para lo que no tiene documento en la app: un prestamo del dueno, un
@@ -213,7 +226,6 @@ export async function registrarMovimiento(
 
     if (direction !== "INGRESO" && direction !== "EGRESO") return { error: "Elige si entra o sale dinero." };
     if (!dateRaw) return { error: "Captura la fecha del movimiento." };
-    await exigirPeriodoAbierto(user.sucursalId, dateRaw, "El movimiento");
     if (!concept) return { error: "Escribe de que se trata: un movimiento sin concepto no se puede aclarar despues." };
     if (amount.lte(0)) return { error: "El monto tiene que ser mayor a cero." };
 
@@ -279,7 +291,6 @@ export async function registrarTraspaso(
     if (!origenId || !destinoId) return { error: "Elige de que cuenta sale y a cual entra." };
     if (origenId === destinoId) return { error: "El origen y el destino son la misma cuenta." };
     if (!dateRaw) return { error: "Captura la fecha del traspaso." };
-    await exigirPeriodoAbierto(user.sucursalId, dateRaw, "El traspaso");
     if (amount.lte(0)) return { error: "El monto tiene que ser mayor a cero." };
 
     const cuentas = await prisma.account.findMany({
@@ -363,7 +374,6 @@ export async function borrarMovimiento(id: string): Promise<void> {
   });
   if (!movimiento) throw new Error("Ese movimiento ya no existe.");
 
-  await exigirPeriodoAbierto(user.sucursalId, movimiento.date, "Ese movimiento");
 
   if (movimiento.account.sucursalId && movimiento.account.sucursalId !== user.sucursalId) {
     throw new Error("Ese movimiento es de otra sucursal.");
@@ -498,7 +508,6 @@ export async function ponerSaldoReal(
     const saldoReal = montoDe(formData, "saldoReal");
 
     if (!dateRaw) return { error: "Captura a que dia corresponde el saldo." };
-    await exigirPeriodoAbierto(user.sucursalId, dateRaw, "El arqueo");
     if (!motivo) {
       return { error: "Escribe por que no cuadraba. Un ajuste sin motivo no se puede aclarar despues." };
     }
