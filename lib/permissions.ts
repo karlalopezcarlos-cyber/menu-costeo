@@ -28,7 +28,20 @@ export const PANEL_DEFS: { key: Panel; section: string; href: string; label: str
   { key: "SETTINGS", section: "settings", href: "/settings/categories", label: "Configuracion" },
 ];
 
-const SECTION_TO_PANEL = new Map(PANEL_DEFS.map((p) => [p.section, p.key]));
+/**
+ * Pantallas que no son un panel propio pero cuelgan del permiso de otro.
+ *
+ * El centro de alertas no tiene su propio panel a proposito: todo lo que enseña --cobertura,
+ * sobrestock y que falta contar-- sale de Inventario, asi que quien no puede ver Inventario
+ * tampoco debe verlo resumido aqui. Un panel nuevo seria ademas un valor nuevo en el enum, o
+ * sea una migracion, para no decidir nada distinto.
+ */
+const SECCIONES_PRESTADAS: [string, Panel][] = [["alertas", "INVENTORY"]];
+
+const SECTION_TO_PANEL = new Map<string, Panel>([
+  ...PANEL_DEFS.map((p) => [p.section, p.key] as [string, Panel]),
+  ...SECCIONES_PRESTADAS,
+]);
 
 /** El panel al que pertenece una ruta, a partir de su primer segmento (ej. "/purchases/new" -> PURCHASES). */
 export function panelForPath(pathname: string): Panel | null {

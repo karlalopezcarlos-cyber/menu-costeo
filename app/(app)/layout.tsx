@@ -6,6 +6,7 @@ import { PANEL_DEFS, hasPanelAccess, veTodasLasSucursales } from "@/lib/permissi
 import AppShell from "./AppShell";
 import SucursalSwitcher from "./_components/SucursalSwitcher";
 import OrganizacionSwitcher from "./_components/OrganizacionSwitcher";
+import CampanaDeAlertas from "./_components/CampanaDeAlertas";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireOrgSession();
@@ -47,21 +48,28 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     orderBy: [{ isCentral: "desc" }, { name: "asc" }],
     select: { id: true, name: true },
   });
+  // Cual es la sucursal activa, resuelta una sola vez: la de la galleta si todavia es suya, y
+  // si no la primera de su lista. Mismo criterio que usa requireSucursalContext del lado del
+  // servidor; aqui hace falta tambien para la campanita, que vuelve a contar cuando cambia.
+  const cookieStore = await cookies();
+  const enLaGalleta = cookieStore.get(COOKIE_SUCURSAL_ACTIVA)?.value;
+  const sucursalActivaId = sucursales.some((s) => s.id === enLaGalleta)
+    ? enLaGalleta!
+    : (sucursales[0]?.id ?? "");
   if (sucursales.length > 1) {
-    const cookieStore = await cookies();
-    const activeId = cookieStore.get(COOKIE_SUCURSAL_ACTIVA)?.value;
-    const activeExists = sucursales.some((s) => s.id === activeId);
-    sucursalSwitcher = (
-      <SucursalSwitcher sucursales={sucursales} activeId={activeExists ? activeId! : sucursales[0].id} />
-    );
+    sucursalSwitcher = <SucursalSwitcher sucursales={sucursales} activeId={sucursalActivaId} />;
   }
 
   // El menu arranca en tira angosta de iconos; solo se queda abierto si quien entra lo fijo.
-  const navPinned = (await cookies()).get("navPinned")?.value === "1";
+  const navPinned = cookieStore.get("navPinned")?.value === "1";
 
   const header = (
     <header className="sticky top-0 z-20 border-b border-neutral-200 bg-white/85 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-[1600px] items-center justify-end gap-4 px-6">
+        {/* Solo para quien puede ver Inventario: de ahi salen todas las alertas de hoy. */}
+        {hasPanelAccess(user.role, user.allowedPanels, "INVENTORY") && (
+          <CampanaDeAlertas sucursalId={sucursalActivaId} />
+        )}
         {organizacionSwitcher}
         {sucursalSwitcher}
         <div className="hidden h-5 w-px bg-neutral-200 sm:block" />
