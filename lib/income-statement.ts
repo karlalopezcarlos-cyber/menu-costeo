@@ -824,7 +824,10 @@ export async function computeIncomeStatement(
         subRecipe: { include: { category: true } },
       },
     }),
-    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }),
+    // Los precios del CIERRE del periodo, no los de hoy: el teorico de octubre se costea con
+    // los precios de octubre. Sin esto, cada compra nueva recosteaba hacia atras y movia la
+    // Variacion de un periodo que ya se habia leido.
+    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true, costosHasta: rangeEnd }),
   ]);
 
   // El precio de venta capturado es el de la carta y trae IVA. En la vista sin IVA se le quita

@@ -108,12 +108,26 @@ const MAX_DEPTH = 20;
 export async function getSucursalProductCosts(
   sucursalId: string,
   productIds: string[],
+  /**
+   * Hasta que dia valen las compras. Sin fecha, la mas reciente de todas, que es el costo de
+   * hoy y es lo que quiere casi toda la app.
+   *
+   * Con fecha, la mas reciente de ESE dia hacia atras. Lo pide el costo teorico del Estado de
+   * Resultados: el teorico de octubre tiene que costearse con los precios de octubre, no con
+   * los de hoy. Sin el corte, capturar una compra en diciembre movia el teorico -y con el la
+   * Variacion- de un periodo que ya se leyo y se discutio.
+   */
+  hasta?: Date | null,
 ): Promise<Map<string, Decimal>> {
   const costByProduct = new Map<string, Decimal>();
   if (productIds.length === 0) return costByProduct;
 
   const purchases = await prisma.purchase.findMany({
-    where: { sucursalId, productId: { in: productIds } },
+    where: {
+      sucursalId,
+      productId: { in: productIds },
+      ...(hasta ? { purchaseDate: { lte: hasta } } : {}),
+    },
     orderBy: [{ purchaseDate: "desc" }, { createdAt: "desc" }],
     select: { productId: true, computedUnitCost: true },
   });
@@ -129,6 +143,29 @@ export async function getSucursalProductCosts(
     });
     for (const c of capturados) {
       costByProduct.set(c.productId, new Decimal(c.unitCost));
+    }
+  }
+
+  // Con corte de fecha, el catalogo no sirve tal cual: `Product.currentUnitCost` se reescribe
+  // con la compra mas reciente de CUALQUIER sucursal, asi que una compra de diciembre se cuela
+  // por aqui al costear octubre. Se pide lo mismo que el catalogo significa -la compra mas
+  // reciente de la organizacion- pero hasta esa fecha. Sin corte no se hace nada de esto y el
+  // comportamiento es el de siempre.
+  if (hasta) {
+    const sinNada = productIds.filter((id) => !costByProduct.has(id));
+    if (sinNada.length > 0) {
+      const deLaOrg = await prisma.purchase.findMany({
+        // Un producto pertenece a una organizacion y solo se compra en sus sucursales, asi
+        // que filtrar por productId ya acota a la organizacion correcta.
+        where: { productId: { in: sinNada }, purchaseDate: { lte: hasta } },
+        orderBy: [{ purchaseDate: "desc" }, { createdAt: "desc" }],
+        select: { productId: true, computedUnitCost: true },
+      });
+      for (const p of deLaOrg) {
+        if (!costByProduct.has(p.productId) && new Decimal(p.computedUnitCost).gt(0)) {
+          costByProduct.set(p.productId, new Decimal(p.computedUnitCost));
+        }
+      }
     }
   }
 
@@ -175,6 +212,11 @@ export async function loadOrgRecipeGraph(
      * balde. Apagado, el comportamiento es exactamente el de siempre.
      */
     conHistorial?: boolean;
+    /**
+     * Costear con los precios de compra vigentes hasta ese dia, en vez de los de hoy. Ver
+     * getSucursalProductCosts. Solo lo usa el costo teorico del Estado de Resultados.
+     */
+    costosHasta?: Date | null;
   },
 ): Promise<RecipeGraph> {
   // El select es a proposito y hay que mantenerlo: esta consulta corre en casi toda la app
@@ -232,7 +274,7 @@ export async function loadOrgRecipeGraph(
     .flatMap((f) => f.renglones.map((r) => r.productId).filter((id): id is string => !!id));
 
   const productIds = [...new Set([...productIdsDeHoy, ...productIdsDeFotos])];
-  const productCosts = await getSucursalProductCosts(sucursalId, productIds);
+  const productCosts = await getSucursalProductCosts(sucursalId, productIds, opciones?.costosHasta);
 
   const soloEnFotos = [...new Set(productIdsDeFotos)].filter(
     (id) => !productIdsDeHoy.includes(id),
