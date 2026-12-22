@@ -466,52 +466,16 @@ export function buildIncomeStatementFooterRows(
     },
   );
 
-  // El punto de equilibrio va al final, despues de la utilidad: es una lectura de los mismos
-  // numeros, no un renglon mas de la resta. Cuando no se puede calcular no se pinta nada, que
-  // es mejor que imprimir un cero que se leeria como "ya lo alcanzaste".
-  const pe = result.puntoEquilibrio;
-  if (pe.periodo !== null) {
-    rows.push(
-      {
-        label: "Margen de contribucion",
-        amount: pe.margenContribucion,
-        pct: pe.margenPct,
-        bold: true,
-      },
-      { label: "— Gastos fijos del periodo", amount: pe.gastosFijos, pct: null, detail: true },
-      { label: "— Gastos variables del periodo", amount: pe.gastosVariables, pct: null, detail: true },
-      {
-        label: "Punto de equilibrio del periodo",
-        amount: pe.periodo,
-        pct: null,
-        bold: true,
-        highlight: true,
-      },
-    );
-    if (pe.diario !== null) {
-      rows.push({
-        label: `Punto de equilibrio diario (${pe.diasActivos} ${pe.diasActivos === 1 ? "dia" : "dias"} de operacion)`,
-        amount: pe.diario,
-        pct: null,
-        detail: true,
-      });
-    }
-    rows.push({
-      label: pe.faltante! > 0 ? "Falta vender para alcanzarlo" : "Vendido por encima del equilibrio",
-      amount: Math.abs(pe.faltante!),
-      pct: pe.avance,
-      detail: true,
-    });
-  }
+  // El punto de equilibrio NO va en la tabla, a proposito: no es un renglon de la resta sino
+  // una lectura de los mismos numeros, y metido entre los renglones se leia como si tambien se
+  // restara. Vive completo en su propio recuadro arriba de la tabla
+  // (app/(app)/dashboard/PuntoEquilibrio.tsx), que es donde hay que tocarlo. El calculo se
+  // queda en computeIncomeStatement porque ese recuadro lo usa.
 
   return rows;
 }
 
 export const INCOME_STATEMENT_ROW_DESCRIPTIONS: Record<string, string> = {
-  "Margen de contribucion":
-    "Lo que queda de la venta despues de los costos que suben y bajan con ella: el costo de lo vendido mas los gastos marcados como variables en Configuracion > Tipos de gasto. Es el dinero con el que se pagan los gastos fijos. El % es que parte de cada peso vendido se queda en el negocio.",
-  "Punto de equilibrio del periodo":
-    "Cuanto hay que vender en el periodo para no perder ni ganar: gastos fijos entre el margen de contribucion en por ciento. Vendiendo exactamente eso, la utilidad antes de impuestos de arriba da cero. Depende de que los gastos fijos esten capturados: si falta la renta, el punto sale mas bajo de lo real.",
   "Venta servicio": "Ingresos por venta directa en esta sucursal (cantidad vendida x precio de venta).",
   "Otras ventas":
     "Productos y subrecetas enviados a otra sucursal por requisicion, al precio de venta interna de esta sucursal (con IVA o sin el, segun la vista que estes leyendo). Los renglones sin precio capturado van a costo y no trasladan impuesto.",
