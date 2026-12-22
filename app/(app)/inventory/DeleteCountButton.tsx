@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { deleteInventoryCount } from "./actions";
+import { useAvisoDeError } from "../_components/AvisoDeError";
 
 export default function DeleteCountButton({
   countId,
@@ -12,6 +13,7 @@ export default function DeleteCountButton({
   redirectAfter?: string;
 }) {
   const router = useRouter();
+  const { avisar, aviso } = useAvisoDeError();
 
   async function handleDelete() {
     if (
@@ -21,13 +23,17 @@ export default function DeleteCountButton({
     ) {
       return;
     }
-    await deleteInventoryCount(countId);
+    const resultado = await deleteInventoryCount(countId);
+    if (resultado?.error) return avisar(resultado.error);
     if (redirectAfter) router.push(redirectAfter);
   }
 
   return (
-    <button type="button" onClick={handleDelete} className="text-neutral-400 hover:text-red-600">
-      Eliminar
-    </button>
+    <>
+      {aviso}
+      <button type="button" onClick={handleDelete} className="text-neutral-400 hover:text-red-600">
+        Eliminar
+      </button>
+    </>
   );
 }

@@ -64,17 +64,14 @@ export default function DeletedDaysPanel({ days }: { days: DeletedDay[] }) {
                 }
                 setMensaje(null);
                 startTransition(async () => {
-                  try {
-                    const r = await restoreDeletedDay(day.dateKey);
-                    setMensaje(
-                      r.restauradas === 0
-                        ? `No habia nada que devolver del ${day.dateLabel}: ese dia ya tiene sus ventas.`
-                        : `${r.restauradas} ventas devueltas al ${day.dateLabel}.`,
-                    );
-                    router.refresh();
-                  } catch (e) {
-                    setMensaje(e instanceof Error ? e.message : "No se pudo restaurar.");
-                  }
+                  const r = await restoreDeletedDay(day.dateKey);
+                  if (r.error) return setMensaje(r.error);
+                  setMensaje(
+                    r.restauradas === 0
+                      ? `No habia nada que devolver del ${day.dateLabel}: ese dia ya tiene sus ventas.`
+                      : `${r.restauradas} ventas devueltas al ${day.dateLabel}.`,
+                  );
+                  router.refresh();
                 });
               }}
               className="rounded-md border border-amber-300 bg-white px-2 py-0.5 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-50"

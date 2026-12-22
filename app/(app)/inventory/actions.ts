@@ -4,18 +4,28 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
-import { exigirPeriodoAbierto } from "@/lib/cierres";
+import { revisarPeriodoAbierto } from "@/lib/cierres";
 
-export async function createInventoryCount(formData: FormData) {
+export type ConteoState = { error?: string };
+
+/**
+ * Devuelve el error en vez de aventarlo: capturar en un periodo cerrado es un caso normal, no
+ * una falla, y Next.js tapa el texto de los errores que se avientan en produccion.
+ */
+export async function createInventoryCount(
+  _prev: ConteoState | undefined,
+  formData: FormData,
+): Promise<ConteoState> {
   const user = await requireSucursalContext();
 
   const dateRaw = String(formData.get("date") ?? "");
-  if (!dateRaw) throw new Error("Indica la fecha del conteo.");
+  if (!dateRaw) return { error: "Indica la fecha del conteo." };
 
   const date = new Date(`${dateRaw}T00:00:00Z`);
-  if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
+  if (Number.isNaN(date.getTime())) return { error: "Fecha invalida." };
 
-  await exigirPeriodoAbierto(user.sucursalId, date, "Este conteo");
+  const cerrado = await revisarPeriodoAbierto(user.sucursalId, date, "Este conteo");
+  if (cerrado) return { error: cerrado };
 
   const existing = await prisma.inventoryCount.findFirst({
     where: { sucursalId: user.sucursalId, date },
@@ -37,15 +47,16 @@ export async function createInventoryCount(formData: FormData) {
   redirect(`/inventory/${count.id}`);
 }
 
-export async function deleteInventoryCount(id: string): Promise<void> {
+export async function deleteInventoryCount(id: string): Promise<ConteoState> {
   const user = await requireSucursalContext();
 
   const count = await prisma.inventoryCount.findFirst({ where: { id, sucursalId: user.sucursalId } });
-  if (!count) throw new Error("Conteo no encontrado.");
+  if (!count) return { error: "Conteo no encontrado." };
 
   // Un conteo es el ancla del periodo: borrar el que lo cerro moveria el costo de ventas de
   // todo lo que viene despues, incluido lo que ya se cerro.
-  await exigirPeriodoAbierto(user.sucursalId, count.date, "Ese conteo");
+  const cerrado = await revisarPeriodoAbierto(user.sucursalId, count.date, "Ese conteo");
+  if (cerrado) return { error: cerrado };
 
   // Las filas de InventoryCountItem, InventoryCountItemChange (bitacora) y AuditComment quedan
   // borradas en cascada por el schema -- no hace falta borrarlas a mano.
@@ -54,4 +65,5 @@ export async function deleteInventoryCount(id: string): Promise<void> {
   revalidatePath("/inventory");
   revalidatePath("/audit");
   revalidatePath("/dashboard");
+  return {};
 }

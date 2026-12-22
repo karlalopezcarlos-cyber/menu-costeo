@@ -33,7 +33,11 @@ export async function createImportBatch(formData: FormData) {
   redirect(`/sales/import/${batch.id}/mapping`);
 }
 
-export async function processImportBatch(batchId: string, formData: FormData) {
+export async function processImportBatch(
+  batchId: string,
+  _prev: { error?: string } | undefined,
+  formData: FormData,
+): Promise<{ error?: string }> {
   const user = await requireSucursalContext();
 
   // La fecha puede venir en una columna o ser una sola para todo el archivo.
@@ -43,7 +47,7 @@ export async function processImportBatch(batchId: string, formData: FormData) {
   let fechaFija: Date | null = null;
   if (modoFecha === "fija") {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaFijaRaw)) {
-      throw new Error("Elige el dia al que pertenece el archivo.");
+      return { error: "Elige el dia al que pertenece el archivo." };
     }
     fechaFija = new Date(`${fechaFijaRaw}T00:00:00.000Z`);
   }
@@ -54,12 +58,12 @@ export async function processImportBatch(batchId: string, formData: FormData) {
   const batch = await prisma.importBatch.findFirst({
     where: { id: batchId, sucursalId: user.sucursalId },
   });
-  if (!batch) throw new Error("Lote de importacion no encontrado.");
+  if (!batch) return { error: "Lote de importacion no encontrado." };
 
   const headers = batch.headers as string[];
   const rawRows = batch.rawRows as string[][];
 
-  const { rowsMatched, rowsPending } = await processBatchRows(
+  const { rowsMatched, rowsPending, error } = await processBatchRows(
     user.organizationId,
     user.sucursalId,
     batch.id,
@@ -67,6 +71,8 @@ export async function processImportBatch(batchId: string, formData: FormData) {
     rawRows,
     { dateHeader, fechaFija, nameHeader, qtyHeader, priceHeader },
   );
+  // El archivo pisa un periodo cerrado: no se guardo nada y se le dice por que.
+  if (error) return { error };
 
   await prisma.importBatch.update({
     where: { id: batch.id },

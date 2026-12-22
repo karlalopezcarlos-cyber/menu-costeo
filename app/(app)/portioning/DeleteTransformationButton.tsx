@@ -3,6 +3,7 @@
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { deleteTransformation } from "./actions";
+import { useAvisoDeError } from "../_components/AvisoDeError";
 
 export default function DeleteTransformationButton({
   entryId,
@@ -15,9 +16,12 @@ export default function DeleteTransformationButton({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const { avisar, aviso } = useAvisoDeError();
 
   return (
-    <button
+    <>
+      {aviso}
+      <button
       type="button"
       disabled={pending}
       onClick={() => {
@@ -31,13 +35,15 @@ export default function DeleteTransformationButton({
           return;
         }
         startTransition(async () => {
-          await deleteTransformation(entryId);
+          const resultado = await deleteTransformation(entryId);
+          if (resultado?.error) return avisar(resultado.error);
           router.refresh();
         });
       }}
-      className="text-xs text-neutral-400 transition-colors hover:text-red-600 disabled:opacity-50"
-    >
-      {pending ? "Borrando..." : "Borrar"}
-    </button>
+        className="text-xs text-neutral-400 transition-colors hover:text-red-600 disabled:opacity-50"
+      >
+        {pending ? "Borrando..." : "Borrar"}
+      </button>
+    </>
   );
 }

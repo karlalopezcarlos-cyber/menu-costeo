@@ -238,64 +238,71 @@ export async function depositarVentaDelDia(
  * mitad dejaria un dia medio depositado, que es peor que uno sin depositar porque parece
  * cuadrado.
  */
-export async function borrarDeposito(formData: FormData): Promise<void> {
-  const user = await requireCuentas();
-  const dateKey = String(formData.get("dateKey") ?? "").trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new Error("Fecha invalida.");
-  await exigirPeriodoAbierto(user.sucursalId, dateKey, "Ese deposito");
+export async function borrarDeposito(formData: FormData): Promise<{ error?: string }> {
+  // Devuelve el error en vez de aventarlo: Next.js tapa en produccion el texto de lo que
+  // se avienta, y la pantalla se iba a "This page couldn't load" sin decir por que.
+  try {
+    const user = await requireCuentas();
+    const dateKey = String(formData.get("dateKey") ?? "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new Error("Fecha invalida.");
+    await exigirPeriodoAbierto(user.sucursalId, dateKey, "Ese deposito");
 
-  const fecha = fechaDeDia(dateKey);
-  const deposito = await prisma.saleDeposit.findUnique({
-    where: {
-      organizationId_sucursalId_date: {
-        organizationId: user.organizationId,
-        sucursalId: user.sucursalId,
-        date: fecha,
+    const fecha = fechaDeDia(dateKey);
+    const deposito = await prisma.saleDeposit.findUnique({
+      where: {
+        organizationId_sucursalId_date: {
+          organizationId: user.organizationId,
+          sucursalId: user.sucursalId,
+          date: fecha,
+        },
       },
-    },
-    select: {
-      id: true,
-      saleTotal: true,
-      commissionExpenseId: true,
-      movements: { select: { id: true, accountId: true, reconciledAt: true } },
-    },
-  });
-  if (!deposito) throw new Error("Ese dia no tiene deposito.");
+      select: {
+        id: true,
+        saleTotal: true,
+        commissionExpenseId: true,
+        movements: { select: { id: true, accountId: true, reconciledAt: true } },
+      },
+    });
+    if (!deposito) throw new Error("Ese dia no tiene deposito.");
 
-  if (deposito.movements.some((m) => m.reconciledAt)) {
-    throw new Error(
-      "Parte de este deposito ya esta conciliada contra el estado de cuenta. Quitale la conciliacion desde la cuenta antes de deshacerlo.",
-    );
+    if (deposito.movements.some((m) => m.reconciledAt)) {
+      throw new Error(
+        "Parte de este deposito ya esta conciliada contra el estado de cuenta. Quitale la conciliacion desde la cuenta antes de deshacerlo.",
+      );
+    }
+
+    const diaLargo = fecha.toLocaleDateString("es-MX", {
+      timeZone: "UTC",
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+    });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.accountMovement.deleteMany({ where: { saleDepositId: deposito.id } });
+      await tx.saleDeposit.delete({ where: { id: deposito.id } });
+      // El gasto de la comision se va hasta despues de soltar el deposito: la llave foranea
+      // apunta del deposito al gasto, no al reves.
+      if (deposito.commissionExpenseId) {
+        await tx.expense.delete({ where: { id: deposito.commissionExpenseId } });
+      }
+      for (const cuenta of new Set(deposito.movements.map((m) => m.accountId))) {
+        await anotarEnCuenta(tx, {
+          organizationId: user.organizationId,
+          sucursalId: user.sucursalId,
+          accountId: cuenta,
+          type: "DEPOSITO_BORRADO",
+          message: `Deshizo el deposito de la venta del ${diaLargo} (${formatMoney(Number(deposito.saleTotal))}). Ese dia vuelve a quedar abierto para editarse.`,
+          createdByUserId: user.id,
+        });
+      }
+    });
+
+    revalidatePath("/sales");
+    revalidatePath("/accounts");
+    revalidatePath("/expenses");
+    return {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo deshacer el deposito." };
   }
-
-  const diaLargo = fecha.toLocaleDateString("es-MX", {
-    timeZone: "UTC",
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  });
-
-  await prisma.$transaction(async (tx) => {
-    await tx.accountMovement.deleteMany({ where: { saleDepositId: deposito.id } });
-    await tx.saleDeposit.delete({ where: { id: deposito.id } });
-    // El gasto de la comision se va hasta despues de soltar el deposito: la llave foranea
-    // apunta del deposito al gasto, no al reves.
-    if (deposito.commissionExpenseId) {
-      await tx.expense.delete({ where: { id: deposito.commissionExpenseId } });
-    }
-    for (const cuenta of new Set(deposito.movements.map((m) => m.accountId))) {
-      await anotarEnCuenta(tx, {
-        organizationId: user.organizationId,
-        sucursalId: user.sucursalId,
-        accountId: cuenta,
-        type: "DEPOSITO_BORRADO",
-        message: `Deshizo el deposito de la venta del ${diaLargo} (${formatMoney(Number(deposito.saleTotal))}). Ese dia vuelve a quedar abierto para editarse.`,
-        createdByUserId: user.id,
-      });
-    }
-  });
-
-  revalidatePath("/sales");
-  revalidatePath("/accounts");
-  revalidatePath("/expenses");
 }

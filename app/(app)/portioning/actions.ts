@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
-import { exigirPeriodoAbierto } from "@/lib/cierres";
+import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import {
   computeTransformation,
   resolveRefQtyPerUnit,
@@ -227,16 +227,17 @@ export async function aplicarRendimientoAlCatalogo(entryId: string) {
  * corresponde, que es el de su transformacion anterior; si no queda ninguna, se deja en cero
  * porque ya no hay de donde sacarlo —un producto de proceso no tiene compras—.
  */
-export async function deleteTransformation(entryId: string) {
+export async function deleteTransformation(entryId: string): Promise<{ error?: string }> {
   const user = await requireSucursalContext();
 
   const entry = await prisma.portioningEntry.findFirst({
     where: { id: entryId, sucursalId: user.sucursalId },
     include: { outputs: { select: { productId: true } } },
   });
-  if (!entry) throw new Error("Transformacion no encontrada.");
+  if (!entry) return { error: "Transformacion no encontrada." };
 
-  await exigirPeriodoAbierto(user.sucursalId, entry.date, "Esa transformacion");
+  const cerrado = await revisarPeriodoAbierto(user.sucursalId, entry.date, "Esa transformacion");
+  if (cerrado) return { error: cerrado };
 
   const afectados = [
     ...entry.outputs.map((o) => o.productId).filter((id): id is string => Boolean(id)),
@@ -268,4 +269,5 @@ export async function deleteTransformation(entryId: string) {
   revalidatePath("/recipes");
   revalidatePath("/inventory");
   revalidatePath("/audit");
+  return {};
 }

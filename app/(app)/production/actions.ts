@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
-import { exigirPeriodoAbierto } from "@/lib/cierres";
+import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import { loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
 
 type ProductionRowInput = {
@@ -100,16 +100,18 @@ export async function createProductionEntries(
   redirect("/production");
 }
 
-export async function deleteProductionEntry(id: string): Promise<void> {
+export async function deleteProductionEntry(id: string): Promise<{ error?: string }> {
   const user = await requireSucursalContext();
 
   const entry = await prisma.productionEntry.findFirst({ where: { id, sucursalId: user.sucursalId } });
-  if (!entry) throw new Error("Produccion no encontrada.");
+  if (!entry) return { error: "Produccion no encontrada." };
 
-  await exigirPeriodoAbierto(user.sucursalId, entry.date, "Esa produccion");
+  const cerrado = await revisarPeriodoAbierto(user.sucursalId, entry.date, "Esa produccion");
+  if (cerrado) return { error: cerrado };
 
   await prisma.productionEntry.delete({ where: { id: entry.id } });
 
   revalidatePath("/production");
   revalidatePath("/audit");
+  return {};
 }

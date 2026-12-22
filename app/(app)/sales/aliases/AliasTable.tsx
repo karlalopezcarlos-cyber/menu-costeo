@@ -31,11 +31,12 @@ export default function AliasTable({
   const [error, setError] = useState<string | null>(null);
   const [borrador, setBorrador] = useState<Record<string, string>>({});
 
-  function ejecutar(accion: () => Promise<void>) {
+  function ejecutar(accion: () => Promise<{ error?: string } | void>) {
     setError(null);
     startTransition(async () => {
       try {
-        await accion();
+        const resultado = await accion();
+        if (resultado?.error) return setError(resultado.error);
         router.refresh();
       } catch (e) {
         setError(e instanceof Error ? e.message : "No se pudo guardar el cambio.");
@@ -162,7 +163,8 @@ export default function AliasTable({
                             disabled={pending}
                             onClick={() =>
                               ejecutar(async () => {
-                                await updateAliasRecipe(row.id, elegido, true);
+                                const r = await updateAliasRecipe(row.id, elegido, true);
+                                if (r.error) return r;
                                 setBorrador((prev) => {
                                   const next = { ...prev };
                                   delete next[row.id];
@@ -180,7 +182,8 @@ export default function AliasTable({
                           disabled={pending}
                           onClick={() =>
                             ejecutar(async () => {
-                              await updateAliasRecipe(row.id, elegido, false);
+                              const r = await updateAliasRecipe(row.id, elegido, false);
+                              if (r.error) return r;
                               setBorrador((prev) => {
                                 const next = { ...prev };
                                 delete next[row.id];

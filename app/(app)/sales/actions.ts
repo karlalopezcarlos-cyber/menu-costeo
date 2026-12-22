@@ -235,46 +235,54 @@ export async function updateDailySale(
   return {};
 }
 
-export async function deleteDailySale(saleId: string): Promise<void> {
-  const user = await requireSucursalContext();
-  const sale = await prisma.dailySale.findFirst({
-    where: { id: saleId, sucursalId: user.sucursalId },
-  });
-  if (!sale) throw new Error("Venta no encontrada.");
-
-  await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date: sale.date });
-  await exigirPeriodoAbierto(user.sucursalId, sale.date, "Esa venta", prisma);
-
-  await prisma.dailySale.delete({ where: { id: sale.id } });
-
-  // Si venia de un archivo, su renglon se va con ella: dejarlo haria reaparecer la venta en el
-  // siguiente recalculo de las importadas.
-  if (sale.source === "import") {
-    await prisma.importRow.deleteMany({
-      where: {
-        matchedRecipeId: sale.recipeId,
-        date: sale.date,
-        importBatch: { sucursalId: user.sucursalId },
-      },
+export async function deleteDailySale(saleId: string): Promise<{ error?: string }> {
+  // Devuelve el error en vez de aventarlo: un dia ya depositado o dentro de un periodo
+  // cerrado es un caso normal, y Next.js tapa el texto de lo que se avienta en produccion.
+  try {
+    const user = await requireSucursalContext();
+    const sale = await prisma.dailySale.findFirst({
+      where: { id: saleId, sucursalId: user.sucursalId },
     });
+    if (!sale) throw new Error("Venta no encontrada.");
+
+    await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date: sale.date });
+    await exigirPeriodoAbierto(user.sucursalId, sale.date, "Esa venta", prisma);
+
+    await prisma.dailySale.delete({ where: { id: sale.id } });
+
+    // Si venia de un archivo, su renglon se va con ella: dejarlo haria reaparecer la venta en el
+    // siguiente recalculo de las importadas.
+    if (sale.source === "import") {
+      await prisma.importRow.deleteMany({
+        where: {
+          matchedRecipeId: sale.recipeId,
+          date: sale.date,
+          importBatch: { sucursalId: user.sucursalId },
+        },
+      });
+    }
+
+    // La bitacora se escribe despues de borrar y a proposito no apunta a la venta (ya no existe):
+    // por eso guarda la receta y la fecha, para poder decir que se borro y que decia.
+    await registrarCambioDeVenta(user.organizationId, user.sucursalId, user.id, {
+      dailySaleId: null,
+      recipeId: sale.recipeId,
+      date: sale.date,
+      action: "delete",
+      previousQuantity: new Decimal(sale.quantitySold.toString()),
+      newQuantity: null,
+      previousPrice: new Decimal(sale.unitPrice.toString()),
+      newPrice: null,
+      source: sale.source,
+    });
+
+    revalidatePath("/sales");
+    revalidatePath("/menu-engineering");
+    return {};
+  } catch (error) {
+    const mensaje = error instanceof Error ? error.message : "No se pudo hacer.";
+    return { error: mensaje };
   }
-
-  // La bitacora se escribe despues de borrar y a proposito no apunta a la venta (ya no existe):
-  // por eso guarda la receta y la fecha, para poder decir que se borro y que decia.
-  await registrarCambioDeVenta(user.organizationId, user.sucursalId, user.id, {
-    dailySaleId: null,
-    recipeId: sale.recipeId,
-    date: sale.date,
-    action: "delete",
-    previousQuantity: new Decimal(sale.quantitySold.toString()),
-    newQuantity: null,
-    previousPrice: new Decimal(sale.unitPrice.toString()),
-    newPrice: null,
-    source: sale.source,
-  });
-
-  revalidatePath("/sales");
-  revalidatePath("/menu-engineering");
 }
 
 type SaleTicketRowInput = {
@@ -422,67 +430,75 @@ export async function createSaleTicket(
   redirect(`/sales/tickets/${ticketId}`);
 }
 
-export async function deleteSaleTicket(ticketId: string): Promise<void> {
-  const user = await requireSucursalContext();
+export async function deleteSaleTicket(ticketId: string): Promise<{ error?: string }> {
+  // Devuelve el error en vez de aventarlo: un dia ya depositado o dentro de un periodo
+  // cerrado es un caso normal, y Next.js tapa el texto de lo que se avienta en produccion.
+  try {
+    const user = await requireSucursalContext();
 
-  await prisma.$transaction(async (tx) => {
-    const ticket = await tx.saleTicket.findFirst({
-      where: { id: ticketId, sucursalId: user.sucursalId },
-      include: { items: true },
-    });
-    if (!ticket) throw new Error("Ticket no encontrado.");
-
-    // Quitar el ticket baja el agregado de ese dia, asi que vale el mismo candado: un dia ya
-    // depositado no se mueve ni para arriba ni para abajo.
-    await exigirDiaSinDeposito(tx, { organizationId: user.organizationId, sucursalId: user.sucursalId, date: ticket.date });
-    await exigirPeriodoAbierto(user.sucursalId, ticket.date, "Esa venta", tx);
-
-    // Al eliminar el ticket, revertimos su aportacion al agregado diario (DailySale) de cada
-    // platillo: restamos la cantidad y recalculamos el precio promedio del resto, o borramos la
-    // fila si el ticket era la unica venta de ese platillo ese dia.
-    for (const item of ticket.items) {
-      const existing = await tx.dailySale.findUnique({
-        where: {
-          organizationId_sucursalId_recipeId_date: {
-            organizationId: user.organizationId,
-            sucursalId: user.sucursalId,
-            recipeId: item.recipeId,
-            date: ticket.date,
-          },
-        },
+    await prisma.$transaction(async (tx) => {
+      const ticket = await tx.saleTicket.findFirst({
+        where: { id: ticketId, sucursalId: user.sucursalId },
+        include: { items: true },
       });
-      if (!existing) continue;
+      if (!ticket) throw new Error("Ticket no encontrado.");
 
-      const prevQty = new Decimal(existing.quantitySold);
-      const prevPrice = new Decimal(existing.unitPrice);
-      const itemQty = new Decimal(item.quantity);
-      const itemPrice = new Decimal(item.unitPrice);
-      const remainingQty = prevQty.minus(itemQty);
+      // Quitar el ticket baja el agregado de ese dia, asi que vale el mismo candado: un dia ya
+      // depositado no se mueve ni para arriba ni para abajo.
+      await exigirDiaSinDeposito(tx, { organizationId: user.organizationId, sucursalId: user.sucursalId, date: ticket.date });
+      await exigirPeriodoAbierto(user.sucursalId, ticket.date, "Esa venta", tx);
 
-      if (remainingQty.lte(0)) {
-        await tx.dailySale.delete({ where: { id: existing.id } });
-        continue;
+      // Al eliminar el ticket, revertimos su aportacion al agregado diario (DailySale) de cada
+      // platillo: restamos la cantidad y recalculamos el precio promedio del resto, o borramos la
+      // fila si el ticket era la unica venta de ese platillo ese dia.
+      for (const item of ticket.items) {
+        const existing = await tx.dailySale.findUnique({
+          where: {
+            organizationId_sucursalId_recipeId_date: {
+              organizationId: user.organizationId,
+              sucursalId: user.sucursalId,
+              recipeId: item.recipeId,
+              date: ticket.date,
+            },
+          },
+        });
+        if (!existing) continue;
+
+        const prevQty = new Decimal(existing.quantitySold);
+        const prevPrice = new Decimal(existing.unitPrice);
+        const itemQty = new Decimal(item.quantity);
+        const itemPrice = new Decimal(item.unitPrice);
+        const remainingQty = prevQty.minus(itemQty);
+
+        if (remainingQty.lte(0)) {
+          await tx.dailySale.delete({ where: { id: existing.id } });
+          continue;
+        }
+
+        // Reconstruye el precio promedio quitando la contribucion de este ticket de la suma
+        // ponderada, en vez de recalcular desde cero (no tenemos el detalle de las demas fuentes).
+        const remainingWeightedSum = prevQty.times(prevPrice).minus(itemQty.times(itemPrice));
+        const remainingPrice = remainingWeightedSum.lte(0)
+          ? prevPrice
+          : remainingWeightedSum.dividedBy(remainingQty);
+
+        await tx.dailySale.update({
+          where: { id: existing.id },
+          data: { quantitySold: remainingQty.toString(), unitPrice: remainingPrice.toString() },
+        });
       }
 
-      // Reconstruye el precio promedio quitando la contribucion de este ticket de la suma
-      // ponderada, en vez de recalcular desde cero (no tenemos el detalle de las demas fuentes).
-      const remainingWeightedSum = prevQty.times(prevPrice).minus(itemQty.times(itemPrice));
-      const remainingPrice = remainingWeightedSum.lte(0)
-        ? prevPrice
-        : remainingWeightedSum.dividedBy(remainingQty);
+      await tx.saleTicket.delete({ where: { id: ticket.id } });
+    });
 
-      await tx.dailySale.update({
-        where: { id: existing.id },
-        data: { quantitySold: remainingQty.toString(), unitPrice: remainingPrice.toString() },
-      });
-    }
-
-    await tx.saleTicket.delete({ where: { id: ticket.id } });
-  });
-
-  revalidatePath("/sales");
-  revalidatePath("/sales/tickets");
-  revalidatePath("/menu-engineering");
+    revalidatePath("/sales");
+    revalidatePath("/sales/tickets");
+    revalidatePath("/menu-engineering");
+    return {};
+  } catch (error) {
+    const mensaje = error instanceof Error ? error.message : "No se pudo hacer.";
+    return { error: mensaje };
+  }
 }
 
 export async function generateSaleTicketPaymentLink(
@@ -529,50 +545,57 @@ export async function generateSaleTicketPaymentLink(
  * Los tickets de venta NO se tocan: tienen folio propio y su propia pantalla, y borrarlos de
  * refilon seria destruir un comprobante sin que nadie lo pidiera.
  */
-export async function deleteSalesForDay(dateKey: string): Promise<{ borradas: number }> {
-  const user = await requireSucursalContext();
+export async function deleteSalesForDay(dateKey: string): Promise<{ borradas: number; error?: string }> {
+  // Devuelve el error en vez de aventarlo: un dia ya depositado o dentro de un periodo
+  // cerrado es un caso normal, y Next.js tapa el texto de lo que se avienta en produccion.
+  try {
+    const user = await requireSucursalContext();
 
-  const date = new Date(`${dateKey}T00:00:00.000Z`);
-  if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
+    const date = new Date(`${dateKey}T00:00:00.000Z`);
+    if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
 
-  await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date });
-  await exigirPeriodoAbierto(user.sucursalId, date, "La venta", prisma);
+    await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date });
+    await exigirPeriodoAbierto(user.sucursalId, date, "La venta", prisma);
 
-  const ventas = await prisma.dailySale.findMany({
-    where: { sucursalId: user.sucursalId, date },
-    select: { id: true, recipeId: true, quantitySold: true, unitPrice: true, source: true },
-  });
-  if (ventas.length === 0) return { borradas: 0 };
+    const ventas = await prisma.dailySale.findMany({
+      where: { sucursalId: user.sucursalId, date },
+      select: { id: true, recipeId: true, quantitySold: true, unitPrice: true, source: true },
+    });
+    if (ventas.length === 0) return { borradas: 0 };
 
-  await prisma.dailySale.deleteMany({
-    where: { id: { in: ventas.map((v) => v.id) } },
-  });
+    await prisma.dailySale.deleteMany({
+      where: { id: { in: ventas.map((v) => v.id) } },
+    });
 
-  // Cada venta borrada deja su constancia: que decia y quien la borro.
-  await prisma.dailySaleChange.createMany({
-    data: ventas.map((venta) => ({
-      organizationId: user.organizationId,
-      sucursalId: user.sucursalId,
-      dailySaleId: null,
-      recipeId: venta.recipeId,
-      date,
-      action: "delete",
-      previousQuantity: venta.quantitySold.toString(),
-      previousPrice: venta.unitPrice.toString(),
-      source: venta.source,
-      changedByUserId: user.id,
-    })),
-  });
+    // Cada venta borrada deja su constancia: que decia y quien la borro.
+    await prisma.dailySaleChange.createMany({
+      data: ventas.map((venta) => ({
+        organizationId: user.organizationId,
+        sucursalId: user.sucursalId,
+        dailySaleId: null,
+        recipeId: venta.recipeId,
+        date,
+        action: "delete",
+        previousQuantity: venta.quantitySold.toString(),
+        previousPrice: venta.unitPrice.toString(),
+        source: venta.source,
+        changedByUserId: user.id,
+      })),
+    });
 
-  await prisma.importRow.deleteMany({
-    where: { date, importBatch: { sucursalId: user.sucursalId } },
-  });
+    await prisma.importRow.deleteMany({
+      where: { date, importBatch: { sucursalId: user.sucursalId } },
+    });
 
-  revalidatePath("/sales");
-  revalidatePath("/menu-engineering");
-  revalidatePath("/dashboard");
+    revalidatePath("/sales");
+    revalidatePath("/menu-engineering");
+    revalidatePath("/dashboard");
 
-  return { borradas: ventas.length };
+    return { borradas: ventas.length };
+  } catch (error) {
+    const mensaje = error instanceof Error ? error.message : "No se pudo hacer.";
+    return { borradas: 0, error: mensaje };
+  }
 }
 
 /**
@@ -585,71 +608,78 @@ export async function deleteSalesForDay(dateKey: string): Promise<{ borradas: nu
  * Lo que no vuelve son los renglones del archivo original: la venta regresa valiendo por si
  * misma. Por eso queda como capturada a mano.
  */
-export async function restoreDeletedDay(dateKey: string): Promise<{ restauradas: number }> {
-  const user = await requireSucursalContext();
+export async function restoreDeletedDay(dateKey: string): Promise<{ restauradas: number; error?: string }> {
+  // Devuelve el error en vez de aventarlo: un dia ya depositado o dentro de un periodo
+  // cerrado es un caso normal, y Next.js tapa el texto de lo que se avienta en produccion.
+  try {
+    const user = await requireSucursalContext();
 
-  const date = new Date(`${dateKey}T00:00:00.000Z`);
-  if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
+    const date = new Date(`${dateKey}T00:00:00.000Z`);
+    if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
 
-  await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date });
-  await exigirPeriodoAbierto(user.sucursalId, date, "La venta", prisma);
+    await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date });
+    await exigirPeriodoAbierto(user.sucursalId, date, "La venta", prisma);
 
-  const borradas = await prisma.dailySaleChange.findMany({
-    where: { sucursalId: user.sucursalId, date, action: "delete" },
-    orderBy: { createdAt: "desc" },
-    select: { recipeId: true, previousQuantity: true, previousPrice: true, source: true },
-  });
-  if (borradas.length === 0) return { restauradas: 0 };
+    const borradas = await prisma.dailySaleChange.findMany({
+      where: { sucursalId: user.sucursalId, date, action: "delete" },
+      orderBy: { createdAt: "desc" },
+      select: { recipeId: true, previousQuantity: true, previousPrice: true, source: true },
+    });
+    if (borradas.length === 0) return { restauradas: 0 };
 
-  // De un mismo platillo pudo borrarse mas de una vez; vale la ultima, que es como quedo.
-  const porReceta = new Map<string, (typeof borradas)[number]>();
-  for (const borrada of borradas) {
-    if (!porReceta.has(borrada.recipeId)) porReceta.set(borrada.recipeId, borrada);
+    // De un mismo platillo pudo borrarse mas de una vez; vale la ultima, que es como quedo.
+    const porReceta = new Map<string, (typeof borradas)[number]>();
+    for (const borrada of borradas) {
+      if (!porReceta.has(borrada.recipeId)) porReceta.set(borrada.recipeId, borrada);
+    }
+
+    // No se pisa lo que ya exista: si despues del borrado alguien volvio a capturar ese dia, lo
+    // suyo manda sobre lo que diga la bitacora.
+    const existentes = await prisma.dailySale.findMany({
+      where: { sucursalId: user.sucursalId, date },
+      select: { recipeId: true },
+    });
+    const yaHay = new Set(existentes.map((v) => v.recipeId));
+
+    const porCrear = [...porReceta.values()]
+      .filter((v) => !yaHay.has(v.recipeId) && v.previousQuantity !== null)
+      .map((v) => ({
+        organizationId: user.organizationId,
+        sucursalId: user.sucursalId,
+        recipeId: v.recipeId,
+        date,
+        quantitySold: v.previousQuantity!.toString(),
+        unitPrice: (v.previousPrice ?? 0).toString(),
+        source: "manual",
+        createdByUserId: user.id,
+      }));
+
+    if (porCrear.length === 0) return { restauradas: 0 };
+
+    await prisma.dailySale.createMany({ data: porCrear, skipDuplicates: true });
+
+    await prisma.dailySaleChange.createMany({
+      data: porCrear.map((v) => ({
+        organizationId: user.organizationId,
+        sucursalId: user.sucursalId,
+        dailySaleId: null,
+        recipeId: v.recipeId,
+        date,
+        action: "create",
+        newQuantity: v.quantitySold,
+        newPrice: v.unitPrice,
+        source: "manual",
+        changedByUserId: user.id,
+      })),
+    });
+
+    revalidatePath("/sales");
+    revalidatePath("/menu-engineering");
+    revalidatePath("/dashboard");
+
+    return { restauradas: porCrear.length };
+  } catch (error) {
+    const mensaje = error instanceof Error ? error.message : "No se pudo hacer.";
+    return { restauradas: 0, error: mensaje };
   }
-
-  // No se pisa lo que ya exista: si despues del borrado alguien volvio a capturar ese dia, lo
-  // suyo manda sobre lo que diga la bitacora.
-  const existentes = await prisma.dailySale.findMany({
-    where: { sucursalId: user.sucursalId, date },
-    select: { recipeId: true },
-  });
-  const yaHay = new Set(existentes.map((v) => v.recipeId));
-
-  const porCrear = [...porReceta.values()]
-    .filter((v) => !yaHay.has(v.recipeId) && v.previousQuantity !== null)
-    .map((v) => ({
-      organizationId: user.organizationId,
-      sucursalId: user.sucursalId,
-      recipeId: v.recipeId,
-      date,
-      quantitySold: v.previousQuantity!.toString(),
-      unitPrice: (v.previousPrice ?? 0).toString(),
-      source: "manual",
-      createdByUserId: user.id,
-    }));
-
-  if (porCrear.length === 0) return { restauradas: 0 };
-
-  await prisma.dailySale.createMany({ data: porCrear, skipDuplicates: true });
-
-  await prisma.dailySaleChange.createMany({
-    data: porCrear.map((v) => ({
-      organizationId: user.organizationId,
-      sucursalId: user.sucursalId,
-      dailySaleId: null,
-      recipeId: v.recipeId,
-      date,
-      action: "create",
-      newQuantity: v.quantitySold,
-      newPrice: v.unitPrice,
-      source: "manual",
-      changedByUserId: user.id,
-    })),
-  });
-
-  revalidatePath("/sales");
-  revalidatePath("/menu-engineering");
-  revalidatePath("/dashboard");
-
-  return { restauradas: porCrear.length };
 }

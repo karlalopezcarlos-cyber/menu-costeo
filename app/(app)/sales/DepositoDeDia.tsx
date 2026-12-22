@@ -78,12 +78,9 @@ export default function DepositoDeDia({
             const datos = new FormData();
             datos.set("dateKey", dateKey);
             startQuitar(async () => {
-              try {
-                await borrarDeposito(datos);
-                router.refresh();
-              } catch (e) {
-                setError(e instanceof Error ? e.message : "No se pudo deshacer el deposito.");
-              }
+              const resultado = await borrarDeposito(datos);
+              if (resultado.error) return setError(resultado.error);
+              router.refresh();
             });
           }}
           className="text-xs text-neutral-400 transition-colors hover:text-red-600 disabled:opacity-50"

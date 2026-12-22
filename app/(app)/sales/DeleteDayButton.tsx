@@ -43,12 +43,9 @@ export default function DeleteDayButton({
 
           setError(null);
           startTransition(async () => {
-            try {
-              await deleteSalesForDay(dateKey);
-              router.refresh();
-            } catch (e) {
-              setError(e instanceof Error ? e.message : "No se pudo borrar el dia.");
-            }
+            const resultado = await deleteSalesForDay(dateKey);
+            if (resultado.error) return setError(resultado.error);
+            router.refresh();
           });
         }}
         className="text-xs text-neutral-400 transition-colors hover:text-red-600 disabled:opacity-50"

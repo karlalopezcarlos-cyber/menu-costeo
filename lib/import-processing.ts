@@ -1,7 +1,7 @@
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { exigirDiaSinDeposito, exigirDiasSinDeposito } from "@/lib/cuentas/deposito";
-import { exigirPeriodoAbierto } from "@/lib/cierres";
+import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import { normalize } from "@/lib/normalize";
 
 export function parseNumericLoose(raw: string): Decimal | null {
@@ -78,7 +78,7 @@ export async function processBatchRows(
     qtyHeader: string;
     priceHeader: string;
   },
-): Promise<{ rowsMatched: number; rowsPending: number }> {
+): Promise<{ rowsMatched: number; rowsPending: number; error?: string }> {
   const fechaFija = mapping.fechaFija ?? null;
   const dateIdx = fechaFija ? -1 : headers.indexOf(mapping.dateHeader ?? "");
   const nameIdx = headers.indexOf(mapping.nameHeader);
@@ -101,7 +101,10 @@ export async function processBatchRows(
         .filter((f): f is Date => f !== null);
   await exigirDiasSinDeposito(prisma, { organizationId, sucursalId, fechas: fechasDelArchivo });
   // Un archivo de ventas trae muchos dias: si uno solo cae en lo cerrado, no entra ninguno.
-  await exigirPeriodoAbierto(sucursalId, fechasDelArchivo, "El archivo de ventas");
+  // Se devuelve en vez de aventarse para que la pantalla de mapeo lo pinte: cargar un archivo
+  // que pisa un periodo cerrado es un caso normal, no una falla.
+  const cerrado = await revisarPeriodoAbierto(sucursalId, fechasDelArchivo, "El archivo de ventas");
+  if (cerrado) return { rowsMatched: 0, rowsPending: 0, error: cerrado };
 
   let rowsMatched = 0;
   let rowsPending = 0;

@@ -10,6 +10,7 @@ import {
 } from "./production-rows";
 import { formatMoney } from "@/lib/format";
 import { deleteProductionEntry } from "./actions";
+import { useAvisoDeError } from "../_components/AvisoDeError";
 
 export type { ProductionRow };
 
@@ -33,6 +34,7 @@ export default function ProductionTable({
   rows: ProductionRow[];
   categoryNames: string[];
 }) {
+  const { avisar, aviso } = useAvisoDeError();
   const [sortKey, setSortKey] = useState<ProductionSortKey>("date");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [search, setSearch] = useState("");
@@ -68,6 +70,7 @@ export default function ProductionTable({
 
   return (
     <div className="space-y-3">
+      {aviso}
       <div className="flex flex-wrap items-end gap-3">
         <input
           type="text"
@@ -201,7 +204,9 @@ export default function ProductionTable({
                     type="button"
                     onClick={() => {
                       if (confirm("¿Eliminar esta produccion? Esta accion no se puede deshacer.")) {
-                        deleteProductionEntry(row.id);
+                        void deleteProductionEntry(row.id).then((r) => {
+                          if (r?.error) avisar(r.error);
+                        });
                       }
                     }}
                     className="text-neutral-400 hover:text-red-600"

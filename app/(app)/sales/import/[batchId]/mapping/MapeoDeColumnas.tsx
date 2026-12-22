@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useActionState, useState } from "react";
 import BotonDeEnvio from "../../../../_components/BotonDeEnvio";
 
 function hoyEnMexico(): string {
@@ -50,14 +50,15 @@ export default function MapeoDeColumnas({
   headers,
   filas,
 }: {
-  accion: (formData: FormData) => void;
+  accion: (prev: { error?: string } | undefined, formData: FormData) => Promise<{ error?: string }>;
   headers: string[];
   filas: number;
 }) {
   const [modo, setModo] = useState<"columna" | "fija">("columna");
+  const [state, formAction] = useActionState(accion, {});
 
   return (
-    <form action={accion} className="space-y-5 rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
+    <form action={formAction} className="space-y-5 rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium text-neutral-700">De que dia es esta venta</legend>
         <label className="flex items-start gap-2 text-sm text-neutral-700">
@@ -125,6 +126,7 @@ export default function MapeoDeColumnas({
       >
         Procesar archivo
       </BotonDeEnvio>
+      {state?.error && <p className="text-sm text-red-600">{state.error}</p>}
     </form>
   );
 }

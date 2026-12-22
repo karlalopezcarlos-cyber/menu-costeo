@@ -27,70 +27,81 @@ async function getAlias(aliasId: string, sucursalId: string) {
  * desde los renglones del archivo original, que son el unico lugar donde queda registrado cuanto
  * vendio CADA nombre: la venta diaria solo guarda el total por platillo.
  */
-export async function updateAliasRecipe(aliasId: string, recipeId: string, moverVentas: boolean) {
-  const user = await requireSucursalContext();
-  const alias = await getAlias(aliasId, user.sucursalId);
+export async function updateAliasRecipe(
+  aliasId: string,
+  recipeId: string,
+  moverVentas: boolean,
+): Promise<{ error?: string }> {
+  // Devuelve el error en vez de aventarlo: mover un nombre cuyas ventas caen en un periodo
+  // cerrado es un caso normal, y Next.js tapa en produccion el texto de lo que se avienta.
+  try {
+    const user = await requireSucursalContext();
+    const alias = await getAlias(aliasId, user.sucursalId);
 
-  if (!recipeId) throw new Error("Elige el platillo al que se vincula.");
-  const recipe = await prisma.recipe.findFirst({
-    where: { id: recipeId, organizationId: user.organizationId, archivedAt: null },
-    select: { id: true },
-  });
-  if (!recipe) throw new Error("Platillo no encontrado.");
+    if (!recipeId) throw new Error("Elige el platillo al que se vincula.");
+    const recipe = await prisma.recipe.findFirst({
+      where: { id: recipeId, organizationId: user.organizationId, archivedAt: null },
+      select: { id: true },
+    });
+    if (!recipe) throw new Error("Platillo no encontrado.");
 
-  const anterior = alias.recipeId;
+    const anterior = alias.recipeId;
 
-  await prisma.dishAlias.update({
-    where: { id: alias.id },
-    data: { recipeId: recipe.id, ignored: false },
-  });
-
-  if (moverVentas) {
-    // Las fechas se sacan ANTES de reapuntar los renglones, para saber que dias hay que rearmar
-    // en los dos platillos: el nuevo y el que se queda sin esas ventas.
-    const fechas = await prisma.importRow.findMany({
-      where: {
-        normalizedName: alias.normalizedName,
-        status: "MATCHED",
-        date: { not: null },
-        importBatch: { sucursalId: user.sucursalId },
-      },
-      select: { date: true },
-      distinct: ["date"],
+    await prisma.dishAlias.update({
+      where: { id: alias.id },
+      data: { recipeId: recipe.id, ignored: false },
     });
 
-    // Mover un nombre a otro platillo rearma las ventas de TODOS los dias en que aparecio. Si
-    // alguno cae en un periodo cerrado se rechaza completo: a medias dejaria el nombre apuntando
-    // al platillo nuevo y las ventas viejas en el anterior, que es peor que no haberlo movido.
-    await exigirPeriodoAbierto(
-      user.sucursalId,
-      fechas.map((f) => f.date).filter((d): d is Date => d !== null),
-      "Una de las ventas de ese nombre",
-    );
+    if (moverVentas) {
+      // Las fechas se sacan ANTES de reapuntar los renglones, para saber que dias hay que rearmar
+      // en los dos platillos: el nuevo y el que se queda sin esas ventas.
+      const fechas = await prisma.importRow.findMany({
+        where: {
+          normalizedName: alias.normalizedName,
+          status: "MATCHED",
+          date: { not: null },
+          importBatch: { sucursalId: user.sucursalId },
+        },
+        select: { date: true },
+        distinct: ["date"],
+      });
 
-    await prisma.importRow.updateMany({
-      where: {
-        normalizedName: alias.normalizedName,
-        status: "MATCHED",
-        importBatch: { sucursalId: user.sucursalId },
-      },
-      data: { matchedRecipeId: recipe.id },
-    });
+      // Mover un nombre a otro platillo rearma las ventas de TODOS los dias en que aparecio. Si
+      // alguno cae en un periodo cerrado se rechaza completo: a medias dejaria el nombre apuntando
+      // al platillo nuevo y las ventas viejas en el anterior, que es peor que no haberlo movido.
+      await exigirPeriodoAbierto(
+        user.sucursalId,
+        fechas.map((f) => f.date).filter((d): d is Date => d !== null),
+        "Una de las ventas de ese nombre",
+      );
 
-    // Rearmar cada dia desde los renglones deja todo cuadrado solo: el platillo nuevo suma lo
-    // que le llega, y el anterior se queda con lo que le siga entrando de otros nombres, o sin
-    // venta si ya no le entra nada.
-    for (const { date } of fechas) {
-      if (!date) continue;
-      await recomputeDailySale(user.organizationId, user.sucursalId, recipe.id, date);
-      if (anterior && anterior !== recipe.id) {
-        await recomputeDailySale(user.organizationId, user.sucursalId, anterior, date);
+      await prisma.importRow.updateMany({
+        where: {
+          normalizedName: alias.normalizedName,
+          status: "MATCHED",
+          importBatch: { sucursalId: user.sucursalId },
+        },
+        data: { matchedRecipeId: recipe.id },
+      });
+
+      // Rearmar cada dia desde los renglones deja todo cuadrado solo: el platillo nuevo suma lo
+      // que le llega, y el anterior se queda con lo que le siga entrando de otros nombres, o sin
+      // venta si ya no le entra nada.
+      for (const { date } of fechas) {
+        if (!date) continue;
+        await recomputeDailySale(user.organizationId, user.sucursalId, recipe.id, date);
+        if (anterior && anterior !== recipe.id) {
+          await recomputeDailySale(user.organizationId, user.sucursalId, anterior, date);
+        }
       }
     }
-  }
 
-  revalidatePath("/sales/aliases");
-  revalidatePath("/sales");
+    revalidatePath("/sales/aliases");
+    revalidatePath("/sales");
+    return {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo guardar el cambio." };
+  }
 }
 
 /** Marca un nombre como "nunca es un platillo" (propinas, descuentos) o lo regresa a la lista. */

@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
-import { exigirPeriodoAbierto } from "@/lib/cierres";
+import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import { getSucursalProductCosts, loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
 import { convertQty, removeYieldFactor, UNIT_META, UNITS, type UnitValue } from "@/lib/units";
 
@@ -164,17 +164,19 @@ export async function createWasteEntries(
   redirect("/waste");
 }
 
-export async function deleteWasteEntry(id: string): Promise<void> {
+export async function deleteWasteEntry(id: string): Promise<{ error?: string }> {
   const user = await requireSucursalContext();
 
   const entry = await prisma.wasteEntry.findFirst({ where: { id, sucursalId: user.sucursalId } });
-  if (!entry) throw new Error("Merma no encontrada.");
+  if (!entry) return { error: "Merma no encontrada." };
 
-  await exigirPeriodoAbierto(user.sucursalId, entry.date, "Ese registro");
+  const cerrado = await revisarPeriodoAbierto(user.sucursalId, entry.date, "Ese registro");
+  if (cerrado) return { error: cerrado };
 
   await prisma.wasteEntry.delete({ where: { id: entry.id } });
 
   revalidatePath("/waste");
   revalidatePath("/audit");
   revalidatePath("/dashboard");
+  return {};
 }

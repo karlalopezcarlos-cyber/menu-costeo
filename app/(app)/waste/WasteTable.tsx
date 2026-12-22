@@ -13,6 +13,7 @@ import {
 } from "./waste-rows";
 import { formatMoney } from "@/lib/format";
 import { deleteWasteEntry } from "./actions";
+import { useAvisoDeError } from "../_components/AvisoDeError";
 
 export type { WasteRow };
 
@@ -32,6 +33,7 @@ export default function WasteTable({
   rows: WasteRow[];
   categoryNames: string[];
 }) {
+  const { avisar, aviso } = useAvisoDeError();
   const [sortKey, setSortKey] = useState<WasteSortKey>("date");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [search, setSearch] = useState("");
@@ -82,6 +84,7 @@ export default function WasteTable({
 
   return (
     <div className="space-y-3">
+      {aviso}
       <div className="flex flex-wrap items-end gap-3">
         <input
           type="text"
@@ -263,7 +266,9 @@ export default function WasteTable({
                     type="button"
                     onClick={() => {
                       if (confirm("¿Eliminar esta merma? Esta accion no se puede deshacer.")) {
-                        deleteWasteEntry(row.id);
+                        void deleteWasteEntry(row.id).then((r) => {
+                          if (r?.error) avisar(r.error);
+                        });
                       }
                     }}
                     className="text-neutral-400 hover:text-red-600"

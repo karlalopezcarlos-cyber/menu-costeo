@@ -1,14 +1,10 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
-import { createInventoryCount } from "./actions";
 import { formatMoney } from "@/lib/format";
 import DeleteCountButton from "./DeleteCountButton";
 import InventoryTabs from "./InventoryTabs";
-
-function toDateInputValue(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
+import NuevoConteoForm from "./NuevoConteoForm";
 
 export default async function InventoryPage() {
   const user = await requireSucursalContext();
@@ -54,30 +50,7 @@ export default async function InventoryPage() {
         </div>
       </div>
 
-      <form
-        action={createInventoryCount}
-        className="flex items-end gap-3 rounded-xl border border-neutral-200 bg-white shadow-sm p-4"
-      >
-        <div className="space-y-1">
-          <label htmlFor="date" className="text-sm font-medium text-neutral-700">
-            Fecha del conteo
-          </label>
-          <input
-            id="date"
-            name="date"
-            type="date"
-            required
-            defaultValue={toDateInputValue(new Date())}
-            className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
-          />
-        </div>
-        <button
-          type="submit"
-          className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800"
-        >
-          Nuevo conteo
-        </button>
-      </form>
+      <NuevoConteoForm />
 
       <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm">
         <table className="w-full text-sm">

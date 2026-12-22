@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { deleteDailySale } from "./actions";
+import { useAvisoDeError } from "../_components/AvisoDeError";
 import { formatMoney } from "@/lib/format";
 
 export type SaleRow = {
@@ -72,6 +73,7 @@ export default function SalesTable({
   rows: SaleRow[];
   onEdit: (row: SaleRow) => void;
 }) {
+  const { avisar, aviso } = useAvisoDeError();
   const [sortKey, setSortKey] = useState<SortKey>("date");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [search, setSearch] = useState("");
@@ -120,6 +122,7 @@ export default function SalesTable({
 
   return (
     <div className="space-y-3">
+      {aviso}
       <div className="flex flex-wrap items-center gap-3">
         <input
           type="text"
@@ -249,7 +252,9 @@ export default function SalesTable({
                       type="button"
                       onClick={() => {
                         if (confirm("¿Eliminar esta venta? Esta accion no se puede deshacer.")) {
-                          deleteDailySale(row.id);
+                          void deleteDailySale(row.id).then((r) => {
+                            if (r?.error) avisar(r.error);
+                          });
                         }
                       }}
                       className="text-neutral-400 hover:text-red-600"
