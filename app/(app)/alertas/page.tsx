@@ -20,6 +20,8 @@ const TONOS: Record<GrupoDeAlertas["tipo"], { etiqueta: string; borde: string }>
   comprar: { etiqueta: "bg-red-100 text-red-800", borde: "border-red-200" },
   no_comprar: { etiqueta: "bg-amber-100 text-amber-900", borde: "border-amber-200" },
   contar: { etiqueta: "bg-neutral-200 text-neutral-800", borde: "border-neutral-200" },
+  precio: { etiqueta: "bg-orange-100 text-orange-900", borde: "border-orange-200" },
+  margen: { etiqueta: "bg-violet-100 text-violet-900", borde: "border-violet-200" },
 };
 
 const COMO_SE_LEE: Record<GrupoDeAlertas["tipo"], string> = {
@@ -29,12 +31,18 @@ const COMO_SE_LEE: Record<GrupoDeAlertas["tipo"], string> = {
     "Lo que sobra: hay mas dias guardados que los del objetivo. Es dinero que ya se gasto y esta en el almacen.",
   contar:
     "Lo que hay que ir a pesar: existencia que vale dinero y hace rato que nadie verifica, y la que esta en rojo. Una existencia negativa no es un faltante, es que salio mas de lo que entro, y eso se arregla contando, no comprando.",
+  precio:
+    "La ultima compra salio mas cara que la anterior. No es una estimacion: son dos facturas capturadas, una al lado de la otra. Lo unico calculado es cuanto pesa al mes, con el consumo que ya mide Rotacion.",
+  margen:
+    "Platillos que hoy dejan menos que el mes pasado, comparando ventas reales de los dos meses y costeando cada uno con los precios de SU momento. Solo entran los que tienen el costeo completo en las dos fechas.",
 };
 
 const SIN_NADA: Record<GrupoDeAlertas["tipo"], string> = {
   comprar: "Nada esta por acabarse. Todo tiene cobertura para lo que tarda en llegar.",
   no_comprar: "No hay sobrestock que valga la pena mover.",
   contar: "Todo lo que vale la pena se conto hace poco, y nada esta en rojo.",
+  precio: "Ningun proveedor subio de precio este mes, o lo que subio no pesa.",
+  margen: "Ningun platillo perdio margen contra el mes pasado.",
 };
 
 function Insignia({ tipo }: { tipo: GrupoDeAlertas["tipo"] }) {
@@ -128,7 +136,7 @@ async function Lista({
   sucursalId: string;
 }) {
   const centro = await calcularAlertas(organizationId, sucursalId);
-  const [comprar, noComprar, contar] = centro.grupos;
+  const [comprar, noComprar, contar, precio, margen] = centro.grupos;
 
   return (
     <div className="space-y-6">
@@ -149,20 +157,33 @@ async function Lista({
         <p className="text-sm text-neutral-500">
           Sin verificar <b className="text-neutral-800">{pesos(contar.dinero)}</b>
         </p>
+        {precio.total > 0 && (
+          <p className="text-sm text-neutral-500">
+            Se encarecio <b className="text-neutral-800">{pesos(precio.dinero)}</b> al mes
+          </p>
+        )}
+        {margen.total > 0 && (
+          <p className="text-sm text-neutral-500">
+            Margen perdido <b className="text-neutral-800">{pesos(margen.dinero)}</b>
+          </p>
+        )}
       </div>
 
       {/* Lo primero que hay que saber antes de creerle a cualquier tarjeta. */}
       {centro.diasDesdeElConteo !== null && centro.diasDesdeElConteo > CORTES.diasSinContar && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           Las existencias cuelgan del {centro.baseDelConteo.toLowerCase()}, de hace{" "}
-          {centro.diasDesdeElConteo} dias. Mientras no haya un conteo nuevo, lo de esta pantalla
-          es una estimacion: entre mas viejo el conteo, mas se despega de lo que de verdad hay.
+          {centro.diasDesdeElConteo} dias. Mientras no haya un conteo nuevo, lo de comprar,
+          sobrestock y contar es una estimacion: entre mas viejo el conteo, mas se despega de lo
+          que de verdad hay. Las de precio y margen no dependen del conteo: esas salen de
+          facturas y ventas capturadas.
         </p>
       )}
       {centro.diasDesdeElConteo === null && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           Esta sucursal no tiene ni un conteo de inventario, asi que no hay existencia de donde
-          partir. Captura el primero en Inventario y estas alertas empiezan a servir.
+          partir. Captura el primero en Inventario y las alertas de comprar, sobrestock y contar
+          empiezan a servir. Las de precio y margen funcionan sin conteo.
         </p>
       )}
 
@@ -199,9 +220,9 @@ export default async function AlertasPage() {
           Centro de alertas
         </h1>
         <p className="mt-1 max-w-2xl text-sm text-neutral-500">
-          Lo que hay que atender en esta sucursal, ordenado por lo que cuesta. Sale de los
-          mismos numeros de Rotacion y cobertura: aqui no hay un calculo aparte, solo el
-          recorte de lo que mas pesa.
+          Lo que hay que atender en esta sucursal, ordenado por lo que cuesta. No hay un
+          calculo aparte: sale de Rotacion y cobertura, de las compras capturadas y de las
+          ventas de los ultimos dos meses. Aqui solo esta el recorte de lo que mas pesa.
         </p>
       </div>
 

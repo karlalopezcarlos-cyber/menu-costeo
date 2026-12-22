@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { computeRotacionYCobertura, type RenglonDeRotacion } from "@/lib/rotacion";
+import { alertasDeMargen } from "./margenes";
+import { alertasDePrecio } from "./precios";
 import {
   confianzaPorDias,
   dias as diasTexto,
@@ -13,10 +15,11 @@ import {
 /**
  * El centro de alertas: que hay que hacer hoy, ordenado por dinero.
  *
- * No inventa numeros. Las dos primeras alertas salen enteras de Rotacion y cobertura --el mismo
- * calculo que ya se ve en esa pantalla, leido de otra manera-- y la tercera cruza la existencia
- * con la fecha del ultimo conteo de cada articulo. Que no haya una segunda verdad es el punto:
- * si la alerta dijera una cobertura y la tabla otra, dejarian de creerle a las dos.
+ * No inventa numeros. Las tres de inventario salen enteras de Rotacion y cobertura --el mismo
+ * calculo que ya se ve en esa pantalla, leido de otra manera--, la de precio compara dos
+ * compras capturadas (ver precios.ts) y la de margen compara dos meses de ventas reales, cada
+ * uno costeado con los precios de su momento (ver margenes.ts). Que no haya una segunda verdad
+ * es el punto: si la alerta dijera una cobertura y la tabla otra, dejarian de creerle a las dos.
  *
  * Lo unico que esta pantalla agrega es el recorte: de cada tipo se pintan las mas caras y el
  * resto se manda a su pantalla. En produccion hay sucursales con 320 articulos fuera de rango
@@ -201,7 +204,7 @@ export async function calcularAlertas(
   const hasta = hoyUTC();
   const desde = haceDias(DIAS_DE_CONSUMO);
 
-  const [rotacion, porArticulo, ultimoConteo] = await Promise.all([
+  const [rotacion, porArticulo, ultimoConteo, margen] = await Promise.all([
     computeRotacionYCobertura(organizationId, sucursalId, desde, hasta),
     ultimoConteoPorArticulo(sucursalId, hasta),
     prisma.inventoryCount.findFirst({
@@ -209,7 +212,12 @@ export async function calcularAlertas(
       orderBy: { date: "desc" },
       select: { date: true },
     }),
+    alertasDeMargen(organizationId, sucursalId, hasta),
   ]);
+
+  // Las de precio necesitan el consumo diario que acaba de calcular Rotacion, asi que van
+  // despues y no dentro del Promise.all de arriba.
+  const precio = await alertasDePrecio(sucursalId, rotacion.renglones, hasta);
 
   const diasDelArticulo = (r: RenglonDeRotacion) =>
     porArticulo.get(clave(r.articuloTipo, r.articuloId)) ?? null;
@@ -260,6 +268,8 @@ export async function calcularAlertas(
     armarGrupo("comprar", comprar, "/inventory/rotacion"),
     armarGrupo("no_comprar", noComprar, "/inventory/rotacion"),
     armarGrupo("contar", contar, "/inventory"),
+    armarGrupo("precio", precio, "/purchases"),
+    armarGrupo("margen", margen, "/menu-engineering"),
   ];
 
   return {

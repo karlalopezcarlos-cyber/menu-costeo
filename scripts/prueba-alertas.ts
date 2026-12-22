@@ -15,6 +15,8 @@ import { computeRotacionYCobertura } from "../lib/rotacion";
 import { calcularAlertas, CORTES } from "../lib/alertas/calcular";
 import { POR_GRUPO } from "../lib/alertas/tipos";
 import { clavesVisibles } from "../lib/alertas/vistas";
+import { CORTES_PRECIO } from "../lib/alertas/precios";
+import { CORTES_MARGEN } from "../lib/alertas/margenes";
 
 let fallas = 0;
 let tarjetas = 0;
@@ -39,6 +41,121 @@ function haceDias(n: number): string {
     .slice(0, 10);
 }
 
+/**
+ * Las alertas de precio se comprueban contra las compras, no contra el modulo que las armo.
+ *
+ * Se vuelven a pedir las compras del producto y se exige que los dos precios de la tarjeta
+ * sean los dos ultimos capturados de verdad, en ese orden. Es la unica forma de que la prueba
+ * valga algo: comparar el resultado contra si mismo siempre pasa.
+ */
+async function revisarPrecios(
+  s: { id: string; name: string },
+  alertas: { articuloNombre: string; detalle: string; nota: string | null; dinero: number }[],
+) {
+  for (const a of alertas) {
+    const compras = await prisma.purchase.findMany({
+      where: { sucursalId: s.id, product: { name: a.articuloNombre } },
+      orderBy: [{ purchaseDate: "desc" }, { createdAt: "desc" }],
+      select: { purchaseDate: true, computedUnitCost: true },
+      take: 50,
+    });
+    const nueva = compras[0];
+    const anterior = compras.find(
+      (c) => nueva && c.purchaseDate.getTime() < nueva.purchaseDate.getTime(),
+    );
+    if (!nueva || !anterior) {
+      ok(false, `${s.name}: "${a.articuloNombre}" tiene alerta de precio sin dos compras que comparar`);
+      continue;
+    }
+    const costoNuevo = Number(nueva.computedUnitCost);
+    const costoViejo = Number(anterior.computedUnitCost);
+    ok(
+      costoNuevo > costoViejo,
+      `${s.name}: "${a.articuloNombre}" aparece como subida y la ultima compra no es mas cara`,
+    );
+    const subidaPct = ((costoNuevo - costoViejo) / costoViejo) * 100;
+    ok(
+      subidaPct >= CORTES_PRECIO.subidaMinima,
+      `${s.name}: "${a.articuloNombre}" no llega a la subida minima (${subidaPct.toFixed(1)}%)`,
+    );
+    // Los dos precios de la tarjeta tienen que ser esos dos y no otros.
+    for (const monto of [costoViejo, costoNuevo]) {
+      const escrito = monto.toLocaleString("es-MX", {
+        style: "currency",
+        currency: "MXN",
+        maximumFractionDigits: 2,
+      });
+      ok(
+        a.detalle.includes(escrito),
+        `${s.name}: la tarjeta de "${a.articuloNombre}" no dice el precio real ${escrito}`,
+      );
+    }
+    // Y la regla de honestidad: donde se duda de la captura no se afirma un monto mensual.
+    const dudosa = subidaPct > CORTES_PRECIO.sospechosaArriba;
+    ok(
+      !(dudosa && (a.nota ?? "").includes("al mes")),
+      `${s.name}: "${a.articuloNombre}" duda de la captura y aun asi afirma cuanto cuesta al mes`,
+    );
+    ok(
+      dudosa || (a.nota ?? "").includes("al mes"),
+      `${s.name}: "${a.articuloNombre}" no dice cuanto pesa al mes`,
+    );
+  }
+}
+
+/**
+ * Las de margen se comprueban contra las ventas: el platillo tuvo que venderse en los DOS
+ * meses y pasar el piso de piezas. Sin eso, un platillo nuevo pareceria haber perdido margen.
+ */
+async function revisarMargenes(
+  s: { id: string; name: string },
+  alertas: { articuloNombre: string; detalle: string; dinero: number }[],
+) {
+  const hoy = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+  const dia = 86_400_000;
+  const iniReciente = new Date(hoy - 29 * dia);
+  const finAnterior = new Date(iniReciente.getTime() - dia);
+  const iniAnterior = new Date(finAnterior.getTime() - 29 * dia);
+
+  for (const a of alertas) {
+    const [recientes, anteriores] = await Promise.all([
+      prisma.dailySale.aggregate({
+        where: {
+          sucursalId: s.id,
+          recipe: { name: a.articuloNombre },
+          date: { gte: iniReciente, lte: new Date(hoy) },
+        },
+        _sum: { quantitySold: true },
+      }),
+      prisma.dailySale.aggregate({
+        where: {
+          sucursalId: s.id,
+          recipe: { name: a.articuloNombre },
+          date: { gte: iniAnterior, lte: finAnterior },
+        },
+        _sum: { quantitySold: true },
+      }),
+    ]);
+    const piezasHoy = Number(recientes._sum.quantitySold ?? 0);
+    const piezasAntes = Number(anteriores._sum.quantitySold ?? 0);
+    ok(
+      piezasHoy >= CORTES_MARGEN.piezasMinimas,
+      `${s.name}: "${a.articuloNombre}" perdio margen con solo ${piezasHoy} piezas vendidas`,
+    );
+    ok(
+      piezasAntes > 0,
+      `${s.name}: "${a.articuloNombre}" se compara contra un mes en el que no se vendio`,
+    );
+    // Un costo imposible no es una perdida de margen, es un costeo roto: esos no entran.
+    const pct = Number((a.detalle.match(/→ (\d+)%/) ?? [])[1] ?? "0");
+    ok(
+      pct > 0 && pct <= CORTES_MARGEN.costoImposibleArriba,
+      `${s.name}: "${a.articuloNombre}" pasa con un costo de ${pct}% del precio`,
+    );
+    ok(a.dinero > 0, `${s.name}: "${a.articuloNombre}" dice perder cero`);
+  }
+}
+
 async function main() {
   const sucursales = await prisma.sucursal.findMany({
     where: { isActive: true },
@@ -56,8 +173,12 @@ async function main() {
     ]);
     const porNombre = new Map(rotacion.renglones.map((r) => [r.articuloNombre, r]));
 
-    const [comprar, noComprar, contar] = centro.grupos;
+    const [comprar, noComprar, contar, precio, margen] = centro.grupos;
     ok(comprar.tipo === "comprar", `${s.name}: los grupos no vienen en el orden esperado`);
+    ok(precio.tipo === "precio" && margen.tipo === "margen", `${s.name}: faltan los grupos nuevos`);
+
+    await revisarPrecios(s, precio.alertas);
+    await revisarMargenes(s, margen.alertas);
 
     for (const grupo of centro.grupos) {
       ok(
@@ -171,7 +292,9 @@ async function main() {
       `  ok   ${s.name.padEnd(26)} acciones=${centro.acciones} ` +
         `(comprar ${comprar.alertas.length}/${comprar.total}, ` +
         `sobrestock ${noComprar.alertas.length}/${noComprar.total}, ` +
-        `contar ${contar.alertas.length}/${contar.total})` +
+        `contar ${contar.alertas.length}/${contar.total}, ` +
+        `precio ${precio.alertas.length}/${precio.total}, ` +
+        `margen ${margen.alertas.length}/${margen.total})` +
         (centro.diasDesdeElConteo === null
           ? "  SIN CONTEO"
           : `  conteo hace ${centro.diasDesdeElConteo} dias`),

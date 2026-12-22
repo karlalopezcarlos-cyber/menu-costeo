@@ -5,7 +5,7 @@
  * navegador. Mismo corte que hicieron el kardex y rotacion, y por la misma razon.
  */
 
-export type TipoDeAlerta = "comprar" | "no_comprar" | "contar";
+export type TipoDeAlerta = "comprar" | "no_comprar" | "contar" | "precio" | "margen";
 
 /**
  * Que tan confiable es la alerta, segun hace cuanto se conto lo que la sostiene.
@@ -65,6 +65,8 @@ export const ETIQUETAS: Record<TipoDeAlerta, { titulo: string; coletilla: string
   comprar: { titulo: "COMPRAR", coletilla: "Urgente" },
   no_comprar: { titulo: "NO COMPRAR", coletilla: "Dinero detenido" },
   contar: { titulo: "CONTAR", coletilla: "Revisar" },
+  precio: { titulo: "PROVEEDOR SUBIO PRECIO", coletilla: "Se encarecio" },
+  margen: { titulo: "PLATILLO PERDIO MARGEN", coletilla: "Deja menos" },
 };
 
 /**
