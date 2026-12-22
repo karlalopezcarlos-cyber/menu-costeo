@@ -181,6 +181,7 @@ function FolioPaymentRow({
   cuentaId,
   fechaDePago,
   faltaDecidirCuenta,
+  avisarError,
 }: {
   supplierId: string;
   row: DocumentoRow;
@@ -191,6 +192,8 @@ function FolioPaymentRow({
   fechaDePago: string;
   /** Avisa y devuelve true cuando todavia no se ha dicho de donde sale el dinero. */
   faltaDecidirCuenta: () => boolean;
+  /** Para pintar arriba lo que la accion no pudo hacer, en vez de tronar la pantalla. */
+  avisarError: (mensaje: string) => void;
 }) {
   const [pending, startTransition] = useTransition();
   const [showAbonoForm, setShowAbonoForm] = useState(false);
@@ -203,13 +206,15 @@ function FolioPaymentRow({
       const formData = new FormData();
       formData.set("supplierId", supplierId);
       formData.set("docs", row.docKey);
+      let resultado: { error?: string };
       if (checked) {
         formData.set("paidDate", fechaDePago);
         formData.set("accountId", cuentaQueSeManda(cuentaId));
-        await settleFolios(formData);
+        resultado = await settleFolios(formData);
       } else {
-        await resetFolios(formData);
+        resultado = await resetFolios(formData);
       }
+      if (resultado.error) avisarError(resultado.error);
     });
   }
 
@@ -343,6 +348,10 @@ export default function SupplierPaymentsManager({
 }) {
   const router = useRouter();
   const [folioSearch, setFolioSearch] = useState("");
+  // Un solo lugar para los errores de pagar, quitar el pago y borrar un abono. Antes estas tres
+  // acciones reventaban y la pantalla se iba a "This page couldn't load", que no le dice nada a
+  // nadie: el caso real es un egreso ya conciliado que no se puede deshacer.
+  const [aviso, setAviso] = useState<string | null>(null);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [onlyUnpaid, setOnlyUnpaid] = useState(false);
@@ -441,7 +450,8 @@ export default function SupplierPaymentsManager({
       formData.set("docs", docs.join(","));
       formData.set("paidDate", fechaDePago);
       formData.set("accountId", cuentaQueSeManda(cuentaId));
-      await settleFolios(formData);
+      const { error } = await settleFolios(formData);
+      if (error) return setAviso(error);
       setSelected(new Set());
     });
   }
@@ -453,13 +463,26 @@ export default function SupplierPaymentsManager({
       const formData = new FormData();
       formData.set("supplierId", supplier.id);
       formData.set("docs", docs.join(","));
-      await resetFolios(formData);
+      const { error } = await resetFolios(formData);
+      if (error) return setAviso(error);
       setSelected(new Set());
     });
   }
 
   return (
     <div className="space-y-6">
+      {aviso && (
+        <div className="flex items-start justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+          <p className="text-sm text-red-700">{aviso}</p>
+          <button
+            type="button"
+            onClick={() => setAviso(null)}
+            className="text-sm text-red-500 hover:underline"
+          >
+            Cerrar
+          </button>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-4">
         <div className="max-w-sm flex-1">
           <label className="text-xs font-medium text-neutral-500">Proveedor</label>
@@ -700,6 +723,7 @@ export default function SupplierPaymentsManager({
                   cuentaId={cuentaId}
                   fechaDePago={fechaDePago}
                   faltaDecidirCuenta={faltaDecidirCuenta}
+                  avisarError={setAviso}
                 />
               ))}
             </tbody>
@@ -732,13 +756,21 @@ export default function SupplierPaymentsManager({
                     <td className="px-4 py-3 text-right text-amber-900">{money(row.amount)}</td>
                     <td className="px-4 py-3 text-amber-900">{row.paidDateLabel ?? "-"}</td>
                     <td className="px-4 py-3 text-right">
-                      <form action={resetFolios}>
-                        <input type="hidden" name="supplierId" value={supplier.id} />
-                        <input type="hidden" name="docs" value={claveDeFolio(row.folio)} />
-                        <button type="submit" className="text-sm text-red-600 hover:underline">
-                          Quitar pago
-                        </button>
-                      </form>
+                      <button
+                        type="button"
+                        className="text-sm text-red-600 hover:underline"
+                        onClick={() => {
+                          const formData = new FormData();
+                          formData.set("supplierId", supplier.id);
+                          formData.set("docs", claveDeFolio(row.folio));
+                          startBulkTransition(async () => {
+                            const { error } = await resetFolios(formData);
+                            if (error) setAviso(error);
+                          });
+                        }}
+                      >
+                        Quitar pago
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -771,13 +803,21 @@ export default function SupplierPaymentsManager({
                     <td className="px-4 py-3 text-right">{money(adv.amount)}</td>
                     <td className="px-4 py-3 text-neutral-500">{adv.note ?? "-"}</td>
                     <td className="px-4 py-3 text-right">
-                      <form action={deleteAdvancePayment}>
-                        <input type="hidden" name="id" value={adv.id} />
-                        <input type="hidden" name="supplierId" value={supplier.id} />
-                        <button type="submit" className="text-sm text-red-600 hover:underline">
-                          Eliminar
-                        </button>
-                      </form>
+                      <button
+                        type="button"
+                        className="text-sm text-red-600 hover:underline"
+                        onClick={() => {
+                          const formData = new FormData();
+                          formData.set("id", adv.id);
+                          formData.set("supplierId", supplier.id);
+                          startBulkTransition(async () => {
+                            const { error } = await deleteAdvancePayment(formData);
+                            if (error) setAviso(error);
+                          });
+                        }}
+                      >
+                        Eliminar
+                      </button>
                     </td>
                   </tr>
                 ))}

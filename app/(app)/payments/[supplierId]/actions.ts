@@ -4,7 +4,6 @@ import { revalidatePath } from "next/cache";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
-import { exigirPeriodoAbierto } from "@/lib/cierres";
 import { formatMoney } from "@/lib/format";
 import { cuentaParaPagar, quitarEgresosDePagos, registrarEgresoDePago } from "@/lib/cuentas/egresos";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
@@ -128,6 +127,19 @@ function destinoDelPago(doc: DocumentoPorPagar) {
   return doc.tipo === "folio" ? { folio: doc.folio } : { expenseId: doc.expenseId };
 }
 
+/**
+ * Los pagos NO respetan el cierre de periodo, a proposito.
+ *
+ * Un pago se fecha el dia en que salio el dinero, no el dia en que alguien lo captura, y los
+ * pagos se capturan tarde por naturaleza: la factura de noviembre que se pago el 10 se registra
+ * cuando llega el estado de cuenta. Con el candado puesto, un periodo cerrado jamas se podia
+ * conciliar contra el banco.
+ *
+ * Se puede porque un pago no mueve el resultado del periodo: en el Estado de Resultados solo
+ * entra en "Monto pagado" y en el saldo de proveedores, que son tesoreria y estan fuera de la
+ * utilidad. El costo de ventas no se entera. Si algun dia un pago empieza a pesar en la
+ * utilidad, este permiso hay que volverlo a pensar.
+ */
 /** Abono parcial (o total, si el monto cubre lo que falta) a un documento especifico. */
 export async function addFolioPayment(
   _prevState: { error?: string } | undefined,
@@ -159,7 +171,6 @@ export async function addFolioPayment(
     }
 
     const paidDate = new Date(`${paidDateRaw}T00:00:00.000Z`);
-  await exigirPeriodoAbierto(user.sucursalId, paidDate, "El pago");
     await prisma.$transaction(async (tx) => {
       const pago = await tx.supplierPayment.create({
         data: {
@@ -198,7 +209,8 @@ export async function addFolioPayment(
  * Liquida de un jalon lo que falte de uno o varios documentos (equivale a marcarlos "Pagado").
  * Se usa tanto para el checkbox individual como para "Pagar todo lo seleccionado".
  */
-export async function settleFolios(formData: FormData) {
+export async function settleFolios(formData: FormData): Promise<{ error?: string }> {
+  try {
   const user = await requireSucursalContext();
   const supplierId = String(formData.get("supplierId") ?? "");
   const docs = leeClaves(String(formData.get("docs") ?? ""));
@@ -210,7 +222,6 @@ export async function settleFolios(formData: FormData) {
 
   const saldos = await saldosDeDocumentos(user.sucursalId, supplierId, docs);
   const paidDate = new Date(`${paidDateRaw}T00:00:00.000Z`);
-  await exigirPeriodoAbierto(user.sucursalId, paidDate, "El pago");
   const toCreate = saldos.filter((t) => t.remaining.gt(0));
   if (toCreate.length > 0) {
     await prisma.$transaction(async (tx) => {
@@ -244,10 +255,15 @@ export async function settleFolios(formData: FormData) {
   revalidatePath(`/payments/${supplierId}`);
   revalidatePath("/payments");
   revalidatePath("/accounts");
+  return {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo registrar el pago." };
+  }
 }
 
 /** Deshace todos los abonos de uno o varios documentos (equivale a desmarcar "Pagado"). */
-export async function resetFolios(formData: FormData) {
+export async function resetFolios(formData: FormData): Promise<{ error?: string }> {
+  try {
   const user = await requireSucursalContext();
   const supplierId = String(formData.get("supplierId") ?? "");
   const docs = leeClaves(String(formData.get("docs") ?? ""));
@@ -266,15 +282,9 @@ export async function resetFolios(formData: FormData) {
         ...(expenseIds.length > 0 ? [{ expenseId: { in: expenseIds } }] : []),
       ],
     },
-    select: { id: true, paidDate: true },
+    select: { id: true },
   });
-  if (pagos.length === 0) return;
-
-  await exigirPeriodoAbierto(
-    user.sucursalId,
-    pagos.map((p) => p.paidDate),
-    "Ese pago",
-  );
+  if (pagos.length === 0) return {};
 
   await prisma.$transaction(async (tx) => {
     // Primero los egresos: si alguno ya esta conciliado, esto revienta y no se borra el pago.
@@ -285,20 +295,19 @@ export async function resetFolios(formData: FormData) {
   revalidatePath(`/payments/${supplierId}`);
   revalidatePath("/payments");
   revalidatePath("/accounts");
+  return {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo quitar el pago." };
+  }
 }
 
 /** Elimina un abono antiguo que no esta aplicado a nada (ya no se pueden crear nuevos asi). */
-export async function deleteAdvancePayment(formData: FormData) {
+export async function deleteAdvancePayment(formData: FormData): Promise<{ error?: string }> {
+  try {
   const user = await requireSucursalContext();
   const id = String(formData.get("id") ?? "");
   const supplierId = String(formData.get("supplierId") ?? "");
   if (!id || !supplierId) throw new Error("Datos invalidos.");
-
-  const abono = await prisma.supplierPayment.findFirst({
-    where: { id, sucursalId: user.sucursalId, supplierId },
-    select: { paidDate: true },
-  });
-  if (abono) await exigirPeriodoAbierto(user.sucursalId, abono.paidDate, "Ese abono");
 
   await prisma.$transaction(async (tx) => {
     await quitarEgresosDePagos(tx, { user, supplierPaymentIds: [id] });
@@ -310,4 +319,8 @@ export async function deleteAdvancePayment(formData: FormData) {
   revalidatePath(`/payments/${supplierId}`);
   revalidatePath("/payments");
   revalidatePath("/accounts");
+  return {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo eliminar el abono." };
+  }
 }
