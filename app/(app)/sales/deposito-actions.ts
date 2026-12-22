@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
+import { exigirPeriodoAbierto } from "@/lib/cierres";
 import { requireCuentas } from "@/lib/cuentas/acceso";
 import { anotarEnCuenta } from "@/lib/cuentas/bitacora";
 import { cuentasVisibles, etiquetaDeCuenta } from "@/lib/cuentas/cuentas";
@@ -53,6 +54,7 @@ export async function depositarVentaDelDia(
 
     const dateKey = String(formData.get("dateKey") ?? "").trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return { error: "Fecha invalida." };
+    await exigirPeriodoAbierto(user.sucursalId, dateKey, "El deposito de la venta");
 
     // Lo que llega de la pantalla es lo que se COBRO en cada cuenta, en bruto. Lo que entra de
     // verdad -y por lo tanto el movimiento- sale de restarle la comision de esa terminal, que
@@ -240,6 +242,7 @@ export async function borrarDeposito(formData: FormData): Promise<void> {
   const user = await requireCuentas();
   const dateKey = String(formData.get("dateKey") ?? "").trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new Error("Fecha invalida.");
+  await exigirPeriodoAbierto(user.sucursalId, dateKey, "Ese deposito");
 
   const fecha = fechaDeDia(dateKey);
   const deposito = await prisma.saleDeposit.findUnique({

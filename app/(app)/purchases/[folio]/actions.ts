@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import { applyYieldFactor, computeUnitCost, UNITS, UNIT_LABELS, type UnitValue } from "@/lib/units";
 import { recalcProductCurrentCost } from "@/lib/costing";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
@@ -88,6 +89,10 @@ export async function updatePurchase(
   try {
     const purchaseDateRaw = String(formData.get("purchaseDate") ?? "");
     if (!purchaseDateRaw) throw new Error("Indica la fecha de compra.");
+
+    // Las DOS fechas: sacar una compra de un periodo cerrado lo cambia igual que meterla.
+    await exigirPeriodoAbierto(user.sucursalId, purchase.purchaseDate, "La compra");
+    await exigirPeriodoAbierto(user.sucursalId, purchaseDateRaw, "La fecha nueva de la compra");
 
     const supplierIdRaw = String(formData.get("supplierId") ?? "").trim();
     const supplierId = supplierIdRaw || null;
@@ -211,6 +216,13 @@ export async function addPurchaseItem(
   });
   if (!existing) return { error: "Compra no encontrada." };
 
+  const cerrado = await revisarPeriodoAbierto(
+    user.sucursalId,
+    existing.purchaseDate,
+    "Esta compra",
+  );
+  if (cerrado) return { error: cerrado };
+
   try {
     const productId = String(formData.get("productId") ?? "").trim();
     const product = await prisma.product.findFirst({
@@ -291,6 +303,13 @@ export async function deletePurchase(
   });
   if (!purchase) throw new Error("Compra no encontrada.");
 
+  const cerrado = await revisarPeriodoAbierto(
+    user.sucursalId,
+    purchase.purchaseDate,
+    "Esta compra",
+  );
+  if (cerrado) return { error: cerrado };
+
   const blocked = await findBlockingPayment(user.sucursalId, purchase.supplierId, purchase.folio);
   if (blocked) return blocked;
 
@@ -337,8 +356,16 @@ async function removePurchaseGroup(
   const purchases = await prisma.purchase.findMany({ where: { sucursalId, folio } });
   if (purchases.length === 0) throw new Error("Compra no encontrada.");
 
-  // Todos los renglones de un mismo folio comparten proveedor, asi que basta revisar uno.
   const supplierId = purchases[0].supplierId;
+
+  const cerrado = await revisarPeriodoAbierto(
+    sucursalId,
+    purchases.map((p) => p.purchaseDate),
+    "Esta compra",
+  );
+  if (cerrado) return { blocked: { error: cerrado }, supplierId };
+
+  // Todos los renglones de un mismo folio comparten proveedor, asi que basta revisar uno.
   const blocked = await findBlockingPayment(sucursalId, supplierId, folio);
   if (blocked) return { blocked, supplierId };
 
@@ -421,6 +448,13 @@ export async function updatePurchaseHeader(
   try {
     const purchaseDateRaw = String(formData.get("purchaseDate") ?? "");
     if (!purchaseDateRaw) throw new Error("Indica la fecha de compra.");
+
+    await exigirPeriodoAbierto(
+      user.sucursalId,
+      purchases.map((p) => p.purchaseDate),
+      "Esta compra",
+    );
+    await exigirPeriodoAbierto(user.sucursalId, purchaseDateRaw, "La fecha nueva de la compra");
 
     const supplierIdRaw = String(formData.get("supplierId") ?? "").trim();
     const supplierId = supplierIdRaw || null;

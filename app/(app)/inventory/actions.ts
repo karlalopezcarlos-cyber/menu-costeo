@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { exigirPeriodoAbierto } from "@/lib/cierres";
 
 export async function createInventoryCount(formData: FormData) {
   const user = await requireSucursalContext();
@@ -13,6 +14,8 @@ export async function createInventoryCount(formData: FormData) {
 
   const date = new Date(`${dateRaw}T00:00:00Z`);
   if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
+
+  await exigirPeriodoAbierto(user.sucursalId, date, "Este conteo");
 
   const existing = await prisma.inventoryCount.findFirst({
     where: { sucursalId: user.sucursalId, date },
@@ -39,6 +42,10 @@ export async function deleteInventoryCount(id: string): Promise<void> {
 
   const count = await prisma.inventoryCount.findFirst({ where: { id, sucursalId: user.sucursalId } });
   if (!count) throw new Error("Conteo no encontrado.");
+
+  // Un conteo es el ancla del periodo: borrar el que lo cerro moveria el costo de ventas de
+  // todo lo que viene despues, incluido lo que ya se cerro.
+  await exigirPeriodoAbierto(user.sucursalId, count.date, "Ese conteo");
 
   // Las filas de InventoryCountItem, InventoryCountItemChange (bitacora) y AuditComment quedan
   // borradas en cascada por el schema -- no hace falta borrarlas a mano.

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { exigirPeriodoAbierto } from "@/lib/cierres";
 import { formatMoney } from "@/lib/format";
 import { cuentaParaPagar, quitarEgresosDePagos, registrarEgresoDePago } from "@/lib/cuentas/egresos";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
@@ -158,6 +159,7 @@ export async function addFolioPayment(
     }
 
     const paidDate = new Date(`${paidDateRaw}T00:00:00.000Z`);
+  await exigirPeriodoAbierto(user.sucursalId, paidDate, "El pago");
     await prisma.$transaction(async (tx) => {
       const pago = await tx.supplierPayment.create({
         data: {
@@ -208,6 +210,7 @@ export async function settleFolios(formData: FormData) {
 
   const saldos = await saldosDeDocumentos(user.sucursalId, supplierId, docs);
   const paidDate = new Date(`${paidDateRaw}T00:00:00.000Z`);
+  await exigirPeriodoAbierto(user.sucursalId, paidDate, "El pago");
   const toCreate = saldos.filter((t) => t.remaining.gt(0));
   if (toCreate.length > 0) {
     await prisma.$transaction(async (tx) => {
@@ -263,9 +266,15 @@ export async function resetFolios(formData: FormData) {
         ...(expenseIds.length > 0 ? [{ expenseId: { in: expenseIds } }] : []),
       ],
     },
-    select: { id: true },
+    select: { id: true, paidDate: true },
   });
   if (pagos.length === 0) return;
+
+  await exigirPeriodoAbierto(
+    user.sucursalId,
+    pagos.map((p) => p.paidDate),
+    "Ese pago",
+  );
 
   await prisma.$transaction(async (tx) => {
     // Primero los egresos: si alguno ya esta conciliado, esto revienta y no se borra el pago.
@@ -284,6 +293,12 @@ export async function deleteAdvancePayment(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   const supplierId = String(formData.get("supplierId") ?? "");
   if (!id || !supplierId) throw new Error("Datos invalidos.");
+
+  const abono = await prisma.supplierPayment.findFirst({
+    where: { id, sucursalId: user.sucursalId, supplierId },
+    select: { paidDate: true },
+  });
+  if (abono) await exigirPeriodoAbierto(user.sucursalId, abono.paidDate, "Ese abono");
 
   await prisma.$transaction(async (tx) => {
     await quitarEgresosDePagos(tx, { user, supplierPaymentIds: [id] });

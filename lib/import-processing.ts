@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { exigirDiaSinDeposito, exigirDiasSinDeposito } from "@/lib/cuentas/deposito";
+import { exigirPeriodoAbierto } from "@/lib/cierres";
 import { normalize } from "@/lib/normalize";
 
 export function parseNumericLoose(raw: string): Decimal | null {
@@ -99,6 +100,8 @@ export async function processBatchRows(
         .map((fila) => parseDateLoose(fila[dateIdx] ?? ""))
         .filter((f): f is Date => f !== null);
   await exigirDiasSinDeposito(prisma, { organizationId, sucursalId, fechas: fechasDelArchivo });
+  // Un archivo de ventas trae muchos dias: si uno solo cae en lo cerrado, no entra ninguno.
+  await exigirPeriodoAbierto(sucursalId, fechasDelArchivo, "El archivo de ventas");
 
   let rowsMatched = 0;
   let rowsPending = 0;
@@ -209,6 +212,7 @@ export async function recomputeDailySale(
   // Homologar un platillo tarde vuelve a calcular la venta de ese dia; si el dia ya se
   // deposito, ese recalculo cambiaria una venta que el dinero ya explico.
   await exigirDiaSinDeposito(prisma, { organizationId, sucursalId, date });
+  await exigirPeriodoAbierto(sucursalId, date, "Esa venta");
 
   const filas = await prisma.importRow.findMany({
     where: {

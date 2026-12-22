@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { recomputeDailySale } from "@/lib/import-processing";
 import { exigirDiasSinDeposito } from "@/lib/cuentas/deposito";
+import { candadoDeSucursal, caeEnPeriodoCerrado, exigirPeriodoAbierto } from "@/lib/cierres";
 
 /**
  * Una vinculacion de venta amarra el nombre que escupe el punto de venta ("AFFOGATO ESP.") con
@@ -57,6 +58,15 @@ export async function updateAliasRecipe(aliasId: string, recipeId: string, mover
       select: { date: true },
       distinct: ["date"],
     });
+
+    // Mover un nombre a otro platillo rearma las ventas de TODOS los dias en que aparecio. Si
+    // alguno cae en un periodo cerrado se rechaza completo: a medias dejaria el nombre apuntando
+    // al platillo nuevo y las ventas viejas en el anterior, que es peor que no haberlo movido.
+    await exigirPeriodoAbierto(
+      user.sucursalId,
+      fechas.map((f) => f.date).filter((d): d is Date => d !== null),
+      "Una de las ventas de ese nombre",
+    );
 
     await prisma.importRow.updateMany({
       where: {
@@ -122,6 +132,8 @@ export async function deleteAlias(aliasId: string) {
 export async function recomputeAllImportedSales(): Promise<{
   revisados: number;
   corregidos: number;
+  /// Dias que quedaron fuera por caer en un periodo ya cerrado.
+  omitidos: number;
 }> {
   const user = await requireSucursalContext();
 
@@ -193,7 +205,7 @@ export async function recomputeAllImportedSales(): Promise<{
     existentes.map((v) => [`${v.recipeId}|${v.date.toISOString()}`, v]),
   );
 
-  const porCrear: {
+  let porCrear: {
     organizationId: string;
     sucursalId: string;
     recipeId: string;
@@ -203,7 +215,14 @@ export async function recomputeAllImportedSales(): Promise<{
     source: string;
     importBatchId: string;
   }[] = [];
-  const porActualizar: { id: string; quantitySold: string; unitPrice: string; importBatchId: string }[] = [];
+  // La fecha va aqui aunque no se escriba: es lo que permite saltarse los dias ya cerrados.
+  let porActualizar: {
+    id: string;
+    fecha: Date;
+    quantitySold: string;
+    unitPrice: string;
+    importBatchId: string;
+  }[] = [];
 
   for (const [clave, acumulado] of porPlatilloYDia) {
     const cantidad = acumulado.cantidad;
@@ -232,17 +251,34 @@ export async function recomputeAllImportedSales(): Promise<{
 
     porActualizar.push({
       id: existente.id,
+      fecha: acumulado.date,
       quantitySold: cantidad.toString(),
       unitPrice: precio.toString(),
       importBatchId: acumulado.batchId,
     });
   }
 
+  // Los dias ya cerrados se SALTAN, no tumban el rearmado. Esto es una herramienta de
+  // reparacion que barre todo el historial: si bastara un octubre cerrado para rechazarla
+  // completa, dejaria de poder usarse para siempre, que es justo lo contrario de para lo que
+  // esta. Se cuentan aparte y se dicen al final.
+  const candado = await candadoDeSucursal(user.sucursalId);
+  const diasOmitidos = new Set<string>();
+  if (candado) {
+    for (const dia of [...porCrear.map((v) => ({ date: v.date })), ...porActualizar.map((v) => ({ date: v.fecha }))].filter((v) =>
+      caeEnPeriodoCerrado(v.date, candado),
+    )) {
+      diasOmitidos.add(dia.date.toISOString().slice(0, 10));
+    }
+    porCrear = porCrear.filter((v) => !caeEnPeriodoCerrado(v.date, candado));
+    porActualizar = porActualizar.filter((v) => !caeEnPeriodoCerrado(v.fecha, candado));
+  }
+
   // Igual que en la carga: todos los dias que esto va a mover se revisan antes de mover uno.
   await exigirDiasSinDeposito(prisma, {
     organizationId: user.organizationId,
     sucursalId: user.sucursalId,
-    fechas: [...porCrear.map((v) => v.date), ...[...porPlatilloYDia.values()].map((a) => a.date)],
+    fechas: [...porCrear.map((v) => v.date), ...porActualizar.map((v) => v.fecha)],
   });
 
   if (porCrear.length > 0) {
@@ -269,5 +305,9 @@ export async function recomputeAllImportedSales(): Promise<{
   revalidatePath("/sales");
   revalidatePath("/sales/aliases");
 
-  return { revisados: porPlatilloYDia.size, corregidos: porCrear.length + porActualizar.length };
+  return {
+    revisados: porPlatilloYDia.size,
+    corregidos: porCrear.length + porActualizar.length,
+    omitidos: diasOmitidos.size,
+  };
 }

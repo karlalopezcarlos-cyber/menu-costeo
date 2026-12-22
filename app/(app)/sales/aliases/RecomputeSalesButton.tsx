@@ -31,10 +31,16 @@ export default function RecomputeSalesButton() {
           startTransition(async () => {
             try {
               const r = await recomputeAllImportedSales();
+              const cerrados =
+                r.omitidos === 0
+                  ? ""
+                  : ` ${r.omitidos} ${r.omitidos === 1 ? "dia quedo" : "dias quedaron"} fuera por` +
+                    " estar en un periodo cerrado.";
               setResultado(
-                r.corregidos === 0
+                (r.corregidos === 0
                   ? `Revise ${r.revisados} dias de venta y no habia nada que corregir.`
-                  : `Listo: ${r.corregidos} de ${r.revisados} dias de venta quedaron corregidos.`,
+                  : `Listo: ${r.corregidos} de ${r.revisados} dias de venta quedaron corregidos.`) +
+                  cerrados,
               );
               router.refresh();
             } catch (e) {

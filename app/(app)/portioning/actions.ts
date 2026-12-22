@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { exigirPeriodoAbierto } from "@/lib/cierres";
 import {
   computeTransformation,
   resolveRefQtyPerUnit,
@@ -45,6 +46,7 @@ export async function createTransformation(
 
     if (!sourceProductId) return { error: "Elige el producto que entro." };
     if (!dateRaw) return { error: "Captura la fecha." };
+    await exigirPeriodoAbierto(user.sucursalId, dateRaw, "La transformacion");
 
     const initialQty = new Decimal(String(formData.get("initialQty") ?? "0") || "0");
     if (initialQty.lte(0)) return { error: "Lo que entro debe ser mayor a cero." };
@@ -233,6 +235,8 @@ export async function deleteTransformation(entryId: string) {
     include: { outputs: { select: { productId: true } } },
   });
   if (!entry) throw new Error("Transformacion no encontrada.");
+
+  await exigirPeriodoAbierto(user.sucursalId, entry.date, "Esa transformacion");
 
   const afectados = [
     ...entry.outputs.map((o) => o.productId).filter((id): id is string => Boolean(id)),

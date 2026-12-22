@@ -15,6 +15,7 @@ import {
   type UnitValue,
 } from "@/lib/units";
 import { recalcProductCurrentCost, recalcProductCostsForYield } from "@/lib/costing";
+import { candadoDeSucursal, caeEnPeriodoCerrado } from "@/lib/cierres";
 import { Prisma } from "@/generated/prisma/client";
 
 function parseUnit(value: FormDataEntryValue | null): UnitValue {
@@ -268,6 +269,31 @@ export async function updateProduct(
       if (incompatiblePurchase) {
         throw new Error(
           `No se puede cambiar la unidad base a ${UNIT_LABELS[baseUnit]}: hay compras registradas en ${UNIT_LABELS[incompatiblePurchase.presentationUnit as UnitValue]}, que no se puede convertir a ese tipo de unidad. Archiva el producto y crea uno nuevo si necesitas cambiar de masa a volumen (o viceversa).`,
+        );
+      }
+
+      // Aqui el cierre se respeta RECHAZANDO, no saltandose las compras cerradas. Cambiar la
+      // unidad base no es un ajuste fino como el rendimiento: es una conversion. Dejar una
+      // compra vieja expresada en la unidad anterior no la deja desactualizada, la deja mal
+      // --de kilos a gramos el costo se va por mil-- y un periodo cerrado con cifras mal es
+      // peor que uno que cambio. Si de verdad hay que cambiar la unidad, se reabre el periodo.
+      const cerradas = await Promise.all(
+        [...new Set(purchases.map((p) => p.sucursalId))].map(async (sucursalId) => ({
+          sucursalId,
+          candado: await candadoDeSucursal(sucursalId),
+        })),
+      );
+      const candadoPorSucursal = new Map(
+        cerradas.filter((c) => c.candado).map((c) => [c.sucursalId, c.candado!]),
+      );
+      const enCerrado = purchases.find((p) =>
+        caeEnPeriodoCerrado(p.purchaseDate, candadoPorSucursal.get(p.sucursalId) ?? null),
+      );
+      if (enCerrado) {
+        throw new Error(
+          "No se puede cambiar la unidad base: hay compras de este producto dentro de un " +
+            "periodo ya cerrado, y cambiar la unidad les cambiaria el costo. Reabre el periodo " +
+            "si de verdad hace falta.",
         );
       }
 

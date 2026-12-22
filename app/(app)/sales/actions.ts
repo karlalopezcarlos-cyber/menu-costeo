@@ -6,6 +6,7 @@ import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { exigirDiaSinDeposito } from "@/lib/cuentas/deposito";
+import { exigirPeriodoAbierto } from "@/lib/cierres";
 import { createPaymentPreference } from "@/lib/mercadopago";
 
 type CambioDeVenta = {
@@ -78,6 +79,7 @@ export async function upsertDailySale(
     if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
 
     await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date });
+    await exigirPeriodoAbierto(user.sucursalId, date, "La venta", prisma);
 
     // Lo que habia antes se lee primero: es lo unico que permite contar la correccion en la
     // bitacora ("pasaron 10 a 12"), no solo el valor final.
@@ -173,7 +175,9 @@ export async function updateDailySale(
     // Los dos dias: el que tenia la venta y al que se la quieren llevar. Mover una venta
     // fuera de un dia depositado lo descuadraria igual que editarla ahi mismo.
     await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date: sale.date });
+    await exigirPeriodoAbierto(user.sucursalId, sale.date, "Esa venta", prisma);
     await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date });
+    await exigirPeriodoAbierto(user.sucursalId, date, "La venta", prisma);
 
     // Si cambiaron la fecha o el platillo, nos aseguramos de no chocar con otra venta ya
     // existente para esa combinacion (en vez de sobreescribirla en silencio).
@@ -239,6 +243,7 @@ export async function deleteDailySale(saleId: string): Promise<void> {
   if (!sale) throw new Error("Venta no encontrada.");
 
   await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date: sale.date });
+  await exigirPeriodoAbierto(user.sucursalId, sale.date, "Esa venta", prisma);
 
   await prisma.dailySale.delete({ where: { id: sale.id } });
 
@@ -313,6 +318,7 @@ export async function createSaleTicket(
     // Un ticket suma al agregado del dia, asi que cerrar uno en un dia ya depositado movería
     // una venta que el dinero ya explico.
     await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date: saleDate });
+    await exigirPeriodoAbierto(user.sucursalId, saleDate, "Esa venta", prisma);
 
     const items = rows.map((row, index) => {
       const recipe = recipeById.get(row.recipeId);
@@ -429,6 +435,7 @@ export async function deleteSaleTicket(ticketId: string): Promise<void> {
     // Quitar el ticket baja el agregado de ese dia, asi que vale el mismo candado: un dia ya
     // depositado no se mueve ni para arriba ni para abajo.
     await exigirDiaSinDeposito(tx, { organizationId: user.organizationId, sucursalId: user.sucursalId, date: ticket.date });
+    await exigirPeriodoAbierto(user.sucursalId, ticket.date, "Esa venta", tx);
 
     // Al eliminar el ticket, revertimos su aportacion al agregado diario (DailySale) de cada
     // platillo: restamos la cantidad y recalculamos el precio promedio del resto, o borramos la
@@ -529,6 +536,7 @@ export async function deleteSalesForDay(dateKey: string): Promise<{ borradas: nu
   if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
 
   await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date });
+  await exigirPeriodoAbierto(user.sucursalId, date, "La venta", prisma);
 
   const ventas = await prisma.dailySale.findMany({
     where: { sucursalId: user.sucursalId, date },
@@ -584,6 +592,7 @@ export async function restoreDeletedDay(dateKey: string): Promise<{ restauradas:
   if (Number.isNaN(date.getTime())) throw new Error("Fecha invalida.");
 
   await exigirDiaSinDeposito(prisma, { organizationId: user.organizationId, sucursalId: user.sucursalId, date });
+  await exigirPeriodoAbierto(user.sucursalId, date, "La venta", prisma);
 
   const borradas = await prisma.dailySaleChange.findMany({
     where: { sucursalId: user.sucursalId, date, action: "delete" },

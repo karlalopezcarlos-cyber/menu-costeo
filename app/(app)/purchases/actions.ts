@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { exigirPeriodoAbierto } from "@/lib/cierres";
 import { applyYieldFactor, computeUnitCost, convertQty, UNITS, UNIT_LABELS, type UnitValue } from "@/lib/units";
 import { recalcProductCurrentCost } from "@/lib/costing";
 import { formatOrderFolio } from "@/lib/orders/folio";
@@ -81,6 +82,7 @@ export async function createPurchase(
     );
 
     if (!purchaseDateRaw) throw new Error("Indica la fecha de compra.");
+    await exigirPeriodoAbierto(user.sucursalId, purchaseDateRaw, "La compra");
 
     let rows: PurchaseRowInput[];
     try {

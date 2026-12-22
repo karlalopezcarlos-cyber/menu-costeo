@@ -3,6 +3,8 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requirePanelContext } from "@/lib/tenant";
 import { hasPermission } from "@/lib/permissions";
+import { candadoDeSucursal, diaLegible } from "@/lib/cierres";
+import CierreDePeriodo from "./CierreDePeriodo";
 import {
   computeIncomeStatement,
   buildIncomeStatementRows,
@@ -12,7 +14,7 @@ import {
   type IvaView,
   type IncomeStatementRowView,
 } from "@/lib/income-statement";
-import { formatMoney } from "@/lib/format";
+import { formatDateTime, formatMoney } from "@/lib/format";
 import IncomeStatementChat from "./IncomeStatementChat";
 import PuntoEquilibrioPanel from "./PuntoEquilibrio";
 
@@ -213,6 +215,33 @@ export default async function DashboardPage({
   // Esconder los botones no protege nada por si solo -la ruta es la que decide-, pero ofrecer
   // una descarga que va a devolver 403 es peor que no ofrecerla.
   const puedeDescargar = hasPermission(user.role, user.permissions, "EXPORT_INCOME_STATEMENT");
+  const puedeCerrar = hasPermission(user.role, user.permissions, "CLOSE_PERIOD");
+
+  // El candado se lee siempre, tenga o no permiso de cerrar: saber hasta donde estan congeladas
+  // las cifras le sirve a cualquiera que este leyendo el reporte.
+  const candado = await candadoDeSucursal(user.sucursalId);
+  const ultimoCierre = candado
+    ? await prisma.cierreDePeriodo.findFirst({
+        where: { sucursalId: user.sucursalId, reabiertoEn: null, hasta: candado },
+        orderBy: { createdAt: "desc" },
+        select: { createdAt: true, comentario: true, cerradoPor: { select: { name: true, email: true } } },
+      })
+    : null;
+  const quienCerro = ultimoCierre?.cerradoPor?.name ?? ultimoCierre?.cerradoPor?.email ?? null;
+  const cerradoPor = ultimoCierre
+    ? [
+        quienCerro ? `Lo cerro ${quienCerro}` : "Cerrado",
+        `el ${formatDateTime(ultimoCierre.createdAt)}`,
+        ultimoCierre.comentario ? `— ${ultimoCierre.comentario}` : "",
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : null;
+  // Se propone cerrar hasta el conteo que cierra el periodo que se esta mirando: es el corte
+  // que acaba de leerse. En un periodo en curso no hay conteo final, asi que no se propone nada.
+  const cierreSugerido = (orderedFinalId ? counts.find((c) => c.id === orderedFinalId)?.date : null)
+    ?.toISOString()
+    .slice(0, 10) ?? "";
 
   const costoPct = ventaTotal !== 0 ? (result.costoNetoDeVentas.consolidado / ventaTotal) * 100 : null;
   const potencialPct = ventaTotal !== 0 ? (result.costoPotencial.consolidado / ventaTotal) * 100 : null;
@@ -265,6 +294,15 @@ export default async function DashboardPage({
           </div>
         )}
       </div>
+
+      {(puedeCerrar || candado) && (
+        <CierreDePeriodo
+          puedeCerrar={puedeCerrar}
+          candadoLabel={candado ? diaLegible(candado) : null}
+          cerradoPor={cerradoPor}
+          sugerencia={cierreSugerido}
+        />
+      )}
 
       {result.periodoEnCurso ? (
         <>

@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { exigirPeriodoAbierto } from "@/lib/cierres";
 import { getSucursalProductCosts, loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
 import { convertQty, removeYieldFactor, UNIT_META, UNITS, type UnitValue } from "@/lib/units";
 
@@ -43,6 +44,7 @@ export async function createWasteEntries(
     const rowsRaw = String(formData.get("rows") ?? "[]");
 
     if (!wasteDateRaw) throw new Error("Indica la fecha de la merma.");
+    await exigirPeriodoAbierto(user.sucursalId, wasteDateRaw, "El registro");
 
     let rows: WasteRowInput[];
     try {
@@ -167,6 +169,8 @@ export async function deleteWasteEntry(id: string): Promise<void> {
 
   const entry = await prisma.wasteEntry.findFirst({ where: { id, sucursalId: user.sucursalId } });
   if (!entry) throw new Error("Merma no encontrada.");
+
+  await exigirPeriodoAbierto(user.sucursalId, entry.date, "Ese registro");
 
   await prisma.wasteEntry.delete({ where: { id: entry.id } });
 

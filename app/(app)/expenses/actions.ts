@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { exigirPeriodoAbierto } from "@/lib/cierres";
 import { puedeVerCuentas } from "@/lib/cuentas/acceso";
 import { anotarEnCuenta } from "@/lib/cuentas/bitacora";
 import { cuentasVisibles, etiquetaDeCuenta } from "@/lib/cuentas/cuentas";
@@ -61,6 +62,7 @@ export async function createExpense(
     const comment = String(formData.get("comment") ?? "").trim() || null;
 
     if (!dateRaw) return { error: "Captura la fecha del gasto." };
+    await exigirPeriodoAbierto(user.sucursalId, dateRaw, "El gasto");
 
     let renglones: RenglonDeGasto[];
     try {

@@ -61,6 +61,10 @@ enum UserPermission {
   /// Bajar el Estado de Resultados como archivo (Excel o PDF). Verlo en pantalla depende del
   /// panel DASHBOARD; esto es poder sacarlo del sistema.
   EXPORT_INCOME_STATEMENT
+  /// Cerrar un periodo de su sucursal, y volver a abrirlo. Un periodo cerrado ya no acepta
+  /// capturas con fecha dentro de el, asi que esto decide quien puede congelar --y descongelar--
+  /// las cifras con las que se lee el negocio.
+  CLOSE_PERIOD
 }
 
 /// Agrupador usado en el Estado de Resultados para desglosar ventas/costos en 3 columnas.
@@ -203,6 +207,7 @@ model Organization {
   bitacoraDeCuentas         AccountActivity[]
   depositosDeVenta          SaleDeposit[]
   listasDePedido            SupplierOrderLine[]
+  cierresDePeriodo          CierreDePeriodo[]
 
   @@map("organizations")
 }
@@ -462,6 +467,7 @@ model Sucursal {
   depositosDeVenta          SaleDeposit[]
   listasDePedido            SupplierOrderLine[]
   almacenes                 WarehouseSucursal[]
+  cierresDePeriodo          CierreDePeriodo[]
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -528,6 +534,8 @@ model User {
   bitacoraDeCuentas         AccountActivity[]          @relation("AccountActivityCreatedBy")
   depositosDeVenta          SaleDeposit[]              @relation("SaleDepositCreatedBy")
   otrosIngresos             OtroIngreso[]              @relation("OtroIngresoCreatedBy")
+  cierresQueCerro           CierreDePeriodo[]          @relation("CierreCerradoPor")
+  cierresQueReabrio         CierreDePeriodo[]          @relation("CierreReabiertoPor")
 
   @@index([organizationId])
   @@map("users")
@@ -2458,4 +2466,45 @@ model SupplierOrderLine {
   @@index([sucursalId, supplierId])
   @@index([productId])
   @@map("supplier_order_lines")
+}
+
+/// Un cierre de periodo: hasta que dia se congelan las cifras de una sucursal.
+///
+/// El candado es por sucursal y no por negocio. El Estado de Resultados es de una sucursal y
+/// corre de conteo a conteo, no por mes de calendario, asi que LA MAR puede cerrar diciembre
+/// cuando termina su conteo aunque TERRANOVA siga capturando.
+///
+/// Es una bitacora y no un campo en Sucursal, por dos razones. La primera es que un cierre se
+/// puede reabrir, y quien reabrio octubre --y por que-- es justo lo que se necesita saber
+/// despues; con un campo que se sobrescribe eso no existe. La segunda es que asi el candado
+/// vigente no se puede perder por accidente: reabrir no borra el renglon, lo marca.
+///
+/// El candado vigente de una sucursal es la fecha MAS ALTA entre sus cierres no reabiertos. Si
+/// se reabre el cierre al 30 de noviembre y seguia vivo el del 31 de octubre, el candado cae a
+/// octubre en vez de desaparecer: reabrir un mes no abre todo el historial.
+model CierreDePeriodo {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  sucursalId     String
+  sucursal       Sucursal     @relation(fields: [sucursalId], references: [id])
+  /// El ULTIMO dia que queda cerrado. Una captura con esta fecha se rechaza; la del dia
+  /// siguiente pasa. Se guarda a medianoche UTC, igual que el resto de las fechas de la app.
+  hasta          DateTime     @db.Date
+  /// Por que se cerro, cuando quien lo cerro quiso dejarlo escrito.
+  comentario     String?
+  cerradoPorId   String?
+  cerradoPor     User?        @relation("CierreCerradoPor", fields: [cerradoPorId], references: [id])
+  createdAt      DateTime     @default(now())
+  /// Cuando se reabrio. Nulo mientras el cierre siga vigente.
+  reabiertoEn    DateTime?
+  reabiertoPorId String?
+  reabiertoPor   User?        @relation("CierreReabiertoPor", fields: [reabiertoPorId], references: [id])
+  /// Por que se reabrio. Obligatorio al reabrir: un periodo cerrado se descongela con una razon
+  /// escrita o no se descongela.
+  motivo         String?
+
+  @@index([sucursalId, reabiertoEn])
+  @@index([organizationId])
+  @@map("cierres_de_periodo")
 }

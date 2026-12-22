@@ -9,6 +9,7 @@ import {
   PANEL_DEFS,
   PERMISSION_DEFS,
   administraUsuarios,
+  hasPermission,
   veTodasLasSucursales,
 } from "@/lib/permissions";
 import { normalizarUsuario } from "@/lib/usuario-de-acceso";
@@ -118,6 +119,27 @@ function parsePermissions(formData: FormData): UserPermission[] {
     .getAll("permissions")
     .map((v) => String(v))
     .filter((v): v is UserPermission => valid.has(v as UserPermission));
+}
+
+/**
+ * Nadie reparte un permiso que el mismo no tiene.
+ *
+ * Sin esto, un encargado --que administra a su gente pero NO hereda los permisos marcados
+ * `soloExplicito`-- podria darle "cerrar periodos" a un STAFF suyo y cerrar por interposita
+ * persona. El encargado puede seguir administrando usuarios; lo que no puede es repartir
+ * una llave que a el no le dieron.
+ */
+function exigirQuePuedaOtorgar(
+  quienAdministra: { role: string; permissions: UserPermission[] },
+  pedidos: UserPermission[],
+): void {
+  for (const permiso of pedidos) {
+    if (hasPermission(quienAdministra.role, quienAdministra.permissions, permiso)) continue;
+    const def = PERMISSION_DEFS.find((p) => p.key === permiso);
+    throw new Error(
+      `No puedes otorgar "${def?.label ?? permiso}" porque tu no lo tienes. Pideselo al dueno.`,
+    );
+  }
 }
 
 function parseAllowedPanels(formData: FormData): Panel[] {
@@ -284,6 +306,7 @@ export async function createUser(
     const role = resolverRol(user, formData);
     const allowedPanels = parseAllowedPanels(formData);
     const permissions = parsePermissions(formData);
+    exigirQuePuedaOtorgar(user, permissions);
     const sucursalIds = resolveSucursalIds(user.puedeRepartir, formData);
 
     if (!email) throw new Error("El correo es obligatorio.");
@@ -349,6 +372,7 @@ export async function updateUser(
     const role = resolverRol(user, formData);
     const allowedPanels = parseAllowedPanels(formData);
     const permissions = parsePermissions(formData);
+    exigirQuePuedaOtorgar(user, permissions);
     const sucursalIds = resolveSucursalIds(user.puedeRepartir, formData);
 
     if (!email) throw new Error("El correo es obligatorio.");

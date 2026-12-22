@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { exigirPeriodoAbierto } from "@/lib/cierres";
 import { loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
 
 type ProductionRowInput = {
@@ -24,6 +25,7 @@ export async function createProductionEntries(
     const rowsRaw = String(formData.get("rows") ?? "[]");
 
     if (!productionDateRaw) throw new Error("Indica la fecha de la produccion.");
+    await exigirPeriodoAbierto(user.sucursalId, productionDateRaw, "La produccion");
 
     let rows: ProductionRowInput[];
     try {
@@ -103,6 +105,8 @@ export async function deleteProductionEntry(id: string): Promise<void> {
 
   const entry = await prisma.productionEntry.findFirst({ where: { id, sucursalId: user.sucursalId } });
   if (!entry) throw new Error("Produccion no encontrada.");
+
+  await exigirPeriodoAbierto(user.sucursalId, entry.date, "Esa produccion");
 
   await prisma.productionEntry.delete({ where: { id: entry.id } });
 

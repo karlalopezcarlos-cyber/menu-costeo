@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { revisarPeriodoAbierto } from "@/lib/cierres";
 import { anotarEnCuenta } from "@/lib/cuentas/bitacora";
 import { etiquetaDeCuenta } from "@/lib/cuentas/cuentas";
 import { formatMoney } from "@/lib/format";
@@ -37,7 +38,7 @@ export async function quitarGastosDeUnPapel(
 
   const gastos = await tx.expense.findMany({
     where: { id: { in: ids }, sucursalId: ctx.sucursalId },
-    select: { id: true, concept: true },
+    select: { id: true, concept: true, date: true },
   });
   if (gastos.length !== ids.length) {
     return {
@@ -46,6 +47,16 @@ export async function quitarGastosDeUnPapel(
         : "Alguno de esos gastos ya no existe o no es de esta sucursal. Recarga la pantalla.",
     };
   }
+
+  // Por aqui pasan los dos botones de borrar --el del renglon y el de la factura completa--, asi
+  // que el candado del periodo se revisa una sola vez y cubre a los dos.
+  const cerrado = await revisarPeriodoAbierto(
+    ctx.sucursalId,
+    gastos.map((g) => g.date),
+    uno ? "Ese gasto" : "Alguno de esos gastos",
+    tx,
+  );
+  if (cerrado) return { error: cerrado };
 
   const comision = await tx.saleDeposit.findFirst({
     where: { commissionExpenseId: { in: ids } },

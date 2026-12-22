@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
+import { candadosDeSucursales, caeEnPeriodoCerrado } from "@/lib/cierres";
 import { applyYieldFactor, computeUnitCost, convertQty, type UnitValue } from "@/lib/units";
 
 export class CircularReferenceError extends Error {
@@ -611,8 +612,25 @@ export async function recalcProductCostsForYield(
 ) {
   const purchases = await prisma.purchase.findMany({ where: { productId } });
 
+  // Las compras de un periodo ya cerrado NO se recostean.
+  //
+  // Este era el unico proceso de la app que de verdad reescribia el pasado, y el peor de los
+  // posibles porque no lo dispara nadie a proposito: cada porcionamiento mide el rendimiento
+  // real y lo aplica al catalogo, y eso recosteaba todas las compras del producto desde el
+  // principio. En MOMA LAFAYETTE, KAMPACHI ENTERO llevaba doce porcionamientos sobre catorce
+  // compras que arrancan el 1 de octubre: doce veces que octubre cambio de costo despues de
+  // haberse leido.
+  //
+  // El candado es por sucursal y un producto se compra en varias, asi que se consulta el de
+  // cada sucursal que aparezca en el historial, no el de quien esta porcionando.
+  const sucursalIds = [...new Set(purchases.map((p) => p.sucursalId))];
+  const candados = await candadosDeSucursales(sucursalIds);
+
   const updates = [];
   for (const p of purchases) {
+    const candado = candados.get(p.sucursalId) ?? null;
+    if (caeEnPeriodoCerrado(p.purchaseDate, candado)) continue;
+
     let newCost: Decimal;
     try {
       const gross = computeUnitCost(

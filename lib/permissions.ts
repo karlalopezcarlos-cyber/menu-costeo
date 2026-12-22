@@ -107,26 +107,54 @@ export function panelDeInicio(role: string, allowedPanels: Panel[]): string | nu
   return primero?.href ?? null;
 }
 
-/** Lo que se puede otorgar a un STAFF, con el texto que lee quien administra usuarios. */
-export const PERMISSION_DEFS: { key: UserPermission; label: string; hint: string }[] = [
+/** Lo que se puede otorgar, con el texto que lee quien administra usuarios. */
+export const PERMISSION_DEFS: {
+  key: UserPermission;
+  label: string;
+  hint: string;
+  /**
+   * El permiso NO se hereda por ser encargado: hay que marcarselo a mano, igual que a un STAFF.
+   *
+   * Sin esta marca, un permiso nuevo se lo queda todo encargado el dia que se agrega, sin que
+   * nadie lo decida. Para la mayoria eso esta bien -un encargado hace el trabajo del dia- pero
+   * no para lo que congela las cifras del negocio.
+   */
+  soloExplicito?: boolean;
+}[] = [
   {
     key: "EXPORT_INCOME_STATEMENT",
     label: "Descargar el Estado de Resultados",
     hint: "Bajarlo como Excel o PDF. Verlo en pantalla depende del panel de Inicio; esto es poder sacar el archivo del sistema.",
   },
+  {
+    key: "CLOSE_PERIOD",
+    label: "Cerrar y reabrir periodos",
+    hint: "Congelar las cifras de su sucursal hasta una fecha: ya no se puede capturar ni corregir nada con fecha dentro de lo cerrado. Tambien poder reabrirlo, dejando escrito por que.",
+    soloExplicito: true,
+  },
 ];
+
+/** Los permisos que ni siquiera un encargado hereda: se marcan uno por uno. */
+const SOLO_EXPLICITOS = new Set<UserPermission>(
+  PERMISSION_DEFS.filter((p) => p.soloExplicito).map((p) => p.key),
+);
 
 /**
  * Los OWNER y SUPERADMIN los tienen todos, igual que con los paneles. Para un STAFF, un permiso
  * que no esta en su lista no lo tiene: la lista vacia no significa "todavia no se configura",
  * significa que no.
+ *
+ * El encargado hereda los permisos normales pero NO los marcados `soloExplicito`: esos se le
+ * otorgan igual que a cualquiera, desde Configuracion > Usuarios. El dueño si los tiene siempre;
+ * es su negocio y no tendria a quien pedirselos.
  */
 export function hasPermission(
   role: string,
   permissions: UserPermission[] | undefined,
   permission: UserPermission,
 ): boolean {
-  if (tieneTodosLosPermisos(role)) return true;
+  if (role === "OWNER" || role === "SUPERADMIN") return true;
+  if (tieneTodosLosPermisos(role) && !SOLO_EXPLICITOS.has(permission)) return true;
   return (permissions ?? []).includes(permission);
 }
 

@@ -313,33 +313,45 @@ export default function UserForm({
         </p>
       </div>
 
+        </>
+      )}
+
+      {/* Fuera del bloque del encargado a proposito: un encargado hereda los paneles y los
+          permisos normales, pero no los marcados `soloExplicito` (hoy, cerrar periodos). Esos
+          hay que marcarselos, asi que la lista tiene que salirle tambien a el. */}
       <div className="space-y-2">
         <p className="text-xs font-medium text-neutral-700">Permisos adicionales</p>
         <div className="space-y-2">
-          {PERMISSION_DEFS.map((permission) => (
-            <label key={permission.key} className="flex items-start gap-2 text-sm text-neutral-700">
-              <input
-                type="checkbox"
-                name="permissions"
-                value={permission.key}
-                checked={permissions.has(permission.key)}
-                onChange={() => togglePermission(permission.key)}
-                className="mt-0.5 h-4 w-4 rounded border-neutral-300"
-              />
-              <span>
-                {permission.label}
-                <span className="block text-xs text-neutral-400">{permission.hint}</span>
-              </span>
-            </label>
-          ))}
+          {PERMISSION_DEFS.filter((permission) => !esEncargado || permission.soloExplicito).map(
+            (permission) => (
+              <label
+                key={permission.key}
+                className="flex items-start gap-2 text-sm text-neutral-700"
+              >
+                <input
+                  type="checkbox"
+                  name="permissions"
+                  value={permission.key}
+                  checked={permissions.has(permission.key)}
+                  onChange={() => togglePermission(permission.key)}
+                  className="mt-0.5 h-4 w-4 rounded border-neutral-300"
+                />
+                <span>
+                  {permission.label}
+                  <span className="block text-xs text-neutral-400">{permission.hint}</span>
+                </span>
+              </label>
+            ),
+          )}
         </div>
         <p className="text-xs text-neutral-400">
           Sin marcar, el usuario no puede. Un panel decide si ve la pantalla; esto decide lo que
           puede hacer dentro de ella.
+          {esEncargado
+            ? " Un encargado hereda los demas permisos, pero este no: cerrar un periodo congela las cifras del negocio y se otorga a mano."
+            : ""}
         </p>
       </div>
-        </>
-      )}
 
       {state?.error && <p className="text-sm text-red-600">{state.error}</p>}
 

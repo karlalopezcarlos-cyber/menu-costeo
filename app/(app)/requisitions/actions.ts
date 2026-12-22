@@ -6,6 +6,7 @@ import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { veTodasLasSucursales } from "@/lib/permissions";
 import { requireSucursalContext } from "@/lib/tenant";
+import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import { getSucursalProductCosts, loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
 import {
   getInternalProductPrices,
@@ -95,6 +96,11 @@ export async function createRequisicion(
     const costMemo = new Map<string, Decimal>();
 
     const date = new Date(`${dateRaw}T00:00:00Z`);
+
+    // Un traspaso es salida en una sucursal y entrada en la otra, asi que tiene que caber en el
+    // periodo abierto de LAS DOS. Si el destino ya cerro, la entrada le moveria su inventario.
+    await exigirPeriodoAbierto(user.sucursalId, date, "El traspaso");
+    await exigirPeriodoAbierto(toSucursalId, date, "El traspaso, en la sucursal destino,");
 
     const productItems = productRows.map((row, index) => {
       const product = productById.get(row.productId!);
@@ -228,9 +234,17 @@ export async function deleteRequisicion(id: string): Promise<{ error?: string }>
 
   const requisicion = await prisma.requisicion.findFirst({
     where: { id, organizationId: user.organizationId },
-    select: { id: true, fromSucursalId: true, toSucursalId: true },
+    select: { id: true, fromSucursalId: true, toSucursalId: true, date: true },
   });
   if (!requisicion) return { error: "Requisicion no encontrada." };
+
+  for (const [sucursalId, queEs] of [
+    [requisicion.fromSucursalId, "Ese traspaso"],
+    [requisicion.toSucursalId, "Ese traspaso, en la sucursal destino,"],
+  ] as const) {
+    const cerrado = await revisarPeriodoAbierto(sucursalId, requisicion.date, queEs);
+    if (cerrado) return { error: cerrado };
+  }
 
   const alcance = await sucursalesAlcanzables(user);
   if (!alcance.has(requisicion.fromSucursalId)) {

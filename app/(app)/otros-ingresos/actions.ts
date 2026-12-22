@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import { puedeVerCuentas } from "@/lib/cuentas/acceso";
 import { anotarEnCuenta } from "@/lib/cuentas/bitacora";
 import { cuentasVisibles, etiquetaDeCuenta } from "@/lib/cuentas/cuentas";
@@ -50,6 +51,7 @@ export async function createOtroIngreso(
     const comment = String(formData.get("comment") ?? "").trim() || null;
 
     if (!dateRaw) return { error: "Captura la fecha del ingreso." };
+    await exigirPeriodoAbierto(user.sucursalId, dateRaw, "El ingreso");
     if (!concept) return { error: "Escribe que fue este ingreso." };
 
     const amount = aDecimal(formData.get("amount"));
@@ -170,9 +172,12 @@ export async function deleteOtroIngreso(id: string): Promise<OtroIngresoState> {
 
   const ingreso = await prisma.otroIngreso.findFirst({
     where: { id, sucursalId: user.sucursalId },
-    select: { id: true, concept: true },
+    select: { id: true, concept: true, date: true },
   });
   if (!ingreso) return { error: "Ese ingreso ya no existe." };
+
+  const cerrado = await revisarPeriodoAbierto(user.sucursalId, ingreso.date, "Ese ingreso");
+  if (cerrado) return { error: cerrado };
 
   const movimiento = await prisma.accountMovement.findUnique({
     where: { otroIngresoId: ingreso.id },
