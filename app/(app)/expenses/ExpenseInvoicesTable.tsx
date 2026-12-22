@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { formatMoney } from "@/lib/format";
@@ -298,14 +299,26 @@ export default function ExpenseInvoicesTable({
             {rows.map((row) => (
               <tr key={row.key} className="border-t border-neutral-100 transition-colors hover:bg-neutral-50">
                 <td className="px-4 py-3">
+                  {/* El folio abre el papel para corregirlo, igual que en Compras. Se entra por
+                      el primer concepto: la pantalla arma el papel completo desde cualquiera. */}
                   {row.sinFolio ? (
                     <>
-                      <span className="text-neutral-400">Sin factura</span>
+                      <Link
+                        href={`/expenses/${row.expenseIds[0]}`}
+                        className="text-neutral-400 transition-colors hover:text-brand-600"
+                      >
+                        Sin factura
+                      </Link>
                       <p className="mt-0.5 text-xs text-neutral-500">{row.label}</p>
                     </>
                   ) : (
                     <>
-                      <span className="font-medium text-neutral-900">{row.label}</span>
+                      <Link
+                        href={`/expenses/${row.expenseIds[0]}`}
+                        className="font-medium text-neutral-900 transition-colors hover:text-brand-600"
+                      >
+                        {row.label}
+                      </Link>
                       {/* Los conceptos del papel van aqui abajo: es lo que deja reconocer una
                           factura sin tener que ir a buscarla a la lista por concepto. */}
                       <p className="mt-0.5 text-xs text-neutral-500">{row.conceptos.join(" · ")}</p>
@@ -325,14 +338,22 @@ export default function ExpenseInvoicesTable({
                   {formatMoney(row.desglose.total)}
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <button
-                    type="button"
-                    onClick={() => eliminar(row)}
-                    disabled={pending}
-                    className="text-sm text-neutral-400 transition-colors hover:text-red-600 disabled:opacity-50"
-                  >
-                    {borrando === row.key ? "Eliminando..." : "Eliminar"}
-                  </button>
+                  <div className="flex items-center justify-end gap-3">
+                    <Link
+                      href={`/expenses/${row.expenseIds[0]}`}
+                      className="text-sm text-neutral-500 transition-colors hover:text-brand-600"
+                    >
+                      Abrir
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => eliminar(row)}
+                      disabled={pending}
+                      className="text-sm text-neutral-400 transition-colors hover:text-red-600 disabled:opacity-50"
+                    >
+                      {borrando === row.key ? "Eliminando..." : "Eliminar"}
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}

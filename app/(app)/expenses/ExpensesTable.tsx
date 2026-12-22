@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { formatMoney } from "@/lib/format";
@@ -141,7 +142,13 @@ export default function ExpensesTable({ rows }: { rows: ExpenseRow[] }) {
                 <td className="px-4 py-3 text-neutral-500">{row.dateLabel}</td>
                 <td className="px-4 py-3 text-neutral-600">{row.categoryName ?? "—"}</td>
                 <td className="px-4 py-3">
-                  <p className="text-neutral-900">{row.concept}</p>
+                  {/* Abre el papel completo al que pertenece el gasto, para corregirlo. */}
+                  <Link
+                    href={`/expenses/${row.id}`}
+                    className="text-neutral-900 transition-colors hover:text-brand-600"
+                  >
+                    {row.concept}
+                  </Link>
                   {row.comment && <p className="text-xs text-neutral-500">{row.comment}</p>}
                   {row.cuenta ? (
                     <p className="text-xs text-emerald-700">Pagado con {row.cuenta}</p>

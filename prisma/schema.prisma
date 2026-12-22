@@ -2380,6 +2380,8 @@ enum AccountActivityType {
   CUENTA_ARCHIVADA
   MOVIMIENTO_CREADO
   MOVIMIENTO_BORRADO
+  /// Se corrigio el gasto que lo origino y el movimiento siguio al cambio.
+  MOVIMIENTO_EDITADO
   TRASPASO
   DEPOSITO_VENTA
   DEPOSITO_BORRADO
