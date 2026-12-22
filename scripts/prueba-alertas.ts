@@ -14,9 +14,17 @@ import { prisma } from "../lib/prisma";
 import { computeRotacionYCobertura } from "../lib/rotacion";
 import { calcularAlertas, CORTES } from "../lib/alertas/calcular";
 import { POR_GRUPO } from "../lib/alertas/tipos";
+import { clavesVisibles } from "../lib/alertas/vistas";
 
 let fallas = 0;
 let tarjetas = 0;
+
+const conteoPorSucursal: {
+  id: string;
+  name: string;
+  organizationId: string;
+  tarjetas: number;
+}[] = [];
 
 function ok(condicion: boolean, mensaje: string) {
   if (condicion) return;
@@ -152,6 +160,13 @@ async function main() {
       }
     }
 
+    conteoPorSucursal.push({
+      id: s.id,
+      name: s.name,
+      organizationId: s.organizationId,
+      tarjetas: centro.acciones,
+    });
+
     console.log(
       `  ok   ${s.name.padEnd(26)} acciones=${centro.acciones} ` +
         `(comprar ${comprar.alertas.length}/${comprar.total}, ` +
@@ -160,6 +175,24 @@ async function main() {
         (centro.diasDesdeElConteo === null
           ? "  SIN CONTEO"
           : `  conteo hace ${centro.diasDesdeElConteo} dias`),
+    );
+  }
+
+  // Las claves tienen que salir IGUALES dos veces seguidas sobre los mismos datos. De eso
+  // depende que la campanita se apague: cuenta lo que no esta en la lista de lo ya visto, y
+  // si una clave bailara entre un calculo y otro, quedaria prendida para siempre marcando
+  // como nuevo algo que ya se vio. Se prueba en la sucursal con mas tarjetas.
+  const masCargada = conteoPorSucursal.sort((a, b) => b.tarjetas - a.tarjetas)[0];
+  if (masCargada) {
+    const unaVez = await calcularAlertas(masCargada.organizationId, masCargada.id);
+    const otraVez = await calcularAlertas(masCargada.organizationId, masCargada.id);
+    ok(
+      clavesVisibles(unaVez).join("|") === clavesVisibles(otraVez).join("|"),
+      `${masCargada.name}: las claves cambian entre dos calculos iguales`,
+    );
+    ok(
+      new Set(clavesVisibles(unaVez)).size === clavesVisibles(unaVez).length,
+      `${masCargada.name}: hay claves repetidas, y una repetida se contaria dos veces`,
     );
   }
 

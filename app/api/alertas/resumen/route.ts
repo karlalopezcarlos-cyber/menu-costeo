@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireSucursalContext } from "@/lib/tenant";
 import { hasPanelAccess } from "@/lib/permissions";
-import { contarAcciones } from "@/lib/alertas/calcular";
+import { calcularAlertas } from "@/lib/alertas/calcular";
+import { clavesVisibles } from "@/lib/alertas/vistas";
 
 /**
  * El numero de la campanita.
@@ -18,9 +19,11 @@ export async function GET() {
   const user = await requireSucursalContext();
 
   if (!hasPanelAccess(user.role, user.allowedPanels, "INVENTORY")) {
-    return NextResponse.json({ acciones: 0 });
+    return NextResponse.json({ acciones: 0, claves: [] });
   }
 
-  const acciones = await contarAcciones(user.organizationId, user.sucursalId);
-  return NextResponse.json({ acciones });
+  // Van las CLAVES y no solo el numero: la campanita cuenta lo que todavia no se ha visto, y
+  // para eso tiene que poder comparar contra lo que se vio la ultima vez.
+  const centro = await calcularAlertas(user.organizationId, user.sucursalId);
+  return NextResponse.json({ acciones: centro.acciones, claves: clavesVisibles(centro) });
 }

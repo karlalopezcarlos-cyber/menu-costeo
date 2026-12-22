@@ -3,6 +3,8 @@ import Link from "next/link";
 import { requireSucursalContext } from "@/lib/tenant";
 import { calcularAlertas, CORTES } from "@/lib/alertas/calcular";
 import { ETIQUETAS, pesos, type GrupoDeAlertas } from "@/lib/alertas/tipos";
+import { clavesVisibles } from "@/lib/alertas/vistas";
+import MarcarVistas from "./MarcarVistas";
 
 /**
  * Centro de alertas: que hay que hacer hoy en esta sucursal, ordenado por dinero.
@@ -130,6 +132,8 @@ async function Lista({
 
   return (
     <div className="space-y-6">
+      {/* Con esto se apaga la campanita: lo que se esta viendo deja de contar como nuevo. */}
+      <MarcarVistas sucursalId={sucursalId} claves={clavesVisibles(centro)} />
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
         <p className="text-sm font-medium text-neutral-900">
           Hoy tienes {centro.acciones} {centro.acciones === 1 ? "accion" : "acciones"}
