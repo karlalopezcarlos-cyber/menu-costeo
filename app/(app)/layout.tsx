@@ -4,6 +4,7 @@ import { signOut } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { PANEL_DEFS, hasPanelAccess, veTodasLasSucursales } from "@/lib/permissions";
 import { avisosSinVer } from "@/lib/avisos/tablero";
+import { pendientesSinHacer } from "@/lib/pendientes/lista";
 import AppShell from "./AppShell";
 import SucursalSwitcher from "./_components/SucursalSwitcher";
 import OrganizacionSwitcher from "./_components/OrganizacionSwitcher";
@@ -75,7 +76,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Una cuenta sobre dos columnas indexadas: se puede pedir aqui sin que se note, al reves que
   // el numero de la campanita de alertas, que tarda segundos y por eso llega desde el
   // navegador despues de pintar.
-  const avisosNuevos = sucursalActivaId ? await avisosSinVer(sucursalActivaId, user.id) : 0;
+  const [avisosNuevos, pendientesPorHacer] = await Promise.all([
+    sucursalActivaId ? avisosSinVer(sucursalActivaId, user.id) : Promise.resolve(0),
+    pendientesSinHacer(user.id),
+  ]);
 
   const header = (
     <header className="sticky top-0 z-20 border-b border-neutral-200 bg-white/85 backdrop-blur">
@@ -108,7 +112,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   );
 
   return (
-    <AppShell items={navItems} pinnedInicial={navPinned} header={header}>
+    <AppShell
+      items={navItems}
+      pinnedInicial={navPinned}
+      header={header}
+      pendientes={pendientesPorHacer}
+    >
       {children}
     </AppShell>
   );

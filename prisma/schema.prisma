@@ -212,6 +212,7 @@ model Organization {
   listasDePedido            SupplierOrderLine[]
   cierresDePeriodo          CierreDePeriodo[]
   avisos                    Announcement[]
+  pendientes                Pendiente[]
 
   @@map("organizations")
 }
@@ -473,6 +474,7 @@ model Sucursal {
   almacenes                 WarehouseSucursal[]
   cierresDePeriodo          CierreDePeriodo[]
   avisos                    Announcement[]
+  pendientes                Pendiente[]
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -543,6 +545,9 @@ model User {
   cierresQueReabrio         CierreDePeriodo[]          @relation("CierreReabiertoPor")
   avisosPublicados          Announcement[]             @relation("AnnouncementPublishedBy")
   avisosLeidos              AnnouncementRead[]
+  pendientesCreados         Pendiente[]                @relation("PendienteCreatedBy")
+  pendientes                PendienteParticipante[]    @relation("PendienteParticipante")
+  pendientesCompartidos     PendienteParticipante[]    @relation("PendienteCompartidoPor")
 
   @@index([organizationId])
   @@map("users")
@@ -595,6 +600,62 @@ model AnnouncementRead {
   @@unique([announcementId, userId])
   @@index([userId])
   @@map("announcement_reads")
+}
+
+/// Un pendiente de UNA persona: su lista de lo que le falta.
+///
+/// Es privado de verdad. Solo lo ven sus participantes, y ahi no hay puerta de atras: ni el
+/// dueno ni el superadmin pueden asomarse a la lista de otro. Es lo que se pidio --"solo lo
+/// podra ver el"-- y es lo unico que hace que alguien se atreva a anotar ahi lo que de verdad
+/// trae pendiente.
+///
+/// Que sea de una persona y no de la sucursal es lo que lo separa del tablero de avisos: el
+/// aviso es para todos y deja constancia; esto es la libreta de cada quien.
+model Pendiente {
+  id              String                  @id @default(cuid())
+  organizationId  String
+  organization    Organization            @relation(fields: [organizationId], references: [id])
+  /// La sucursal donde nacio. No lo hace visible para la sucursal: sirve para saber con quien
+  /// se puede compartir, que es solo gente que entra a esa misma sucursal.
+  sucursalId      String
+  sucursal        Sucursal                @relation(fields: [sucursalId], references: [id])
+  texto           String
+  createdByUserId String?
+  createdBy       User?                   @relation("PendienteCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+  /// Una captura de pantalla, guardada igual que la foto de una nota de compra. Se sirve por
+  /// su propia ruta y NUNCA se trae en las consultas de la lista: son megas que nadie pidio.
+  imagen          Bytes?
+  imagenMime      String?
+  imagenNombre    String?
+  participantes   PendienteParticipante[]
+
+  @@index([sucursalId])
+  @@map("pendientes")
+}
+
+/// Quien tiene este pendiente en su lista, y si YA LO HIZO.
+///
+/// La palomita vive aqui y no en el pendiente porque al compartirlo cada quien marca la suya:
+/// es la misma tarea para los dos, pero que Gerardo ya la haya hecho no la termina para David.
+/// Con la palomita en el pendiente, compartir habria significado "el primero que la marque la
+/// cierra para los dos", que es otra cosa.
+model PendienteParticipante {
+  id          String    @id @default(cuid())
+  pendienteId String
+  pendiente   Pendiente @relation(fields: [pendienteId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation("PendienteParticipante", fields: [userId], references: [id], onDelete: Cascade)
+  doneAt      DateTime?
+  /// Quien se lo paso, cuando no lo escribio uno mismo. Para poder decir "te lo mando David".
+  fromUserId  String?
+  from        User?     @relation("PendienteCompartidoPor", fields: [fromUserId], references: [id])
+  createdAt   DateTime  @default(now())
+
+  @@unique([pendienteId, userId])
+  @@index([userId, doneAt])
+  @@map("pendiente_participantes")
 }
 
 /// Acceso de un usuario STAFF a una sucursal especifica. Un mismo usuario puede tener varias filas

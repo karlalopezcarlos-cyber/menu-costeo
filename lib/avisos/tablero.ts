@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { veTodasLasSucursales } from "@/lib/permissions";
+import { genteDeLaSucursal } from "@/lib/gente/sucursal";
 import type { PrismaClient } from "@/generated/prisma/client";
 
 /**
@@ -54,42 +54,14 @@ function nombreDe(u: { name: string | null; email: string } | null): string {
 }
 
 /**
- * Quien puede ver el tablero de esta sucursal.
+ * Quien puede ver el tablero de esta sucursal, o sea el denominador del "visto 8 de 12".
  *
- * Es el denominador del "visto 8 de 12", asi que tiene que coincidir con quien de verdad
- * puede abrirlo: la gente activa del negocio que ademas alcanza esta sucursal, ya sea porque
- * la trae asignada o porque su papel ve todas. La misma regla que usa el selector de sucursal
- * del encabezado; si las dos se separaran, el tablero diria "8 de 12" con doce personas que no
- * son las que pueden entrar.
+ * Es exactamente la gente que puede entrar a la sucursal, y por eso no se calcula aqui: la
+ * misma lista decide con quien se puede compartir un pendiente, y las dos tienen que decir lo
+ * mismo. Si se separaran, el tablero diria "de 12" con doce personas que no son las que
+ * pueden abrirlo.
  */
-export async function destinatariosDeLaSucursal(
-  organizationId: string,
-  sucursalId: string,
-  cliente: Cliente = prisma,
-): Promise<{ id: string; nombre: string }[]> {
-  // Se traen los del negocio y se filtra aqui, en vez de preguntar por el papel en la
-  // consulta: quien ve todas las sucursales lo decide veTodasLasSucursales y nada mas. Escribir
-  // ["OWNER","SUPERADMIN"] aqui seria una segunda copia de esa lista, y el dia que se agregue
-  // un papel las dos dirian cosas distintas sin que nada avise. Son decenas de personas por
-  // negocio, asi que filtrar en memoria no cuesta nada.
-  const usuarios = await cliente.user.findMany({
-    where: { isActive: true, organizaciones: { some: { organizationId } } },
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      role: true,
-      sucursales: { select: { sucursalId: true } },
-    },
-    orderBy: { name: "asc" },
-  });
-  return usuarios
-    .filter(
-      (u) =>
-        veTodasLasSucursales(u.role) || u.sucursales.some((x) => x.sucursalId === sucursalId),
-    )
-    .map((u) => ({ id: u.id, nombre: nombreDe(u) }));
-}
+export const destinatariosDeLaSucursal = genteDeLaSucursal;
 
 export async function cargarTablero(
   organizationId: string,

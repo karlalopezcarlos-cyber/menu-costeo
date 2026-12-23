@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Sidebar, { type NavItem } from "./Sidebar";
 import Asistente from "./_components/Asistente";
+import PanelDePendientes from "./_components/PanelDePendientes";
 
 /**
  * Armazon de la app: el menu lateral y el area de contenido.
@@ -16,17 +17,24 @@ export default function AppShell({
   items,
   pinnedInicial,
   header,
+  pendientes,
   children,
 }: {
   items: NavItem[];
   pinnedInicial: boolean;
   header: React.ReactNode;
+  /** Cuantos pendientes le faltan a quien entro, para el numerito del menu. */
+  pendientes: number;
   children: React.ReactNode;
 }) {
   const [pinned, setPinned] = useState(pinnedInicial);
   // El asistente vive aqui y no en el menu a proposito: cuando ofrece un boton para abrir una
   // pantalla, la navegacion no debe cerrarle la conversacion a quien estaba preguntando.
   const [asistenteAbierto, setAsistenteAbierto] = useState(false);
+  // La libreta vive aqui por lo mismo que el asistente: si viviera en la pantalla, anotar algo
+  // y cambiar de modulo cerraria lo que se estaba escribiendo. Y aqui no carga nada hasta que
+  // se abre la primera vez.
+  const [pendientesAbierto, setPendientesAbierto] = useState(false);
 
   function cambiarPinned(valor: boolean) {
     setPinned(valor);
@@ -40,8 +48,14 @@ export default function AppShell({
         pinned={pinned}
         onPinnedChange={cambiarPinned}
         onAbrirAsistente={() => setAsistenteAbierto(true)}
+        onAbrirPendientes={() => setPendientesAbierto(true)}
+        pendientes={pendientes}
       />
       <Asistente abierto={asistenteAbierto} onCerrar={() => setAsistenteAbierto(false)} />
+      <PanelDePendientes
+        abierto={pendientesAbierto}
+        onCerrar={() => setPendientesAbierto(false)}
+      />
       <div
         className={`transition-[padding] duration-200 ease-out ${
           pinned ? "lg:pl-60" : "lg:pl-[4.5rem]"

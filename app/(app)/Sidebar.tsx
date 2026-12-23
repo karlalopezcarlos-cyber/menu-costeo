@@ -101,12 +101,18 @@ export default function Sidebar({
   pinned,
   onPinnedChange,
   onAbrirAsistente,
+  onAbrirPendientes,
+  pendientes,
 }: {
   items: NavItem[];
   pinned: boolean;
   onPinnedChange: (valor: boolean) => void;
   /** Abre el panel del asistente, que vive en AppShell para no cerrarse al cambiar de pantalla. */
   onAbrirAsistente: () => void;
+  /** Abre la libreta de pendientes, que vive en AppShell por la misma razon. */
+  onAbrirPendientes: () => void;
+  /** Cuantos pendientes le faltan, para el numerito. Llega del servidor con la pantalla. */
+  pendientes: number;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -284,6 +290,39 @@ export default function Sidebar({
             </span>
             <span className={`truncate pr-3 ${abierta ? "" : "pointer-events-none opacity-0"}`}>
               Preguntarle al asistente
+            </span>
+          </button>
+
+          {/* La libreta, justo debajo. Las tres de arriba son lo que se hace sin salir de
+              donde estas: buscar, preguntar y anotar. Los modulos empiezan despues. */}
+          <button
+            type="button"
+            onClick={onAbrirPendientes}
+            title="Mis pendientes"
+            className="mt-0.5 flex h-9 w-full items-center rounded-md text-left text-sm text-neutral-300 transition-colors hover:bg-neutral-800/60"
+          >
+            <span className="relative flex w-12 shrink-0 items-center justify-center" aria-hidden>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-[19px] w-[19px]"
+              >
+                <path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2" />
+                <path d="M9 5a2 2 0 012-2h2a2 2 0 012 2v0a1 1 0 01-1 1h-4a1 1 0 01-1-1z" />
+                <path d="M9 13l1.8 1.8L14.5 11" />
+              </svg>
+              {pendientes > 0 && (
+                <span className="absolute right-1.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#d8b24a] px-1 text-[10px] font-semibold leading-none text-neutral-900">
+                  {pendientes > 9 ? "9+" : pendientes}
+                </span>
+              )}
+            </span>
+            <span className={`truncate pr-3 ${abierta ? "" : "pointer-events-none opacity-0"}`}>
+              Mis pendientes
             </span>
           </button>
         </div>
