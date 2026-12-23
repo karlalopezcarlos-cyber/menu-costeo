@@ -145,6 +145,12 @@ export const PERMISSION_DEFS: {
     hint: "Congelar las cifras de su sucursal hasta una fecha: ya no se puede capturar ni corregir nada con fecha dentro de lo cerrado. Tambien poder reabrirlo, dejando escrito por que.",
     soloExplicito: true,
   },
+  {
+    key: "PUBLISH_ANNOUNCEMENTS",
+    label: "Publicar avisos en el tablero",
+    hint: "Escribir avisos que le aparecen a toda la gente de su sucursal, con su visto y su enterado. Leer el tablero no necesita permiso: esto es poder escribir en el.",
+    soloExplicito: true,
+  },
 ];
 
 /** Los permisos que ni siquiera un encargado hereda: se marcan uno por uno. */

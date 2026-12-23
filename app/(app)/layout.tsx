@@ -3,10 +3,12 @@ import { requireOrgSession, COOKIE_SUCURSAL_ACTIVA } from "@/lib/tenant";
 import { signOut } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { PANEL_DEFS, hasPanelAccess, veTodasLasSucursales } from "@/lib/permissions";
+import { avisosSinVer } from "@/lib/avisos/tablero";
 import AppShell from "./AppShell";
 import SucursalSwitcher from "./_components/SucursalSwitcher";
 import OrganizacionSwitcher from "./_components/OrganizacionSwitcher";
 import CampanaDeAlertas from "./_components/CampanaDeAlertas";
+import MegafonoDeAvisos from "./_components/MegafonoDeAvisos";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireOrgSession();
@@ -30,9 +32,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     );
   }
 
-  const navItems = PANEL_DEFS.filter((p) => hasPanelAccess(user.role, user.allowedPanels, p.key)).map(
-    (p) => ({ href: p.href, label: p.label }),
-  );
+  // Avisos va en el menu de TODOS y no sale de PANEL_DEFS: el tablero de la sucursal lo lee
+  // cualquiera que entre a ella. Lo que lleva permiso es escribir en el, y eso se revisa
+  // dentro de la pantalla. Un tablero que no todos pueden abrir no sirve de tablero.
+  const navItems = [
+    { href: "/avisos", label: "Avisos" },
+    ...PANEL_DEFS.filter((p) => hasPanelAccess(user.role, user.allowedPanels, p.key)).map((p) => ({
+      href: p.href,
+      label: p.label,
+    })),
+  ];
 
   // El selector de sucursal aparece si hay mas de una opcion para elegir: para OWNER/SUPERADMIN
   // son todas las de la organizacion; para STAFF, solo las que tiene asignadas (user.sucursalIds).
@@ -63,10 +72,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // El menu arranca en tira angosta de iconos; solo se queda abierto si quien entra lo fijo.
   const navPinned = cookieStore.get("navPinned")?.value === "1";
 
+  // Una cuenta sobre dos columnas indexadas: se puede pedir aqui sin que se note, al reves que
+  // el numero de la campanita de alertas, que tarda segundos y por eso llega desde el
+  // navegador despues de pintar.
+  const avisosNuevos = sucursalActivaId ? await avisosSinVer(sucursalActivaId, user.id) : 0;
+
   const header = (
     <header className="sticky top-0 z-20 border-b border-neutral-200 bg-white/85 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-[1600px] items-center justify-end gap-4 px-6">
         {/* Solo para quien puede ver Inventario: de ahi salen todas las alertas de hoy. */}
+        {sucursalActivaId && <MegafonoDeAvisos sinVer={avisosNuevos} />}
         {hasPanelAccess(user.role, user.allowedPanels, "INVENTORY") && (
           <CampanaDeAlertas sucursalId={sucursalActivaId} />
         )}

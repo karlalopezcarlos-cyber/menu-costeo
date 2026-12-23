@@ -65,6 +65,9 @@ enum UserPermission {
   /// capturas con fecha dentro de el, asi que esto decide quien puede congelar --y descongelar--
   /// las cifras con las que se lee el negocio.
   CLOSE_PERIOD
+  /// Publicar avisos en el tablero de su sucursal. Leerlos no necesita permiso: un tablero que
+  /// no todos pueden abrir no sirve de tablero. Esto es poder escribir en el.
+  PUBLISH_ANNOUNCEMENTS
 }
 
 /// Agrupador usado en el Estado de Resultados para desglosar ventas/costos en 3 columnas.
@@ -208,6 +211,7 @@ model Organization {
   depositosDeVenta          SaleDeposit[]
   listasDePedido            SupplierOrderLine[]
   cierresDePeriodo          CierreDePeriodo[]
+  avisos                    Announcement[]
 
   @@map("organizations")
 }
@@ -468,6 +472,7 @@ model Sucursal {
   listasDePedido            SupplierOrderLine[]
   almacenes                 WarehouseSucursal[]
   cierresDePeriodo          CierreDePeriodo[]
+  avisos                    Announcement[]
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -536,9 +541,60 @@ model User {
   otrosIngresos             OtroIngreso[]              @relation("OtroIngresoCreatedBy")
   cierresQueCerro           CierreDePeriodo[]          @relation("CierreCerradoPor")
   cierresQueReabrio         CierreDePeriodo[]          @relation("CierreReabiertoPor")
+  avisosPublicados          Announcement[]             @relation("AnnouncementPublishedBy")
+  avisosLeidos              AnnouncementRead[]
 
   @@index([organizationId])
   @@map("users")
+}
+
+/// Un aviso del tablero de la sucursal: lo escribe quien tiene el permiso y lo lee su gente.
+///
+/// NO cruza de sucursal, y esa es la regla de la que cuelga todo lo demas aqui: un aviso de
+/// THUNDER WINGS JARDINES no se asoma en VILLASUR aunque sean del mismo negocio. Por eso la
+/// sucursal es columna propia y no se deduce de quien lo escribio: quien escribe puede ver
+/// varias, el aviso vive en una.
+model Announcement {
+  id                String            @id @default(cuid())
+  organizationId    String
+  organization      Organization      @relation(fields: [organizationId], references: [id])
+  sucursalId        String
+  sucursal          Sucursal          @relation(fields: [sucursalId], references: [id])
+  title             String
+  body              String
+  /// Quien lo publico. Opcional como en todo el resto: si esa persona se da de baja, el aviso
+  /// se queda y la tarjeta dice que lo escribio alguien que ya no esta.
+  publishedByUserId String?
+  publishedBy       User?             @relation("AnnouncementPublishedBy", fields: [publishedByUserId], references: [id])
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  /// Retirado del tablero sin borrarlo: los vistos y los enterados se quedan como registro de
+  /// que esa gente si lo leyo en su momento.
+  archivedAt        DateTime?
+  reads             AnnouncementRead[]
+
+  @@index([sucursalId, archivedAt, createdAt])
+  @@map("announcements")
+}
+
+/// Quien vio un aviso y quien ademas se dio por enterado.
+///
+/// Son dos cosas distintas a proposito y por eso son dos columnas. El visto se escribe solo
+/// cuando el aviso estuvo en pantalla; el enterado lo aprieta la persona. Confundirlos
+/// convertiria "ya lo sabe" en "le aparecio en la pantalla", que no es lo mismo y es justo lo
+/// que alguien va a querer reclamar algun dia.
+model AnnouncementRead {
+  id             String       @id @default(cuid())
+  announcementId String
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  readAt         DateTime     @default(now())
+  acknowledgedAt DateTime?
+
+  @@unique([announcementId, userId])
+  @@index([userId])
+  @@map("announcement_reads")
 }
 
 /// Acceso de un usuario STAFF a una sucursal especifica. Un mismo usuario puede tener varias filas
