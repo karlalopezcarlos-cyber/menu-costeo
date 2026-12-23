@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import type { Libreta, Pendiente } from "@/lib/pendientes/lista";
 import {
   anotar,
@@ -36,9 +36,10 @@ export default function PanelDePendientes({
   const [libreta, setLibreta] = useState<Libreta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [texto, setTexto] = useState("");
+  const [captura, setCaptura] = useState<File | null>(null);
+  const [arrastrando, setArrastrando] = useState(false);
   const [enProceso, empezar] = useTransition();
   const campoRef = useRef<HTMLInputElement>(null);
-  const capturaRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!abierto || libreta !== null) return;
@@ -59,6 +60,40 @@ export default function PanelDePendientes({
     if (abierto) campoRef.current?.focus();
   }, [abierto]);
 
+  // La vista previa de lo que todavia no se guarda sale de un URL de objeto. Se arma con
+  // useMemo y se suelta en un efecto aparte: no es estado que haya que guardar --se deduce de
+  // la captura-- y meterlo en un useState obligaria a escribirlo desde dentro de un efecto,
+  // que es justo lo que el compilador de React no deja. El revoke si hace falta: sin el, cada
+  // recorte pegado se queda en memoria hasta recargar la pagina.
+  const previa = useMemo(() => (captura ? URL.createObjectURL(captura) : null), [captura]);
+  useEffect(() => {
+    if (!previa) return;
+    return () => URL.revokeObjectURL(previa);
+  }, [previa]);
+
+  /**
+   * Pegar un recorte de pantalla con Cmd+V.
+   *
+   * Es la forma natural de meter una captura y el selector de archivos no la cubre: un recorte
+   * hecho con Cmd+Shift+Ctrl+4 vive en el portapapeles y nunca llega a ser un archivo en el
+   * disco. El oyente va en la ventana mientras el panel esta abierto, para que funcione sin
+   * tener que acertarle a un campo; y si lo pegado no trae imagen no se toca nada, para no
+   * estorbarle a quien solo esta pegando texto en el renglon.
+   */
+  useEffect(() => {
+    if (!abierto) return;
+    function alPegar(evento: ClipboardEvent) {
+      const imagen = [...(evento.clipboardData?.files ?? [])].find((f) =>
+        f.type.startsWith("image/"),
+      );
+      if (!imagen) return;
+      evento.preventDefault();
+      setCaptura(imagen);
+    }
+    window.addEventListener("paste", alPegar);
+    return () => window.removeEventListener("paste", alPegar);
+  }, [abierto]);
+
   function aplicar(promesa: Promise<{ error?: string; libreta?: Libreta }>) {
     empezar(async () => {
       setError(null);
@@ -74,10 +109,12 @@ export default function PanelDePendientes({
 
   function anotarNuevo(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    if (!String(fd.get("texto") ?? "").trim()) return;
+    if (!texto.trim()) return;
+    const fd = new FormData();
+    fd.set("texto", texto);
+    if (captura) fd.set("captura", captura);
     setTexto("");
-    if (capturaRef.current) capturaRef.current.value = "";
+    setCaptura(null);
     aplicar(anotar(fd));
   }
 
@@ -125,7 +162,23 @@ export default function PanelDePendientes({
         )}
       </header>
 
-      <form onSubmit={anotarNuevo} className="border-b border-neutral-200 px-4 py-3">
+      <form
+        onSubmit={anotarNuevo}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setArrastrando(true);
+        }}
+        onDragLeave={() => setArrastrando(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setArrastrando(false);
+          const imagen = [...e.dataTransfer.files].find((f) => f.type.startsWith("image/"));
+          if (imagen) setCaptura(imagen);
+        }}
+        className={`border-b px-4 py-3 transition-colors ${
+          arrastrando ? "border-brand-300 bg-brand-50" : "border-neutral-200"
+        }`}
+      >
         <input
           ref={campoRef}
           name="texto"
@@ -135,18 +188,45 @@ export default function PanelDePendientes({
           placeholder="Que te falta..."
           className="w-full rounded-md border border-neutral-300 px-3 py-2 text-sm shadow-xs focus:border-neutral-400 focus:outline-none"
         />
+
+        {previa && captura && (
+          <div className="mt-2 flex items-start gap-2 rounded-md border border-neutral-200 bg-neutral-50 p-2">
+            {/* img y no next/image: es un archivo que todavia no existe en el servidor, vive
+                nada mas en la memoria del navegador. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={previa} alt="Captura por anotar" className="h-14 w-auto rounded border border-neutral-200" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs text-neutral-600">{captura.name || "Recorte pegado"}</p>
+              <p className="text-xs text-neutral-400">{Math.round(captura.size / 1024)} KB</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCaptura(null)}
+              className="text-xs font-medium text-neutral-500 hover:text-red-600"
+            >
+              Quitar
+            </button>
+          </div>
+        )}
+
         <div className="mt-2 flex items-center justify-between gap-2">
-          <input
-            ref={capturaRef}
-            type="file"
-            name="captura"
-            accept="image/*"
-            className="max-w-[60%] text-xs text-neutral-500 file:mr-2 file:rounded-md file:border file:border-neutral-300 file:bg-white file:px-2 file:py-1 file:text-xs file:text-neutral-700"
-          />
+          <label className="cursor-pointer text-xs font-medium text-neutral-500 hover:text-neutral-800">
+            {captura ? "Cambiar captura" : "Pega una captura (Cmd+V), arrastrala o eligela"}
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const archivo = e.target.files?.[0];
+                if (archivo) setCaptura(archivo);
+                e.target.value = "";
+              }}
+            />
+          </label>
           <button
             type="submit"
             disabled={enProceso || !texto.trim()}
-            className="rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+            className="shrink-0 rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
           >
             Anotar
           </button>
