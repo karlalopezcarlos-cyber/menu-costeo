@@ -16,7 +16,7 @@ const GROUPS: { title: string; sections: string[] }[] = [
   // Avisos va primero y dentro de Operacion: el tablero de la sucursal es de lo primero que
   // se mira al entrar. Sin estar en ningun grupo caia hasta el fondo, bajo "Otros", que es el
   // cajon de lo que nadie coloco.
-  { title: "Operacion", sections: ["avisos", "dashboard", "products", "recipes", "costeador", "production", "portioning", "inventory", "existencias", "waste"] },
+  { title: "Operacion", sections: ["avisos", "fondochat", "dashboard", "products", "recipes", "costeador", "production", "portioning", "inventory", "existencias", "waste"] },
   { title: "Ventas", sections: ["sales", "otros-ingresos", "internal-sales", "orders", "store-orders"] },
   { title: "Compras", sections: ["purchases", "expenses", "requisitions", "payments"] },
   { title: "Dinero", sections: ["accounts", "flujo"] },
@@ -45,6 +45,9 @@ const ICONS: Record<string, string> = {
   // El mismo megafono que lleva el encabezado, para que se reconozcan como lo mismo.
   avisos:
     "M3 11v2a1 1 0 0 0 1 1h2l4 4V6L6 10H4a1 1 0 0 0-1 1ZM14 8.5a4 4 0 0 1 0 7M17 5.5a8 8 0 0 1 0 13",
+  // El mismo globo que el boton de arriba, por lo mismo.
+  fondochat:
+    "M21 11.5a8.4 8.4 0 0 1-9 8.3 9 9 0 0 1-3.3-.6L3 21l1.8-5.1A8.3 8.3 0 0 1 3.1 11 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z",
   dashboard: "M3 12h6v8H3zM10.5 4h3v16h-3zM15 9h6v11h-6z",
   products: "M4 7l8-4 8 4-8 4zM4 7v10l8 4 8-4V7M12 11v10",
   recipes: "M5 3h11l3 3v15H5zM9 8h7M9 12h7M9 16h4",
@@ -108,7 +111,9 @@ export default function Sidebar({
   onPinnedChange,
   onAbrirAsistente,
   onAbrirPendientes,
+  onAbrirChat,
   pendientes,
+  mensajes,
 }: {
   items: NavItem[];
   pinned: boolean;
@@ -117,8 +122,12 @@ export default function Sidebar({
   onAbrirAsistente: () => void;
   /** Abre la libreta de pendientes, que vive en AppShell por la misma razon. */
   onAbrirPendientes: () => void;
+  /** Abre FondoChat, que vive en AppShell por la misma razon. */
+  onAbrirChat: () => void;
   /** Cuantos pendientes le faltan, para el numerito. Llega del servidor con la pantalla. */
   pendientes: number;
+  /** Cuantos mensajes sin leer tiene. */
+  mensajes: number;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -329,6 +338,35 @@ export default function Sidebar({
             </span>
             <span className={`truncate pr-3 ${abierta ? "" : "pointer-events-none opacity-0"}`}>
               Mis pendientes
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onAbrirChat}
+            title="FondoChat"
+            className="mt-0.5 flex h-9 w-full items-center rounded-md text-left text-sm text-neutral-300 transition-colors hover:bg-neutral-800/60"
+          >
+            <span className="relative flex w-12 shrink-0 items-center justify-center" aria-hidden>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-[19px] w-[19px]"
+              >
+                <path d="M21 11.5a8.4 8.4 0 01-9 8.3 9 9 0 01-3.3-.6L3 21l1.8-5.1A8.3 8.3 0 013.1 11 8.4 8.4 0 0112 3a8.4 8.4 0 019 8.5z" />
+              </svg>
+              {mensajes > 0 && (
+                <span className="absolute right-1.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#d8b24a] px-1 text-[10px] font-semibold leading-none text-neutral-900">
+                  {mensajes > 9 ? "9+" : mensajes}
+                </span>
+              )}
+            </span>
+            <span className={`truncate pr-3 ${abierta ? "" : "pointer-events-none opacity-0"}`}>
+              FondoChat
             </span>
           </button>
         </div>

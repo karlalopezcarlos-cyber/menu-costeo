@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { PANEL_DEFS, hasPanelAccess, veTodasLasSucursales } from "@/lib/permissions";
 import { avisosSinVer } from "@/lib/avisos/tablero";
 import { pendientesSinHacer } from "@/lib/pendientes/lista";
+import { mensajesSinLeer } from "@/lib/chat/conversaciones";
 import AppShell from "./AppShell";
 import SucursalSwitcher from "./_components/SucursalSwitcher";
 import OrganizacionSwitcher from "./_components/OrganizacionSwitcher";
@@ -38,6 +39,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // dentro de la pantalla. Un tablero que no todos pueden abrir no sirve de tablero.
   const navItems = [
     { href: "/avisos", label: "Avisos" },
+    { href: "/fondochat", label: "FondoChat" },
     ...PANEL_DEFS.filter((p) => hasPanelAccess(user.role, user.allowedPanels, p.key)).map((p) => ({
       href: p.href,
       label: p.label,
@@ -76,9 +78,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Una cuenta sobre dos columnas indexadas: se puede pedir aqui sin que se note, al reves que
   // el numero de la campanita de alertas, que tarda segundos y por eso llega desde el
   // navegador despues de pintar.
-  const [avisosNuevos, pendientesPorHacer] = await Promise.all([
+  const [avisosNuevos, pendientesPorHacer, mensajesNuevos] = await Promise.all([
     sucursalActivaId ? avisosSinVer(sucursalActivaId, user.id) : Promise.resolve(0),
     pendientesSinHacer(user.id),
+    sucursalActivaId
+      ? mensajesSinLeer({
+          organizationId: user.organizationId,
+          sucursalId: sucursalActivaId,
+          userId: user.id,
+        })
+      : Promise.resolve(0),
   ]);
 
   const header = (
@@ -117,6 +126,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       pinnedInicial={navPinned}
       header={header}
       pendientes={pendientesPorHacer}
+      mensajes={mensajesNuevos}
     >
       {children}
     </AppShell>

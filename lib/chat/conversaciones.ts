@@ -1,0 +1,236 @@
+import { genteDeLaSucursal, type Cliente } from "@/lib/gente/sucursal";
+import { prisma } from "@/lib/prisma";
+
+/**
+ * FondoChat: leer la lista de conversaciones y una conversacion.
+ *
+ * Solo gente de la misma sucursal, igual que los avisos y los pendientes. Un negocio no ve el
+ * chat de otro y una sucursal no ve el de la de al lado.
+ *
+ * Dos formas de conversacion, y la diferencia esta en de donde sale quien pertenece:
+ *   - el GRUPO de la sucursal: quien pertenece se CALCULA, es quien tiene acceso a esa
+ *     sucursal hoy. Asi, dar de alta a alguien lo mete al grupo solo y darlo de baja lo saca,
+ *     sin que nadie tenga que acordarse de tocar el chat. Si quien pertenece estuviera
+ *     guardado, el dia que alguien se va se quedaria leyendo el grupo para siempre.
+ *   - una DIRECTA: quien pertenece son exactamente sus dos filas de participante.
+ */
+
+/** Los mensajes se borran solos a los 90 dias. Tres cierres de periodo caben de sobra. */
+export const CORTE_DE_MENSAJES_EN_DIAS = 90;
+
+export function cortePorAntiguedad(hoy = new Date()): Date {
+  return new Date(hoy.getTime() - CORTE_DE_MENSAJES_EN_DIAS * 24 * 60 * 60 * 1000);
+}
+
+export type Quien = {
+  organizationId: string;
+  sucursalId: string;
+  userId: string;
+};
+
+export type Mensaje = {
+  id: string;
+  autor: string;
+  mio: boolean;
+  texto: string;
+  cuando: Date;
+  borrado: boolean;
+};
+
+export type ResumenDeConversacion = {
+  id: string;
+  esGrupo: boolean;
+  /** Como se llama en la lista: "Todo el equipo" o el nombre de la otra persona. */
+  titulo: string;
+  ultimo: string | null;
+  cuando: Date | null;
+  sinLeer: number;
+};
+
+export type Bandeja = {
+  conversaciones: ResumenDeConversacion[];
+  /** Con quien mas se puede empezar: la gente de la sucursal, menos yo. */
+  gente: { id: string; nombre: string; conversacionId: string | null }[];
+  sinLeer: number;
+};
+
+function nombreDe(u: { name: string | null; email: string }): string {
+  return u.name?.trim() || u.email;
+}
+
+/**
+ * Las conversaciones que esta persona puede ver, con lo ultimo que se dijo y cuanto le falta
+ * por leer.
+ */
+export async function cargarBandeja(quien: Quien, cliente: Cliente = prisma): Promise<Bandeja> {
+  const desde = cortePorAntiguedad();
+  const gente = await genteDeLaSucursal(quien.organizationId, quien.sucursalId, cliente);
+  const otros = gente.filter((g) => g.id !== quien.userId);
+
+  const crudas = await cliente.conversacion.findMany({
+    where: {
+      sucursalId: quien.sucursalId,
+      organizationId: quien.organizationId,
+      // Las dos puertas: el grupo lo ve cualquiera de la sucursal; una directa, solo quien
+      // esta adentro. Conocer un id ajeno no alcanza, porque el filtro no es por id.
+      OR: [{ esGrupo: true }, { participantes: { some: { userId: quien.userId } } }],
+    },
+    select: {
+      id: true,
+      esGrupo: true,
+      participantes: {
+        select: {
+          userId: true,
+          lastReadAt: true,
+          user: { select: { name: true, email: true } },
+        },
+      },
+      mensajes: {
+        where: { createdAt: { gte: desde } },
+        orderBy: { createdAt: "desc" },
+        take: 1,
+        select: { texto: true, createdAt: true, deletedAt: true },
+      },
+    },
+  });
+
+  // Lo no leido de todas, en UNA consulta en vez de una por conversacion.
+  const miMarca = new Map<string, Date | null>();
+  for (const c of crudas) {
+    const mia = c.participantes.find((p) => p.userId === quien.userId);
+    miMarca.set(c.id, mia?.lastReadAt ?? null);
+  }
+  const porConversacion = new Map<string, number>();
+  if (crudas.length > 0) {
+    const conteos = await cliente.mensaje.groupBy({
+      by: ["conversacionId"],
+      where: {
+        createdAt: { gte: desde },
+        // Lo mio nunca cuenta como no leido, aunque no haya vuelto a abrir.
+        NOT: { userId: quien.userId },
+        OR: crudas.map((c) => {
+          const marca = miMarca.get(c.id) ?? null;
+          return marca
+            ? { conversacionId: c.id, createdAt: { gt: marca } }
+            : { conversacionId: c.id };
+        }),
+      },
+      _count: { _all: true },
+    });
+    for (const fila of conteos) porConversacion.set(fila.conversacionId, fila._count._all);
+  }
+
+  const conversaciones: ResumenDeConversacion[] = crudas.map((c) => {
+    const otro = c.esGrupo
+      ? null
+      : (c.participantes.find((p) => p.userId !== quien.userId)?.user ?? null);
+    const ultimo = c.mensajes[0] ?? null;
+    return {
+      id: c.id,
+      esGrupo: c.esGrupo,
+      titulo: c.esGrupo ? "Todo el equipo" : otro ? nombreDe(otro) : "Alguien que ya no esta",
+      ultimo: ultimo ? (ultimo.deletedAt ? "Mensaje borrado" : ultimo.texto) : null,
+      cuando: ultimo?.createdAt ?? null,
+      sinLeer: porConversacion.get(c.id) ?? 0,
+    };
+  });
+
+  // Arriba lo que acaba de pasar.
+  conversaciones.sort((a, b) => (b.cuando?.getTime() ?? 0) - (a.cuando?.getTime() ?? 0));
+
+  const directaCon = new Map<string, string>();
+  for (const c of crudas) {
+    if (c.esGrupo) continue;
+    const otro = c.participantes.find((p) => p.userId !== quien.userId);
+    if (otro) directaCon.set(otro.userId, c.id);
+  }
+
+  return {
+    conversaciones,
+    gente: otros.map((g) => ({
+      id: g.id,
+      nombre: g.nombre,
+      conversacionId: directaCon.get(g.id) ?? null,
+    })),
+    sinLeer: conversaciones.reduce((suma, c) => suma + c.sinLeer, 0),
+  };
+}
+
+/**
+ * Si esta persona puede ver esta conversacion, y cual es.
+ *
+ * Es la UNICA puerta: todo lo que se lee o se escribe pasa por aqui, asi que conocer el id de
+ * una conversacion ajena no sirve de nada.
+ */
+export async function alcanzable(cliente: Cliente, quien: Quien, conversacionId: string) {
+  const c = await cliente.conversacion.findFirst({
+    where: {
+      id: conversacionId,
+      sucursalId: quien.sucursalId,
+      organizationId: quien.organizationId,
+    },
+    select: { id: true, esGrupo: true, participantes: { select: { userId: true } } },
+  });
+  if (!c) return null;
+
+  if (c.esGrupo) {
+    // El grupo lo ve quien tiene acceso a la sucursal HOY, no quien lo tenia cuando se creo.
+    const gente = await genteDeLaSucursal(quien.organizationId, quien.sucursalId, cliente);
+    return gente.some((g) => g.id === quien.userId) ? c : null;
+  }
+  return c.participantes.some((p) => p.userId === quien.userId) ? c : null;
+}
+
+/** Los mensajes de una conversacion, del mas viejo al mas nuevo. */
+export async function leerConversacion(
+  quien: Quien,
+  conversacionId: string,
+  cliente: Cliente = prisma,
+): Promise<{ error?: string; mensajes?: Mensaje[]; titulo?: string; esGrupo?: boolean }> {
+  const c = await alcanzable(cliente, quien, conversacionId);
+  if (!c) return { error: "Esa conversacion no existe o no es tuya." };
+
+  const crudos = await cliente.mensaje.findMany({
+    where: { conversacionId: c.id, createdAt: { gte: cortePorAntiguedad() } },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      texto: true,
+      createdAt: true,
+      deletedAt: true,
+      userId: true,
+      user: { select: { name: true, email: true } },
+    },
+  });
+
+  const otroLado = c.esGrupo
+    ? null
+    : await cliente.conversacionParticipante.findFirst({
+        where: { conversacionId: c.id, NOT: { userId: quien.userId } },
+        select: { user: { select: { name: true, email: true } } },
+      });
+
+  return {
+    titulo: c.esGrupo
+      ? "Todo el equipo"
+      : otroLado
+        ? nombreDe(otroLado.user)
+        : "Alguien que ya no esta",
+    esGrupo: c.esGrupo,
+    mensajes: crudos.map((m) => ({
+      id: m.id,
+      autor: m.user ? nombreDe(m.user) : "Alguien que ya no esta en el sistema",
+      mio: m.userId === quien.userId,
+      // Un mensaje borrado NO viaja al navegador con su texto adentro: se vacia aqui.
+      texto: m.deletedAt ? "" : m.texto,
+      cuando: m.createdAt,
+      borrado: m.deletedAt !== null,
+    })),
+  };
+}
+
+/** Cuantos mensajes sin leer tiene, para el numerito del menu. */
+export async function mensajesSinLeer(quien: Quien): Promise<number> {
+  const bandeja = await cargarBandeja(quien);
+  return bandeja.sinLeer;
+}

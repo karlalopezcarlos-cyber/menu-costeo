@@ -213,6 +213,7 @@ model Organization {
   cierresDePeriodo          CierreDePeriodo[]
   avisos                    Announcement[]
   pendientes                Pendiente[]
+  conversaciones            Conversacion[]
 
   @@map("organizations")
 }
@@ -475,6 +476,7 @@ model Sucursal {
   cierresDePeriodo          CierreDePeriodo[]
   avisos                    Announcement[]
   pendientes                Pendiente[]
+  conversaciones            Conversacion[]
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -549,6 +551,8 @@ model User {
   pendientes                PendienteParticipante[]    @relation("PendienteParticipante")
   pendientesCompartidos     PendienteParticipante[]    @relation("PendienteCompartidoPor")
   comentariosEnPendientes   PendienteComentario[]      @relation("PendienteComentarioDe")
+  conversaciones            ConversacionParticipante[] @relation("ConversacionDe")
+  mensajes                  Mensaje[]                  @relation("MensajeDe")
 
   @@index([organizationId])
   @@map("users")
@@ -561,19 +565,19 @@ model User {
 /// sucursal es columna propia y no se deduce de quien lo escribio: quien escribe puede ver
 /// varias, el aviso vive en una.
 model Announcement {
-  id                String            @id @default(cuid())
+  id                String             @id @default(cuid())
   organizationId    String
-  organization      Organization      @relation(fields: [organizationId], references: [id])
+  organization      Organization       @relation(fields: [organizationId], references: [id])
   sucursalId        String
-  sucursal          Sucursal          @relation(fields: [sucursalId], references: [id])
+  sucursal          Sucursal           @relation(fields: [sucursalId], references: [id])
   title             String
   body              String
   /// Quien lo publico. Opcional como en todo el resto: si esa persona se da de baja, el aviso
   /// se queda y la tarjeta dice que lo escribio alguien que ya no esta.
   publishedByUserId String?
-  publishedBy       User?             @relation("AnnouncementPublishedBy", fields: [publishedByUserId], references: [id])
-  createdAt         DateTime          @default(now())
-  updatedAt         DateTime          @updatedAt
+  publishedBy       User?              @relation("AnnouncementPublishedBy", fields: [publishedByUserId], references: [id])
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
   /// Retirado del tablero sin borrarlo: los vistos y los enterados se quedan como registro de
   /// que esa gente si lo leyo en su momento.
   archivedAt        DateTime?
@@ -635,6 +639,68 @@ model Pendiente {
 
   @@index([sucursalId])
   @@map("pendientes")
+}
+
+/// FondoChat: una conversacion de una sucursal.
+///
+/// Dos formas, y la diferencia esta en de donde sale quien pertenece:
+///   - esGrupo: el cuarto de toda la sucursal. Quien pertenece se CALCULA --es quien tiene
+///     acceso a esa sucursal hoy--, no se guarda. Asi, dar de alta a alguien en la sucursal lo
+///     mete al grupo solo, y darlo de baja lo saca, sin tener que acordarse de tocar el chat.
+///   - directa: entre dos personas. Ahi si, quien pertenece son exactamente las dos filas de
+///     ConversacionParticipante, ni una mas.
+/// En las dos, la fila de participante guarda hasta donde leyo cada quien.
+model Conversacion {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sucursalId     String
+  sucursal       Sucursal     @relation(fields: [sucursalId], references: [id], onDelete: Cascade)
+  esGrupo        Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  participantes ConversacionParticipante[]
+  mensajes      Mensaje[]
+
+  @@index([sucursalId])
+  @@map("conversaciones")
+}
+
+/// Hasta donde leyo una persona en una conversacion. En las directas es ademas quien pertenece.
+model ConversacionParticipante {
+  id             String       @id @default(cuid())
+  conversacionId String
+  conversacion   Conversacion @relation(fields: [conversacionId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation("ConversacionDe", fields: [userId], references: [id], onDelete: Cascade)
+  /// Nulo mientras no haya abierto nunca la conversacion: entonces todo le es nuevo.
+  lastReadAt     DateTime?
+
+  @@unique([conversacionId, userId])
+  @@index([userId])
+  @@map("conversacion_participantes")
+}
+
+/// Un mensaje de FondoChat.
+///
+/// Se borran solos a los 90 dias (CORTE_DE_MENSAJES). El corte se aplica AL LEER, y el borrado
+/// de verdad al mandar: asi la regla se cumple aunque la limpieza no haya corrido.
+model Mensaje {
+  id             String       @id @default(cuid())
+  conversacionId String
+  conversacion   Conversacion @relation(fields: [conversacionId], references: [id], onDelete: Cascade)
+  /// Nulo si esa persona se dio de baja: el mensaje se queda y dice que lo escribio alguien
+  /// que ya no esta, igual que en la bitacora de cuentas.
+  userId         String?
+  user           User?        @relation("MensajeDe", fields: [userId], references: [id])
+  texto          String
+  createdAt      DateTime     @default(now())
+  /// Lapida: quien lo escribio lo borro. El texto se vacia pero el renglon se queda, para que
+  /// el otro vea que algo se dijo y se quito, en vez de dudar si lo imagino.
+  deletedAt      DateTime?
+
+  @@index([conversacionId, createdAt])
+  @@map("mensajes")
 }
 
 /// Un comentario en un pendiente: lo que se dicen quienes lo comparten.

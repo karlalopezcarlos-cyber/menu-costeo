@@ -4,6 +4,7 @@ import { useState } from "react";
 import Sidebar, { type NavItem } from "./Sidebar";
 import Asistente from "./_components/Asistente";
 import PanelDePendientes from "./_components/PanelDePendientes";
+import PanelDeChat from "./_components/PanelDeChat";
 
 /**
  * Armazon de la app: el menu lateral y el area de contenido.
@@ -18,6 +19,7 @@ export default function AppShell({
   pinnedInicial,
   header,
   pendientes,
+  mensajes,
   children,
 }: {
   items: NavItem[];
@@ -25,6 +27,8 @@ export default function AppShell({
   header: React.ReactNode;
   /** Cuantos pendientes le faltan a quien entro, para el numerito del menu. */
   pendientes: number;
+  /** Cuantos mensajes de FondoChat no ha leido. */
+  mensajes: number;
   children: React.ReactNode;
 }) {
   const [pinned, setPinned] = useState(pinnedInicial);
@@ -35,6 +39,9 @@ export default function AppShell({
   // y cambiar de modulo cerraria lo que se estaba escribiendo. Y aqui no carga nada hasta que
   // se abre la primera vez.
   const [pendientesAbierto, setPendientesAbierto] = useState(false);
+  // Y el chat igual. Cerrado no pregunta nada: el reloj que busca mensajes nuevos vive dentro
+  // del panel y solo corre mientras esta abierto.
+  const [chatAbierto, setChatAbierto] = useState(false);
 
   function cambiarPinned(valor: boolean) {
     setPinned(valor);
@@ -49,13 +56,16 @@ export default function AppShell({
         onPinnedChange={cambiarPinned}
         onAbrirAsistente={() => setAsistenteAbierto(true)}
         onAbrirPendientes={() => setPendientesAbierto(true)}
+        onAbrirChat={() => setChatAbierto(true)}
         pendientes={pendientes}
+        mensajes={mensajes}
       />
       <Asistente abierto={asistenteAbierto} onCerrar={() => setAsistenteAbierto(false)} />
       <PanelDePendientes
         abierto={pendientesAbierto}
         onCerrar={() => setPendientesAbierto(false)}
       />
+      <PanelDeChat abierto={chatAbierto} onCerrar={() => setChatAbierto(false)} />
       <div
         className={`transition-[padding] duration-200 ease-out ${
           pinned ? "lg:pl-60" : "lg:pl-[4.5rem]"
