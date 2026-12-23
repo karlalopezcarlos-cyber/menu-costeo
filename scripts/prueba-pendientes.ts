@@ -18,6 +18,8 @@ import { prisma } from "../lib/prisma";
 import { cargarLibreta } from "../lib/pendientes/lista";
 import {
   anotarPendiente,
+  borrarComentario,
+  comentarPendiente,
   compartirPendiente,
   corregirPendiente,
   mandarPendiente,
@@ -325,6 +327,65 @@ async function main() {
     );
   });
 
+  await enTransaccion("Los comentarios los ven los dos, y cada quien borra los suyos", async (tx) => {
+    const yo = await usuarioDePrueba(tx, sucursal.organizationId, sucursal.id, "habla");
+    const companiero = await usuarioDePrueba(tx, sucursal.organizationId, sucursal.id, "contesta");
+    const ajeno = await usuarioDePrueba(tx, sucursal.organizationId, sucursal.id, "miron");
+    const r = await anotarPendiente(tx, quien(yo), { texto: "Cuadrar la camara fria" });
+    if (!r.id) {
+      ok(false, "no se pudo anotar");
+      return;
+    }
+    creados.pendientes.push(r.id);
+    await compartirPendiente(tx, quien(yo), { id: r.id, conUserId: companiero });
+
+    const vacio = await comentarPendiente(tx, quien(yo), { id: r.id, texto: "   " });
+    ok(vacio.error !== undefined, `un comentario vacio se rechaza: ${vacio.error}`);
+
+    const mio = await comentarPendiente(tx, quien(yo), {
+      id: r.id,
+      texto: "Ya le hable al proveedor, falta que conteste",
+    });
+    ok(mio.id !== undefined, "se comento");
+    await comentarPendiente(tx, quien(companiero), { id: r.id, texto: "Va, yo lo cuento manana" });
+
+    const mia = await libreta(yo, tx);
+    const suya = await libreta(companiero, tx);
+    const aqui = mia.pendientes.find((p) => p.id === r.id);
+    const alla = suya.pendientes.find((p) => p.id === r.id);
+    ok(aqui?.comentarios.length === 2, "los dos comentarios se ven de mi lado");
+    ok(alla?.comentarios.length === 2, "y los mismos dos del lado del companiero");
+    ok(
+      aqui?.comentarios[0].texto.startsWith("Ya le hable") === true,
+      "en orden: primero el mas viejo",
+    );
+    ok(aqui?.comentarios[0].mio === true && aqui?.comentarios[1].mio === false, "y se sabe cual es de quien");
+    ok(
+      alla?.comentarios[0].mio === false && alla?.comentarios[1].mio === true,
+      "visto al reves desde el otro lado",
+    );
+
+    // Quien no participa no ve el hilo, ni conociendo el id del pendiente.
+    const deFuera = await libreta(ajeno, tx);
+    ok(
+      !deFuera.pendientes.some((p) => p.id === r.id),
+      "quien no participa no ve el pendiente ni su hilo",
+    );
+    const intento = await comentarPendiente(tx, quien(ajeno), { id: r.id, texto: "Yo opino" });
+    ok(intento.error !== undefined, `ni puede comentarlo: ${intento.error}`);
+
+    // Cada quien borra los suyos.
+    const ajenoBorra = await borrarComentario(tx, quien(companiero), mio.id!);
+    ok(ajenoBorra.error !== undefined, `nadie borra el comentario de otro: ${ajenoBorra.error}`);
+    const yoBorro = await borrarComentario(tx, quien(yo), mio.id!);
+    ok(yoBorro.error === undefined, "pero el propio si");
+    const despues = await libreta(yo, tx);
+    ok(
+      despues.pendientes.find((p) => p.id === r.id)?.comentarios.length === 1,
+      "y queda solo el del companiero",
+    );
+  });
+
   console.log("\nNada quedo escrito");
   const pendientes = await prisma.pendiente.count({ where: { id: { in: creados.pendientes } } });
   ok(pendientes === 0, `pendientes que sobrevivieron: ${pendientes} de ${creados.pendientes.length}`);
@@ -334,6 +395,10 @@ async function main() {
     where: { OR: [{ pendienteId: { in: creados.pendientes } }, { userId: { in: creados.usuarios } }] },
   });
   ok(participaciones === 0, `participaciones que sobrevivieron: ${participaciones}`);
+  const comentarios = await prisma.pendienteComentario.count({
+    where: { OR: [{ pendienteId: { in: creados.pendientes } }, { userId: { in: creados.usuarios } }] },
+  });
+  ok(comentarios === 0, `comentarios que sobrevivieron: ${comentarios}`);
   ok(creados.pendientes.length > 0, "la prueba si creo cosas (si no, no probo nada)");
 
   console.log(`\n${fallas === 0 ? "todo bien" : `${fallas} fallas`}`);

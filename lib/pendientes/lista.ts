@@ -21,6 +21,8 @@ export type Pendiente = {
   deParteDe: string | null;
   /** Con quien mas lo comparto, y como van ellos. */
   conQuien: { nombre: string; hecho: boolean }[];
+  /** El hilo, del mas viejo al mas nuevo. Lo ven los mismos que ven el pendiente. */
+  comentarios: { id: string; autor: string; mio: boolean; texto: string; cuando: Date }[];
 };
 
 export type Libreta = {
@@ -56,6 +58,16 @@ export async function cargarLibreta(
             texto: true,
             createdAt: true,
             imagenMime: true,
+            comentarios: {
+              orderBy: { createdAt: "asc" },
+              select: {
+                id: true,
+                texto: true,
+                createdAt: true,
+                userId: true,
+                user: { select: { name: true, email: true } },
+              },
+            },
             participantes: {
               select: {
                 userId: true,
@@ -84,6 +96,13 @@ export async function cargarLibreta(
         nombre: otro.user.name?.trim() || otro.user.email,
         hecho: otro.doneAt !== null,
       })),
+    comentarios: p.pendiente.comentarios.map((c) => ({
+      id: c.id,
+      autor: c.user ? (c.user.name?.trim() || c.user.email) : "Alguien que ya no esta en el sistema",
+      mio: c.userId === userId,
+      texto: c.texto,
+      cuando: c.createdAt,
+    })),
   }));
 
   const total = pendientes.length;

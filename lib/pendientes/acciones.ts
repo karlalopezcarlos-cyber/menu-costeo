@@ -156,6 +156,59 @@ export async function ponerCaptura(
   return { id: p.id };
 }
 
+const LARGO_COMENTARIO = 1000;
+
+/**
+ * Comentar un pendiente.
+ *
+ * Puede comentar cualquiera que lo tenga, no solo quien lo escribio: en una tarea compartida
+ * el hilo es de los dos. Y se puede comentar uno propio, que entonces es una bitacora de como
+ * va --"ya le hable, falta que conteste"-- que es justo lo que se pierde cuando esas cosas se
+ * dicen por fuera.
+ */
+export async function comentarPendiente(
+  tx: Cliente,
+  quien: Quien,
+  datos: { id: string; texto: string },
+): Promise<Resultado> {
+  const texto = datos.texto.trim();
+  if (texto.length === 0) return { error: "El comentario no puede ir vacio." };
+  if (texto.length > LARGO_COMENTARIO) {
+    return { error: `El comentario no puede pasar de ${LARGO_COMENTARIO} caracteres.` };
+  }
+  const p = await mio(tx, quien, datos.id);
+  if (!p) return { error: "Ese pendiente no existe o no es tuyo." };
+
+  const c = await tx.pendienteComentario.create({
+    data: { pendienteId: p.id, userId: quien.userId, texto },
+    select: { id: true },
+  });
+  return { id: c.id };
+}
+
+/** Borrar un comentario: el PROPIO. Lo que dijo el otro no se toca. */
+export async function borrarComentario(
+  tx: Cliente,
+  quien: Quien,
+  comentarioId: string,
+): Promise<Resultado> {
+  const c = await tx.pendienteComentario.findFirst({
+    // Las dos condiciones: que sea mio Y que siga siendo de un pendiente que tengo. La
+    // segunda sobra hoy, pero el dia que alguien deje de compartir un pendiente no debe poder
+    // seguir borrando cosas de un hilo al que ya no pertenece.
+    where: {
+      id: comentarioId,
+      userId: quien.userId,
+      pendiente: { participantes: { some: { userId: quien.userId } } },
+    },
+    select: { id: true },
+  });
+  if (!c) return { error: "Ese comentario no existe o no es tuyo." };
+
+  await tx.pendienteComentario.delete({ where: { id: c.id } });
+  return { id: c.id };
+}
+
 /** Que la otra persona sea de mi misma sucursal. Es el unico lugar donde se decide eso. */
 async function alcanzable(tx: Cliente, quien: Quien, userId: string): Promise<boolean> {
   if (userId === quien.userId) return false;

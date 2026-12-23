@@ -548,6 +548,7 @@ model User {
   pendientesCreados         Pendiente[]                @relation("PendienteCreatedBy")
   pendientes                PendienteParticipante[]    @relation("PendienteParticipante")
   pendientesCompartidos     PendienteParticipante[]    @relation("PendienteCompartidoPor")
+  comentariosEnPendientes   PendienteComentario[]      @relation("PendienteComentarioDe")
 
   @@index([organizationId])
   @@map("users")
@@ -630,9 +631,29 @@ model Pendiente {
   imagenMime      String?
   imagenNombre    String?
   participantes   PendienteParticipante[]
+  comentarios     PendienteComentario[]
 
   @@index([sucursalId])
   @@map("pendientes")
+}
+
+/// Un comentario en un pendiente: lo que se dicen quienes lo comparten.
+///
+/// Lo ven los mismos que ven el pendiente y nadie mas, igual que todo lo demas de la libreta.
+/// Sin esto, dos personas que comparten una tarea tienen que salirse a WhatsApp para decirse
+/// "ya le hable al proveedor, falta que conteste", y entonces lo que paso con la tarea deja de
+/// vivir junto a la tarea.
+model PendienteComentario {
+  id          String    @id @default(cuid())
+  pendienteId String
+  pendiente   Pendiente @relation(fields: [pendienteId], references: [id], onDelete: Cascade)
+  userId      String?
+  user        User?     @relation("PendienteComentarioDe", fields: [userId], references: [id])
+  texto       String
+  createdAt   DateTime  @default(now())
+
+  @@index([pendienteId, createdAt])
+  @@map("pendiente_comentarios")
 }
 
 /// Quien tiene este pendiente en su lista, y si YA LO HIZO.

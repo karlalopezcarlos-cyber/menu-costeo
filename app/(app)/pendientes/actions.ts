@@ -5,6 +5,8 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { cargarLibreta, type Libreta } from "@/lib/pendientes/lista";
 import {
   anotarPendiente,
+  borrarComentario,
+  comentarPendiente,
   compartirPendiente,
   corregirPendiente,
   mandarPendiente,
@@ -91,6 +93,20 @@ export async function compartir(id: string, conUserId: string): Promise<Respuest
 export async function mandar(id: string, aUserId: string): Promise<Respuesta> {
   const quien = await quienSoy();
   const resultado = await prisma.$transaction((tx) => mandarPendiente(tx, quien, { id, aUserId }));
+  return conLibreta(quien, resultado);
+}
+
+export async function comentar(id: string, texto: string): Promise<Respuesta> {
+  const quien = await quienSoy();
+  const resultado = await prisma.$transaction((tx) => comentarPendiente(tx, quien, { id, texto }));
+  return conLibreta(quien, resultado);
+}
+
+export async function quitarComentario(comentarioId: string): Promise<Respuesta> {
+  const quien = await quienSoy();
+  const resultado = await prisma.$transaction((tx) =>
+    borrarComentario(tx, quien, comentarioId),
+  );
   return conLibreta(quien, resultado);
 }
 

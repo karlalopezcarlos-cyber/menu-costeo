@@ -6,12 +6,14 @@ import type { Libreta, Pendiente } from "@/lib/pendientes/lista";
 import {
   anotar,
   cambiarCaptura,
+  comentar,
   compartir,
   corregir,
   mandar,
   palomear,
   quitar,
   quitarCaptura,
+  quitarComentario,
   verLibreta,
 } from "@/app/(app)/pendientes/actions";
 
@@ -26,6 +28,16 @@ import {
  * consulta. Cada accion devuelve la libreta entera ya recalculada del lado del servidor, asi
  * que el avance nunca se calcula aqui y no se puede desincronizar.
  */
+/** La hora de un comentario, corta: el dia y la hora, sin el ano que nadie necesita. */
+function cuando(fecha: Date): string {
+  return new Date(fecha).toLocaleString("es-MX", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export default function PanelDePendientes({
   abierto,
   onCerrar,
@@ -275,6 +287,10 @@ function Renglon({
   const [borrador, setBorrador] = useState(p.texto);
   const [pasando, setPasando] = useState(false);
   const [destino, setDestino] = useState("");
+  // El hilo arranca abierto cuando ya hay algo dicho: un comentario que hay que ir a buscar
+  // es un comentario que nadie lee.
+  const [verHilo, setVerHilo] = useState(p.comentarios.length > 0);
+  const [comentario, setComentario] = useState("");
   const [verCaptura, setVerCaptura] = useState(false);
 
   return (
@@ -326,6 +342,17 @@ function Renglon({
                 className="font-medium text-brand-600 hover:underline"
               >
                 {verCaptura ? "ocultar captura" : "ver captura"}
+              </button>
+            )}
+            {p.comentarios.length > 0 && !verHilo && (
+              <button
+                type="button"
+                onClick={() => setVerHilo(true)}
+                className="font-medium text-brand-600 hover:underline"
+              >
+                {p.comentarios.length === 1
+                  ? "1 comentario"
+                  : `${p.comentarios.length} comentarios`}
               </button>
             )}
           </div>
@@ -393,12 +420,70 @@ function Renglon({
             )}
             <button
               type="button"
+              onClick={() => setVerHilo((v) => !v)}
+              className="font-medium text-neutral-500 hover:text-neutral-800"
+            >
+              {verHilo ? "Ocultar comentarios" : "Comentar"}
+            </button>
+            <button
+              type="button"
               onClick={() => aplicar(quitar(p.id))}
               className="font-medium text-neutral-500 hover:text-red-600"
             >
               Eliminar
             </button>
           </div>
+
+          {verHilo && (
+            <div className="mt-2 space-y-2 border-t border-neutral-100 pt-2">
+              {p.comentarios.map((c) => (
+                <div key={c.id} className="flex items-start gap-2 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-neutral-700">
+                      <span className="font-semibold text-neutral-800">{c.autor}</span>{" "}
+                      <span className="text-neutral-400">{cuando(c.cuando)}</span>
+                    </p>
+                    <p className="whitespace-pre-line text-neutral-600">{c.texto}</p>
+                  </div>
+                  {/* Solo los propios: lo que dijo el otro no se borra. */}
+                  {c.mio && (
+                    <button
+                      type="button"
+                      onClick={() => aplicar(quitarComentario(c.id))}
+                      className="shrink-0 text-neutral-400 hover:text-red-600"
+                      aria-label="Borrar mi comentario"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              ))}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!comentario.trim()) return;
+                  aplicar(comentar(p.id, comentario));
+                  setComentario("");
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  value={comentario}
+                  onChange={(e) => setComentario(e.target.value)}
+                  maxLength={1000}
+                  placeholder="Escribe un comentario..."
+                  className="min-w-0 flex-1 rounded-md border border-neutral-300 px-2 py-1 text-xs focus:border-neutral-400 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={ocupado || !comentario.trim()}
+                  className="shrink-0 rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 disabled:opacity-50"
+                >
+                  Enviar
+                </button>
+              </form>
+            </div>
+          )}
 
           {pasando && (
             <div className="mt-2 rounded-md bg-neutral-50 p-2">
