@@ -12,7 +12,7 @@ import { createExpense, type ExpenseState } from "../actions";
 const initialState: ExpenseState = {};
 
 /** Una sola definicion para el encabezado y los renglones: si se separan, dejan de alinearse. */
-const COLUMNAS = "sm:grid-cols-[minmax(0,2fr)_minmax(0,1.5fr)_7.5rem_4.5rem_7rem_4rem]";
+const COLUMNAS = "sm:grid-cols-[minmax(0,2fr)_minmax(0,1.5fr)_4.5rem_7.5rem_7rem_4rem]";
 
 type Concepto = {
   id: string;
@@ -214,8 +214,11 @@ export default function ExpenseForm({
         <div className={`hidden gap-2 px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500 sm:grid ${COLUMNAS}`}>
           <span>Concepto</span>
           <span>Tipo de gasto</span>
+          {/* El mismo orden que en compras --impuesto, total, lo que resulta--, porque son la
+              misma captura hecha dos veces y cambiarles el acomodo hace que la mano se
+              equivoque de casilla al pasar de una a la otra. */}
+          <span className="text-right">Impuesto</span>
           <span className="text-right">Total con IVA</span>
-          <span className="text-right">IVA %</span>
           <span className="text-right">Monto sin IVA</span>
           <span />
         </div>
@@ -276,19 +279,6 @@ export default function ExpenseForm({
                 type="number"
                 step="any"
                 min="0"
-                placeholder="0.00"
-                aria-label="Total con IVA, como viene en el papel"
-                title="Lo que dice el papel, con IVA adentro. La app saca el monto sin IVA."
-                value={renglon.total}
-                onChange={(e) => cambiar(renglon.key, { total: e.target.value })}
-                onBlur={(e) => alSalirDelCampo(renglon.key, "total", e.target.value)}
-                className="w-full rounded-md border border-neutral-200 px-3 py-2 text-right text-sm"
-              />
-
-              <input
-                type="number"
-                step="any"
-                min="0"
                 max="100"
                 aria-label="IVA en por ciento"
                 value={tasaDe(renglon)}
@@ -299,6 +289,19 @@ export default function ExpenseForm({
                 onChange={(e) => cambiar(renglon.key, { ivaOverride: e.target.value })}
                 title="IVA de este renglon, en por ciento. Lo propone el tipo de gasto y se puede corregir."
                 className="w-full rounded-md border border-neutral-200 px-2 py-2 text-right text-sm"
+              />
+
+              <input
+                type="number"
+                step="any"
+                min="0"
+                placeholder="0.00"
+                aria-label="Total con IVA, como viene en el papel"
+                title="Lo que dice el papel, con IVA adentro. La app saca el monto sin IVA."
+                value={renglon.total}
+                onChange={(e) => cambiar(renglon.key, { total: e.target.value })}
+                onBlur={(e) => alSalirDelCampo(renglon.key, "total", e.target.value)}
+                className="w-full rounded-md border border-neutral-200 px-3 py-2 text-right text-sm"
               />
 
               {/* El monto sin IVA, que es lo que se guarda y lo que entra al Estado de
