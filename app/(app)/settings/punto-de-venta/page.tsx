@@ -81,15 +81,18 @@ export default async function PuntoDeVentaSettingsPage() {
             <li>Palomea <strong>Habilitar integracion con ERP</strong>.</li>
             <li>
               En la tabla de arriba, renglon <strong>Ventas-ERP</strong>: pega la URL, Metodo{" "}
-              <strong>POST</strong>, Content-Type <strong>application/json</strong>.
+              <strong>POST</strong>, Content-Type <strong>application/json</strong>. El metodo
+              viene en GET; cambialo. En GET la peticion viaja sin las ventas adentro.
             </li>
             <li>
               Abajo, con <strong>Agregar</strong>: Catalogo <strong>Ventas-ERP</strong>, KEY{" "}
               <strong>x-api-key</strong>, VALUE la llave, TIPO <strong>Encabezado</strong>.
             </li>
             <li>
-              En Envios de Ventas elige <strong>Intervalo de tiempo</strong>. Con &quot;Al
-              finalizar la venta&quot; el cajero espera a que Fondo conteste en cada cobro.
+              En Envios de Ventas, para probar usa <strong>Al finalizar la venta</strong>: cada
+              cobro llega al momento y aqui abajo se ve si funciono. Ya que funcione, cambialo a{" "}
+              <strong>Intervalo de tiempo</strong>, porque asi manda en segundo plano cada 5
+              minutos; con la otra opcion el cajero espera a que Fondo conteste en cada cobro.
             </li>
           </ol>
         </div>
