@@ -1,0 +1,123 @@
+import { prisma } from "@/lib/prisma";
+import { requireSucursalContext } from "@/lib/tenant";
+import { ZONA_HORARIA } from "@/lib/format";
+import SettingsNav from "../SettingsNav";
+import ConexionPanel from "./ConexionPanel";
+
+/**
+ * El nombre con el que se le dicta la direccion a quien configura la caja.
+ *
+ * Lleva el www a proposito: el middleware manda fondomx.com al canonico con un 308, pero no
+ * todos los clientes HTTP siguen un redireccionamiento en POST y el de Soft Restaurant es
+ * viejo. Si alguna vez corre en otro lado, NEXT_PUBLIC_APP_URL manda.
+ */
+const BASE = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") || "https://www.fondomx.com";
+
+function momento(valor: Date): string {
+  return valor.toLocaleString("es-MX", {
+    timeZone: ZONA_HORARIA,
+    day: "2-digit",
+    month: "2-digit",
+    year: "2-digit",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export default async function PuntoDeVentaSettingsPage() {
+  const user = await requireSucursalContext();
+  const esDueno = user.role === "OWNER";
+
+  const [sucursal, conexion, envios] = await Promise.all([
+    prisma.sucursal.findUnique({ where: { id: user.sucursalId }, select: { name: true } }),
+    esDueno
+      ? prisma.posConexion.findUnique({
+          where: { sucursalId: user.sucursalId },
+          select: { token: true, activa: true, idEmpresa: true, ultimoEnvioEn: true },
+        })
+      : null,
+    prisma.posEnvio.findMany({
+      where: { sucursalId: user.sucursalId },
+      orderBy: { createdAt: "desc" },
+      take: 10,
+      select: { id: true, ventas: true, estado: true, detalle: true, createdAt: true },
+    }),
+  ]);
+  if (!sucursal) return null;
+
+  return (
+    <div className="max-w-3xl space-y-6">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Configuracion</h1>
+        <SettingsNav active="/settings/punto-de-venta" role={user.role} />
+        <p className="mt-3 text-sm text-neutral-500">
+          Soft Restaurant puede mandarle las ventas a Fondo solo, cada cierto rato, sin que nadie
+          baje ni suba un archivo. Aqui sale lo que hay que teclear en la caja de{" "}
+          <strong>{sucursal.name}</strong>. Cada sucursal tiene su propia llave.
+        </p>
+      </div>
+
+      <ConexionPanel
+        esDueno={esDueno}
+        sucursalName={sucursal.name}
+        url={`${BASE}/api/pos/ventas`}
+        conexion={
+          conexion
+            ? {
+                token: conexion.token,
+                activa: conexion.activa,
+                idEmpresa: conexion.idEmpresa,
+                ultimoEnvio: conexion.ultimoEnvioEn ? momento(conexion.ultimoEnvioEn) : null,
+              }
+            : null
+        }
+      />
+
+      {esDueno && (
+        <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
+          <p className="text-sm font-medium text-neutral-700">Donde se teclea, en Soft Restaurant</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-neutral-600">
+            <li>Configuracion → Interfaz con ERP y PMS → Configuracion ERP y PMS.</li>
+            <li>Palomea <strong>Habilitar integracion con ERP</strong>.</li>
+            <li>
+              En la tabla de arriba, renglon <strong>Ventas-ERP</strong>: pega la URL, Metodo{" "}
+              <strong>POST</strong>, Content-Type <strong>application/json</strong>.
+            </li>
+            <li>
+              Abajo, con <strong>Agregar</strong>: Catalogo <strong>Ventas-ERP</strong>, KEY{" "}
+              <strong>x-api-key</strong>, VALUE la llave, TIPO <strong>Encabezado</strong>.
+            </li>
+            <li>
+              En Envios de Ventas elige <strong>Intervalo de tiempo</strong>. Con &quot;Al
+              finalizar la venta&quot; el cajero espera a que Fondo conteste en cada cobro.
+            </li>
+          </ol>
+        </div>
+      )}
+
+      <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
+        <p className="text-sm font-medium text-neutral-700">Ultimos envios</p>
+        {envios.length === 0 ? (
+          <p className="mt-2 text-sm text-neutral-400">
+            Todavia no llega nada. En cuanto la caja mande el primero aparece aqui.
+          </p>
+        ) : (
+          <ul className="mt-2 space-y-2">
+            {envios.map((envio) => (
+              <li
+                key={envio.id}
+                className="border-t border-neutral-100 pt-2 text-sm first:border-0 first:pt-0"
+              >
+                <p className="text-neutral-700">
+                  {envio.ventas === 1 ? "1 venta" : `${envio.ventas} ventas`}
+                  <span className="text-neutral-400"> · {momento(envio.createdAt)}</span>
+                </p>
+                {envio.detalle && <p className="text-xs text-neutral-500">{envio.detalle}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -23,6 +23,7 @@ const TABS: { href: string; label: string; soloDueno: boolean; soloCuentas?: boo
   { href: "/settings/fiscal", label: "Datos fiscales", soloDueno: true },
   { href: "/settings/orden-compra", label: "Orden de compra", soloDueno: true },
   { href: "/settings/store", label: "Tienda en linea", soloDueno: true },
+  { href: "/settings/punto-de-venta", label: "Punto de venta", soloDueno: true },
   { href: "/settings/users", label: "Usuarios", soloDueno: false },
 ];
 

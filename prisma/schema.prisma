@@ -205,6 +205,8 @@ model Organization {
   documentosDeCompra        PurchaseDocument[]
   bitacoraDeCompras         PurchaseActivity[]
   bitacoraDeTablajeria      PortioningActivity[]
+  conexionesDePos          PosConexion[]
+  enviosDePos              PosEnvio[]
   cuentas                   Account[]
   movimientosDeCuenta       AccountMovement[]
   arqueos                   ArqueoDeCuenta[]
@@ -468,6 +470,8 @@ model Sucursal {
   documentosDeCompra        PurchaseDocument[]
   bitacoraDeCompras         PurchaseActivity[]
   bitacoraDeTablajeria      PortioningActivity[]
+  conexionDePos            PosConexion?
+  enviosDePos              PosEnvio[]
   cuentas                   Account[]
   movimientosDeCuenta       AccountMovement[]
   arqueos                   ArqueoDeCuenta[]
@@ -539,6 +543,7 @@ model User {
   documentosDeCompra        PurchaseDocument[]         @relation("PurchaseDocumentCreatedBy")
   bitacoraDeCompras         PurchaseActivity[]         @relation("PurchaseActivityCreatedBy")
   bitacoraDeTablajeria      PortioningActivity[]       @relation("PortioningActivityCreatedBy")
+  conexionesDePos          PosConexion[]              @relation("PosConexionCreatedBy")
   cuentasCreadas            Account[]                  @relation("AccountCreatedBy")
   movimientosCreados        AccountMovement[]          @relation("AccountMovementCreatedBy")
   movimientosConciliados    AccountMovement[]          @relation("AccountMovementReconciledBy")
@@ -2754,4 +2759,78 @@ model CierreDePeriodo {
   @@index([sucursalId, reabiertoEn])
   @@index([organizationId])
   @@map("cierres_de_periodo")
+}
+
+// =====================================================================================
+// Punto de venta: lo que Soft Restaurant manda solo
+// =====================================================================================
+
+/// La llave con la que el punto de venta de una sucursal le habla a Fondo.
+///
+/// Soft Restaurant 11 trae de fabrica un modulo que manda cada venta a una direccion que uno
+/// le configura, con un encabezado propio. Eso quita de en medio toda la cadena de hoy --bajar
+/// el reporte, subirlo, mapear columnas-- pero abre una puerta sin sesion, asi que la puerta
+/// tiene su propia llave y es por sucursal: si una se filtra, se cambia esa y nada mas.
+///
+/// El token se guarda en claro a proposito. No es la contrasena de nadie: es un valor que hay
+/// que poder leer y dictar para configurar una caja, y lo unico que permite es dejar ventas en
+/// UNA sucursal. Se cambia desde la pantalla cuando haga falta.
+model PosConexion {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id])
+  /// Una por sucursal: la llave ES la sucursal, por eso no hace falta que el POS diga cual es.
+  sucursalId      String       @unique
+  sucursal        Sucursal     @relation(fields: [sucursalId], references: [id])
+  token           String       @unique
+  /// Lo que el POS dice ser (IdEmpresa, ej. SR11.0L05MX08394). Se graba cuando llega el primer
+  /// envio y despues sirve para notar que alguien apunto la caja equivocada a esta llave.
+  idEmpresa       String?
+  activa          Boolean      @default(true)
+  /// Cuando llego el ultimo envio. Es el dato que contesta "¿sigue conectado?" de un vistazo.
+  ultimoEnvioEn   DateTime?
+  createdByUserId String?
+  createdBy       User?        @relation("PosConexionCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime     @default(now())
+
+  envios PosEnvio[]
+
+  @@index([organizationId])
+  @@map("pos_conexiones")
+}
+
+/// Cada envio que llega del punto de venta, tal como llego.
+///
+/// Se guarda el cuerpo crudo antes de intentar entenderlo, y esa es la decision importante: es
+/// una integracion con un sistema ajeno del que no controlamos nada. Si manana cambia un campo
+/// o interpretamos mal un impuesto, el dato original sigue aqui y se puede volver a procesar.
+/// Sin esto, un error de lectura seria una venta perdida para siempre.
+model PosEnvio {
+  id             String         @id @default(cuid())
+  organizationId String
+  organization   Organization   @relation(fields: [organizationId], references: [id])
+  sucursalId     String
+  sucursal       Sucursal       @relation(fields: [sucursalId], references: [id])
+  conexionId     String
+  conexion       PosConexion    @relation(fields: [conexionId], references: [id], onDelete: Cascade)
+  cuerpo         Json
+  /// Cuantas ventas traia el envio, contadas al recibirlo. Sirve para ver de un vistazo si el
+  /// POS esta mandando algo o mandando sobres vacios.
+  ventas         Int            @default(0)
+  estado         PosEnvioEstado @default(RECIBIDO)
+  /// Por que fallo, cuando fallo. En espanol, para que se entienda sin abrir el JSON.
+  detalle        String?
+  createdAt      DateTime       @default(now())
+
+  @@index([sucursalId, createdAt])
+  @@index([organizationId, estado])
+  @@map("pos_envios")
+}
+
+enum PosEnvioEstado {
+  /// Llego y se guardo. Todavia no se convierte en ventas de Fondo.
+  RECIBIDO
+  PROCESADO
+  /// Llego pero no se pudo leer. El cuerpo sigue guardado para poder mirarlo.
+  ERROR
 }
