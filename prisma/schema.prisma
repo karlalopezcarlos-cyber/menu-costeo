@@ -204,6 +204,7 @@ model Organization {
   asociacionesProveedor     SupplierItemMapping[]
   documentosDeCompra        PurchaseDocument[]
   bitacoraDeCompras         PurchaseActivity[]
+  bitacoraDeTablajeria      PortioningActivity[]
   cuentas                   Account[]
   movimientosDeCuenta       AccountMovement[]
   arqueos                   ArqueoDeCuenta[]
@@ -466,6 +467,7 @@ model Sucursal {
   costeadores               Costeador[]
   documentosDeCompra        PurchaseDocument[]
   bitacoraDeCompras         PurchaseActivity[]
+  bitacoraDeTablajeria      PortioningActivity[]
   cuentas                   Account[]
   movimientosDeCuenta       AccountMovement[]
   arqueos                   ArqueoDeCuenta[]
@@ -536,6 +538,7 @@ model User {
   asociacionesProveedor     SupplierItemMapping[]      @relation("SupplierItemMappingCreatedBy")
   documentosDeCompra        PurchaseDocument[]         @relation("PurchaseDocumentCreatedBy")
   bitacoraDeCompras         PurchaseActivity[]         @relation("PurchaseActivityCreatedBy")
+  bitacoraDeTablajeria      PortioningActivity[]       @relation("PortioningActivityCreatedBy")
   cuentasCreadas            Account[]                  @relation("AccountCreatedBy")
   movimientosCreados        AccountMovement[]          @relation("AccountMovementCreatedBy")
   movimientosConciliados    AccountMovement[]          @relation("AccountMovementReconciledBy")
@@ -2368,6 +2371,44 @@ enum PurchaseActivityType {
   RENGLON_EDITADO
   RENGLON_BORRADO
   DATOS_EDITADOS
+}
+
+/// Bitacora de una tablajeria: quien la registro, quien la corrigio despues y que cambio.
+///
+/// Misma razon que en las compras, y si acaso mas fuerte: el costo de una porcion no sale de
+/// ninguna factura, sale de aqui. Si alguien corrige tres semanas despues cuanto camaron entro,
+/// cambia el costo de cada platillo que lleva esa porcion, hacia adelante y en los reportes.
+/// Eso no puede quedar anonimo.
+///
+/// Va por folio y no por llave foranea a proposito: cuando la transformacion se borra, ese es
+/// justo el movimiento que hay que poder ver despues.
+model PortioningActivity {
+  id              String                 @id @default(cuid())
+  organizationId  String
+  organization    Organization           @relation(fields: [organizationId], references: [id])
+  sucursalId      String
+  sucursal        Sucursal               @relation(fields: [sucursalId], references: [id])
+  /// Folio de la transformacion (el POR-0057 que se ve en la lista).
+  folio           Int
+  type            PortioningActivityType
+  /// Ya redactado y en espanol, con lo que cambio y de que a que. Se guarda hecho texto para
+  /// que siga diciendo lo mismo dentro de un anio, aunque el producto se haya renombrado.
+  message         String
+  createdByUserId String?
+  createdBy       User?                  @relation("PortioningActivityCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime               @default(now())
+
+  @@index([organizationId, folio, createdAt])
+  @@map("portioning_activities")
+}
+
+enum PortioningActivityType {
+  REGISTRADA
+  EDITADA
+  BORRADA
+  /// Alguien llevo el rendimiento de esta tanda a la ficha del producto, lo que recostea todas
+  /// sus compras. Es la accion mas cara de esta pantalla y hasta hoy no dejaba rastro.
+  RENDIMIENTO_APLICADO
 }
 
 // =====================================================================================

@@ -12,9 +12,24 @@ import {
   type TransformationProduct,
   type TransformationResult,
 } from "@/lib/transformations";
-import { createTransformation } from "../actions";
+import { createTransformation, updateTransformation } from "../actions";
 
 const initialState: { error?: string } = {};
+
+/**
+ * Una transformacion que ya existe y se viene a corregir. Cuando viene, la misma pantalla
+ * sirve para las dos cosas: capturar y arreglar son la misma captura, y mantener dos
+ * pantallas gemelas termina en que una calcula distinto que la otra.
+ */
+export type TransformacionParaCorregir = {
+  entryId: string;
+  folioLabel: string;
+  date: string;
+  sourceProductId: string;
+  initialQty: string;
+  comment: string;
+  outputs: { productId: string; qty: string; ref: string }[];
+};
 
 type OutputRow = {
   key: string;
@@ -42,19 +57,33 @@ export type TransformationTemplateOption = {
 export default function TransformationForm({
   products,
   templates,
+  corregir,
 }: {
   products: TransformationProduct[];
   templates: TransformationTemplateOption[];
+  corregir?: TransformacionParaCorregir;
 }) {
-  const [state, formAction, pending] = useActionState(createTransformation, initialState);
-  const [sourceId, setSourceId] = useState("");
-  const [initialQty, setInitialQty] = useState("");
-  const [rows, setRows] = useState<OutputRow[]>([nuevaFila()]);
+  const accion = useMemo(
+    () => (corregir ? updateTransformation.bind(null, corregir.entryId) : createTransformation),
+    [corregir],
+  );
+  const [state, formAction, pending] = useActionState(accion, initialState);
+  const [sourceId, setSourceId] = useState(corregir?.sourceProductId ?? "");
+  const [initialQty, setInitialQty] = useState(corregir?.initialQty ?? "");
+  const [rows, setRows] = useState<OutputRow[]>(() =>
+    corregir && corregir.outputs.length > 0
+      ? corregir.outputs.map((o) => ({ ...nuevaFila(), ...o }))
+      : [nuevaFila()],
+  );
   const [templateId, setTemplateId] = useState("");
   // Con el catalogo completo en los selectores, encontrar el camaron entre cientos de productos
   // es el trabajo mas lento de la captura. Por omision solo se ofrece lo que aparece en alguna
   // plantilla, que es lo que de verdad se transforma; el resto sigue a un clic de distancia.
-  const [soloPlantillas, setSoloPlantillas] = useState(true);
+  //
+  // Al corregir se abre sin filtro: lo que ya esta capturado pudo no salir de ninguna
+  // plantilla, y esconderlo detras de una casilla es la forma mas rapida de que alguien lo
+  // pierda sin darse cuenta.
+  const [soloPlantillas, setSoloPlantillas] = useState(!corregir);
   /** Rendimiento tecleado. Vacio = el que sale de las cantidades capturadas. */
   const [rendimiento, setRendimiento] = useState("");
 
@@ -293,7 +322,7 @@ export default function TransformationForm({
 
   return (
     <form action={formAction} onKeyDown={blockEnterSubmit} className="space-y-4">
-      {templates.length === 0 && (
+      {templates.length === 0 && !corregir && (
         <p className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-600">
           Todavia no tienes plantillas.{" "}
           <Link href="/portioning/templates/new" className="font-medium text-brand-600 underline-offset-2 hover:underline">
@@ -312,7 +341,7 @@ export default function TransformationForm({
         </p>
       )}
 
-      {templates.length > 0 && (
+      {templates.length > 0 && !corregir && (
         <div className="flex flex-wrap items-end gap-3 rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
           <div className="space-y-1">
             <label htmlFor="plantilla" className="text-sm font-medium text-neutral-700">
@@ -360,7 +389,7 @@ export default function TransformationForm({
             name="date"
             type="date"
             required
-            defaultValue={hoy()}
+            defaultValue={corregir?.date ?? hoy()}
             className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
           />
         </div>
@@ -658,6 +687,7 @@ export default function TransformationForm({
         <input
           id="comment"
           name="comment"
+          defaultValue={corregir?.comment ?? ""}
           placeholder="Ej. camaron de la caja chica, venia muy maltratado"
           className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
         />
@@ -671,7 +701,7 @@ export default function TransformationForm({
           disabled={pending || !resultado}
           className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800 disabled:opacity-50"
         >
-          {pending ? "Guardando..." : "Guardar transformacion"}
+          {pending ? "Guardando..." : corregir ? "Guardar cambios" : "Guardar transformacion"}
         </button>
         <Link href="/portioning" className="text-sm text-neutral-500 hover:underline">
           Cancelar

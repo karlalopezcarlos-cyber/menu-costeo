@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { formatMoney } from "@/lib/format";
@@ -269,7 +270,14 @@ export default function TransformationsTable({
                   key={row.id}
                   className="border-t border-neutral-100 align-top transition-colors hover:bg-neutral-50"
                 >
-                  <td className="px-4 py-3 text-neutral-500">{row.folioLabel}</td>
+                  <td className="px-4 py-3">
+                    <Link
+                      href={`/portioning/${row.folio}`}
+                      className="font-medium text-neutral-500 transition-colors hover:text-brand-600"
+                    >
+                      {row.folioLabel}
+                    </Link>
+                  </td>
                   <td className="px-4 py-3 text-neutral-500">{row.dateLabel}</td>
                   <td className="px-4 py-3">
                     <p className="font-medium text-neutral-900">{row.productName}</p>

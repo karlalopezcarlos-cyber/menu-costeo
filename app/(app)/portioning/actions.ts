@@ -6,13 +6,11 @@ import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
-import {
-  computeTransformation,
-  resolveRefQtyPerUnit,
-  TransformationError,
-  type TransformationOutputInput,
-} from "@/lib/transformations";
+import { computeTransformation, TransformationError } from "@/lib/transformations";
 import { loadTransformationProducts } from "@/lib/transformation-options";
+import { armarSalidas, filasConDatos } from "@/lib/portioning/captura";
+import { editarTransformacion, recostearSalidas } from "@/lib/portioning/editar";
+import { anotarEnBitacora, fechaDeTransformacion } from "@/lib/portioning/bitacora";
 import { recalcProductCostsForYield } from "@/lib/costing";
 import type { UnitValue } from "@/lib/units";
 
@@ -57,56 +55,13 @@ export async function createTransformation(
     const source = porId.get(sourceProductId);
     if (!source) return { error: "El producto que entro no existe o esta archivado." };
 
-    const outputIds = formData.getAll("outputProductId").map((v) => String(v).trim());
-    const outputQtys = formData.getAll("outputQty").map((v) => String(v).trim());
-    const outputRefs = formData.getAll("outputRefQty").map((v) => String(v).trim());
+    const capturadas = filasConDatos(
+      formData.getAll("outputProductId").map((v) => String(v)),
+      formData.getAll("outputQty").map((v) => String(v)),
+      formData.getAll("outputRefQty").map((v) => String(v)),
+    );
 
-    const capturadas = outputIds
-      .map((productId, i) => ({ productId, qty: outputQtys[i] ?? "", ref: outputRefs[i] ?? "" }))
-      .filter((o) => o.productId && o.qty);
-
-    if (capturadas.length === 0) {
-      return { error: "Captura al menos un producto que haya salido, con su cantidad." };
-    }
-
-    const vistos = new Set<string>();
-    const outputs: TransformationOutputInput[] = [];
-    for (const fila of capturadas) {
-      const output = porId.get(fila.productId);
-      if (!output) return { error: "Uno de los productos que salieron no existe o esta archivado." };
-      if (output.id === source.id) {
-        return { error: `${output.name} no puede entrar y salir en la misma transformacion.` };
-      }
-      if (vistos.has(output.id)) {
-        return { error: `${output.name} esta capturado dos veces. Juntalo en un solo renglon.` };
-      }
-      vistos.add(output.id);
-
-      // La referencia que se teclea en la pantalla manda sobre la de la ficha: el dia que se
-      // cortaron porciones de 25 g en vez de 20, se captura 25 y el costo sale bien.
-      let refQty: Decimal | null = null;
-      if (fila.ref) {
-        const tecleada = new Decimal(fila.ref);
-        if (tecleada.gt(0)) refQty = tecleada;
-      }
-      refQty ??= resolveRefQtyPerUnit(source.baseUnit, output);
-      // Con una sola salida el gramaje da igual: todo lo que entro se va a esa salida se mida
-      // como se mida. Solo hace falta cuando hay varias y hay que repartir entre ellas.
-      if (!refQty && capturadas.length === 1) refQty = new Decimal(1);
-      if (!refQty) {
-        return {
-          error: `Como de esta tanda salieron varias cosas, necesito cuanto ${source.baseUnitLabel} de ${source.name} lleva cada ${output.name}, para repartir el costo. Capturalo en el renglon.`,
-        };
-      }
-
-      outputs.push({
-        productId: output.id,
-        productName: output.name,
-        qty: fila.qty,
-        refQtyPerUnit: refQty,
-        extraCostPerUnit: output.extraCostPerUnit,
-      });
-    }
+    const outputs = armarSalidas(porId, source, capturadas);
 
     const calculo = computeTransformation(initialQty, source.grossUnitCost, outputs);
 
@@ -121,11 +76,13 @@ export async function createTransformation(
         select: { nextPortioningFolio: true },
       });
 
+      const folio = org.nextPortioningFolio - 1;
+
       await tx.portioningEntry.create({
         data: {
           organizationId: user.organizationId,
           sucursalId: user.sucursalId,
-          folio: org.nextPortioningFolio - 1,
+          folio,
           type: esPorcionamiento ? "PORTIONING" : "CLEANING",
           date: fecha,
           productId: source.id,
@@ -165,6 +122,15 @@ export async function createTransformation(
           },
         });
       }
+
+      await anotarEnBitacora(tx, {
+        organizationId: user.organizationId,
+        sucursalId: user.sucursalId,
+        folio,
+        type: "REGISTRADA",
+        message: `Registro ${fechaDeTransformacion(fecha)}: ${calculo.initialQty.toDecimalPlaces(3).toString()} ${source.baseUnitLabel} de ${source.name}.`,
+        createdByUserId: user.id,
+      });
     });
   } catch (error) {
     if (error instanceof TransformationError) return { error: error.message };
@@ -214,6 +180,17 @@ export async function aplicarRendimientoAlCatalogo(entryId: string) {
     rendimiento,
   );
 
+  // Esta es la accion mas cara de la pantalla --recostea todas las compras del producto-- y
+  // hasta hoy no dejaba rastro de quien la apreto.
+  await anotarEnBitacora(prisma, {
+    organizationId: entry.organizationId,
+    sucursalId: entry.sucursalId,
+    folio: entry.folio,
+    type: "RENDIMIENTO_APLICADO",
+    message: `Llevo el rendimiento de ${rendimiento.toFixed(2)}% a la ficha del producto, lo que recosteo sus compras.`,
+    createdByUserId: user.id,
+  });
+
   revalidatePath("/portioning");
   revalidatePath("/products");
   revalidatePath("/recipes");
@@ -246,23 +223,19 @@ export async function deleteTransformation(entryId: string): Promise<{ error?: s
 
   await prisma.portioningEntry.delete({ where: { id: entry.id } });
 
-  for (const productId of [...new Set(afectados)]) {
-    const anterior = await prisma.portioningOutput.findFirst({
-      where: { productId, portioningEntry: { sucursalId: user.sucursalId } },
-      orderBy: { portioningEntry: { date: "desc" } },
-      select: { realUnitCost: true, portioningEntry: { select: { date: true } } },
-    });
+  await recostearSalidas(prisma, user.sucursalId, afectados);
 
-    await prisma.product.update({
-      where: { id: productId },
-      data: anterior
-        ? {
-            currentUnitCost: anterior.realUnitCost.toString(),
-            currentUnitCostUpdatedAt: anterior.portioningEntry.date,
-          }
-        : { currentUnitCost: "0", currentUnitCostUpdatedAt: null },
-    });
-  }
+  // La anotacion va despues de borrar y sobrevive al borrado, porque no cuelga de la
+  // transformacion sino del folio: que POR-0057 existio y alguien lo quito es justo lo que
+  // hay que poder ver cuando el costo de una porcion cambia sin explicacion.
+  await anotarEnBitacora(prisma, {
+    organizationId: user.organizationId,
+    sucursalId: user.sucursalId,
+    folio: entry.folio,
+    type: "BORRADA",
+    message: `Borro la transformacion del ${fechaDeTransformacion(entry.date)}.`,
+    createdByUserId: user.id,
+  });
 
   revalidatePath("/portioning");
   revalidatePath("/products");
@@ -270,4 +243,60 @@ export async function deleteTransformation(entryId: string): Promise<{ error?: s
   revalidatePath("/inventory");
   revalidatePath("/audit");
   return {};
+}
+
+/**
+ * Corrige una transformacion ya guardada.
+ *
+ * El trabajo de verdad esta en lib/portioning/editar.ts, que recibe la transaccion de fuera
+ * para poder probarse contra la base y deshacerse. Aqui nada mas se juntan los datos de la
+ * pantalla y se decide a donde mandar a la persona al terminar.
+ */
+export async function updateTransformation(
+  entryId: string,
+  _prevState: TransformationState | undefined,
+  formData: FormData,
+): Promise<TransformationState> {
+  let folio: number | undefined;
+  try {
+    const user = await requireSucursalContext();
+    const catalogo = await loadTransformationProducts(user.organizationId, user.sucursalId);
+
+    const resultado = await prisma.$transaction((tx) =>
+      editarTransformacion(
+        tx,
+        { userId: user.id, organizationId: user.organizationId, sucursalId: user.sucursalId },
+        entryId,
+        catalogo,
+        {
+          dateRaw: String(formData.get("date") ?? "").trim(),
+          sourceProductId: String(formData.get("sourceProductId") ?? "").trim(),
+          initialQty: String(formData.get("initialQty") ?? "0"),
+          comment: String(formData.get("comment") ?? "").trim() || null,
+          filas: filasConDatos(
+            formData.getAll("outputProductId").map((v) => String(v)),
+            formData.getAll("outputQty").map((v) => String(v)),
+            formData.getAll("outputRefQty").map((v) => String(v)),
+          ),
+        },
+      ),
+    );
+
+    if (resultado.error) return { error: resultado.error };
+    folio = resultado.folio;
+  } catch (error) {
+    if (error instanceof TransformationError) return { error: error.message };
+    console.error("updateTransformation error:", error);
+    return {
+      error: `No se pudo guardar la correccion: ${error instanceof Error ? error.message.slice(0, 200) : "error desconocido"}`,
+    };
+  }
+
+  revalidatePath("/portioning");
+  revalidatePath(`/portioning/${folio}`);
+  revalidatePath("/products");
+  revalidatePath("/recipes");
+  revalidatePath("/inventory");
+  revalidatePath("/audit");
+  redirect("/portioning");
 }
