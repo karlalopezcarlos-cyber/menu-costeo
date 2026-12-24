@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Decimal from "decimal.js";
 import SearchableSelect from "../../_components/SearchableSelect";
 import { formatMoney } from "@/lib/format";
-import { totalDeGasto } from "@/lib/gastos/desglose";
+import { montoSinIva, totalDeGasto } from "@/lib/gastos/desglose";
 import {
   actualizarConceptoDeGasto,
   borrarConceptoDeGasto,
@@ -68,21 +68,30 @@ export default function ConceptoDelPapel({
 
   const [elegido, setElegido] = useState(productId ?? "");
   const [tipoElegido, setTipoElegido] = useState(categoryId ?? "");
-  const [monto, setMonto] = useState(amount);
   const [iva, setIva] = useState(ivaRate);
+  // Se teclea el total con IVA, igual que al capturar y que en compras. Lo guardado sigue
+  // siendo el monto sin IVA, asi que al abrir hay que volverlo a subir con su impuesto; si
+  // aqui se pidiera el neto y alla el bruto, el mismo recibo se capturaria distinto segun por
+  // donde se entrara, y eso se paga con un gasto mal registrado.
+  const [total, setTotal] = useState(() =>
+    String(totalDeGasto(amount || 0, ivaRate || 0)),
+  );
+
+  /** Lo que de verdad se guarda: el total tecleado menos el IVA que trae adentro. */
+  const monto = useMemo(() => montoSinIva(total || 0, iva || 0), [total, iva]);
 
   const porId = useMemo(() => new Map(conceptos.map((c) => [c.id, c])), [conceptos]);
   const tipoDelConcepto = porId.get(elegido)?.tipo ?? null;
 
-  const aPagar = useMemo(() => {
+  const sinImpuesto = useMemo(() => {
     try {
       const n = new Decimal(monto || 0);
       if (!n.isFinite() || n.lte(0)) return null;
-      return totalDeGasto(n, new Decimal(iva || 0));
+      return n.toNumber();
     } catch {
       return null;
     }
-  }, [monto, iva]);
+  }, [monto]);
 
   function eliminar() {
     if (
@@ -137,17 +146,19 @@ export default function ConceptoDelPapel({
           </div>
           <div className="space-y-1">
             <label htmlFor={`monto-${expenseId}`} className="text-xs font-medium text-neutral-500">
-              Monto sin IVA
+              Total con IVA
             </label>
+            {/* Lo que viaja al servidor sigue siendo el monto sin IVA: la base no cambio. */}
+            <input type="hidden" name="amount" value={monto} />
             <input
               id={`monto-${expenseId}`}
-              name="amount"
               type="text"
               inputMode="decimal"
               required
               disabled={bloqueado}
-              value={monto}
-              onChange={(e) => setMonto(e.target.value)}
+              value={total}
+              onChange={(e) => setTotal(e.target.value)}
+              title="Lo que dice el papel, con IVA adentro. La app saca el monto sin IVA."
               className="w-full rounded-md border border-neutral-200 px-3 py-2 text-right text-sm tabular-nums disabled:bg-neutral-50"
             />
           </div>
@@ -215,7 +226,7 @@ export default function ConceptoDelPapel({
         </div>
 
         <p className="text-xs text-neutral-500">
-          {aPagar !== null ? <>A pagar {formatMoney(aPagar)} · </> : null}
+          {sinImpuesto !== null ? <>Monto sin IVA {formatMoney(sinImpuesto)} · </> : null}
           {pago ? (
             <>
               Pagado desde {pago.accountName} ({formatMoney(pago.amount)})

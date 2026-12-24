@@ -6,7 +6,7 @@ import Decimal from "decimal.js";
 import { blockEnterSubmit } from "@/lib/ui/block-enter-submit";
 import SearchableSelect from "../../_components/SearchableSelect";
 import { formatMoney } from "@/lib/format";
-import { desgloseDeRecibo, totalDeGasto } from "@/lib/gastos/desglose";
+import { desgloseDeRecibo, montoSinIva } from "@/lib/gastos/desglose";
 import { createExpense, type ExpenseState } from "../actions";
 
 const initialState: ExpenseState = {};
@@ -25,7 +25,15 @@ type Concepto = {
 type Renglon = {
   key: string;
   productId: string;
-  amount: string;
+  /**
+   * Lo que dice el papel: el TOTAL, con IVA adentro.
+   *
+   * Se captura en bruto, igual que en compras. Antes se pedia el monto sin IVA y quien
+   * capturaba tenia que dividir de cabeza un recibo de $500 para teclear 431.034483, lo que
+   * sobra como paso y se equivoca facil. Lo que se guarda sigue siendo el monto sin IVA --eso
+   * no cambio--, nada mas que ahora lo saca la app.
+   */
+  total: string;
   /** La tasa tecleada para ESTE renglon, o null para usar la que propone su tipo. */
   ivaOverride: string | null;
   /** Solo se usa cuando el concepto todavia no trae su tipo definido en el producto. */
@@ -35,7 +43,7 @@ type Renglon = {
 let contador = 0;
 function renglonVacio(): Renglon {
   contador += 1;
-  return { key: `r${contador}`, productId: "", amount: "", ivaOverride: null, categoryId: "" };
+  return { key: `r${contador}`, productId: "", total: "", ivaOverride: null, categoryId: "" };
 }
 
 export default function ExpenseForm({
@@ -86,16 +94,15 @@ export default function ExpenseForm({
   }
 
   /**
-   * Cada campo se redondea, al salir de el, a los decimales que de verdad caben en su columna.
+   * Cada campo se redondea, al salir de el, a los decimales que de verdad tiene.
    *
-   * Redondear aqui no es un detalle de pantalla: si no se hiciera, Postgres recortaria igual
-   * pero en silencio y la pantalla seguiria mostrando otra cifra. Y redondear de mas tampoco
-   * es inofensivo: el monto sin IVA de un recibo de $500 al 16% es 431.034482758..., y
-   * dejarlo en 431.03 hacia que el total volviera a decir $499.99 contra un papel que dice
-   * $500.00. Por eso el monto admite seis decimales --los mismos que la columna-- y la tasa
-   * dos, que es lo que cabe en la suya.
+   * El total y la tasa llevan dos: un papel no trae milesimas de peso. El monto sin IVA que
+   * se deriva de ellos SI lleva seis, los mismos que la columna de la base, y por una razon
+   * que ya nos mordio: el monto sin IVA de un recibo de $500 al 16% es 431.034482758..., y
+   * dejarlo en 431.03 hace que el total vuelva a decir $499.99 contra un papel que dice
+   * $500.00.
    */
-  function alSalirDelCampo(key: string, campo: "amount" | "ivaOverride", crudo: string) {
+  function alSalirDelCampo(key: string, campo: "total" | "ivaOverride", crudo: string) {
     const texto = crudo.trim();
     if (!texto) return;
     let n: Decimal;
@@ -106,7 +113,7 @@ export default function ExpenseForm({
     }
     if (!n.isFinite()) return;
     // toString y no toFixed: "431.03" no se convierte en "431.030000".
-    const redondeado = n.toDecimalPlaces(campo === "amount" ? 6 : 2).toString();
+    const redondeado = n.toDecimalPlaces(2).toString();
     if (redondeado !== texto) cambiar(key, { [campo]: redondeado });
   }
 
@@ -119,9 +126,16 @@ export default function ExpenseForm({
     if (sugerido && !proveedorElegidoAMano && !supplierId) setSupplierId(sugerido);
   }
 
+  /** Lo que se guarda: el total tecleado, menos el IVA que trae adentro. */
+  function sinIvaDe(renglon: Renglon): string {
+    return montoSinIva(renglon.total || 0, tasaDe(renglon));
+  }
+
   const totales = useMemo(
     () =>
-      desgloseDeRecibo(renglones.map((r) => ({ amount: r.amount || 0, ivaRate: tasaDe(r) }))),
+      desgloseDeRecibo(
+        renglones.map((r) => ({ amount: sinIvaDe(r), ivaRate: tasaDe(r) })),
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [renglones, conceptoPorId, tipoPorId],
   );
@@ -131,7 +145,9 @@ export default function ExpenseForm({
       .filter((r) => r.productId)
       .map((r) => ({
         productId: r.productId,
-        amount: r.amount,
+        // Lo que viaja al servidor sigue siendo el monto SIN IVA: la base no cambio, nada mas
+        // cambio lo que se teclea.
+        amount: sinIvaDe(r),
         ivaRate: tasaDe(r),
         categoryId: r.categoryId || null,
       })),
@@ -198,9 +214,9 @@ export default function ExpenseForm({
         <div className={`hidden gap-2 px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500 sm:grid ${COLUMNAS}`}>
           <span>Concepto</span>
           <span>Tipo de gasto</span>
-          <span className="text-right">Monto sin IVA</span>
+          <span className="text-right">Total con IVA</span>
           <span className="text-right">IVA %</span>
-          <span className="text-right">Total</span>
+          <span className="text-right">Monto sin IVA</span>
           <span />
         </div>
 
@@ -261,10 +277,11 @@ export default function ExpenseForm({
                 step="any"
                 min="0"
                 placeholder="0.00"
-                aria-label="Monto sin IVA"
-                value={renglon.amount}
-                onChange={(e) => cambiar(renglon.key, { amount: e.target.value })}
-                onBlur={(e) => alSalirDelCampo(renglon.key, "amount", e.target.value)}
+                aria-label="Total con IVA, como viene en el papel"
+                title="Lo que dice el papel, con IVA adentro. La app saca el monto sin IVA."
+                value={renglon.total}
+                onChange={(e) => cambiar(renglon.key, { total: e.target.value })}
+                onBlur={(e) => alSalirDelCampo(renglon.key, "total", e.target.value)}
                 className="w-full rounded-md border border-neutral-200 px-3 py-2 text-right text-sm"
               />
 
@@ -284,11 +301,12 @@ export default function ExpenseForm({
                 className="w-full rounded-md border border-neutral-200 px-2 py-2 text-right text-sm"
               />
 
-              {/* Monto mas su IVA: lo que de verdad se paga por ese renglon. Sin esto habia
-                  que sacarlo de cabeza para cotejar contra el papel. */}
+              {/* El monto sin IVA, que es lo que se guarda y lo que entra al Estado de
+                  Resultados. Se muestra porque es el numero con el que despues se compara el
+                  gasto, y porque ver de donde salio da confianza en lo que se esta capturando. */}
               <div className="py-2 text-right text-sm tabular-nums text-neutral-700">
-                {Number(renglon.amount) > 0 ? (
-                  formatMoney(totalDeGasto(renglon.amount || 0, tasaDe(renglon)))
+                {Number(renglon.total) > 0 ? (
+                  formatMoney(Number(sinIvaDe(renglon)))
                 ) : (
                   <span className="text-neutral-300">—</span>
                 )}

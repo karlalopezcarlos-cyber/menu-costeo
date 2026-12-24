@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { conIva } from "@/lib/taxes";
+import { conIva, sinIva } from "@/lib/taxes";
 
 export type RenglonDeRecibo = {
   /** Lo que cuesta ese concepto antes de impuesto. */
@@ -27,6 +27,24 @@ export function totalDeGasto(amount: Decimal.Value, ivaRate: Decimal.Value): num
   // que dejar este sin redondear hacia que un gasto pagado completo siguiera debiendo fracciones
   // de centavo, y en Pagos eso se acumulaba hasta verse como un centavo en rojo.
   return new Decimal(conIva(amount, ivaRate)).toDecimalPlaces(2).toNumber();
+}
+
+/**
+ * Lo contrario: de un total que ya trae IVA, el monto que se guarda.
+ *
+ * Es lo que necesita la captura de gastos desde que se teclea en bruto, como en compras: el
+ * papel dice $500.00 y lo que entra al Estado de Resultados son $431.034483.
+ *
+ * Seis decimales y no dos, los mismos que la columna de la base. Con dos, un recibo de $500 al
+ * 16% se guardaria como 431.03 y al volver a sumarle el IVA diria $499.99 contra un papel que
+ * dice $500.00. Una tasa ilegible o vacia vale cero, igual que en `conIva`: una tasa mal
+ * tecleada no puede romper una captura.
+ */
+export function montoSinIva(total: Decimal.Value, ivaRate: Decimal.Value): string {
+  const puntos = Number(ivaRate);
+  return sinIva(total || 0, Number.isFinite(puntos) ? puntos : 0)
+    .toDecimalPlaces(6)
+    .toString();
 }
 
 /**
