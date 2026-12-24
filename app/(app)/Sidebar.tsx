@@ -16,7 +16,7 @@ const GROUPS: { title: string; sections: string[] }[] = [
   // Avisos va primero y dentro de Operacion: el tablero de la sucursal es de lo primero que
   // se mira al entrar. Sin estar en ningun grupo caia hasta el fondo, bajo "Otros", que es el
   // cajon de lo que nadie coloco.
-  { title: "Operacion", sections: ["avisos", "fondochat", "dashboard", "products", "recipes", "costeador", "production", "portioning", "inventory", "existencias", "waste"] },
+  { title: "Operacion", sections: ["avisos", "dashboard", "products", "recipes", "costeador", "production", "portioning", "inventory", "existencias", "waste"] },
   { title: "Ventas", sections: ["sales", "otros-ingresos", "internal-sales", "orders", "store-orders"] },
   { title: "Compras", sections: ["purchases", "expenses", "requisitions", "payments"] },
   { title: "Dinero", sections: ["accounts", "flujo"] },
@@ -45,9 +45,6 @@ const ICONS: Record<string, string> = {
   // El mismo megafono que lleva el encabezado, para que se reconozcan como lo mismo.
   avisos:
     "M3 11v2a1 1 0 0 0 1 1h2l4 4V6L6 10H4a1 1 0 0 0-1 1ZM14 8.5a4 4 0 0 1 0 7M17 5.5a8 8 0 0 1 0 13",
-  // El mismo globo que el boton de arriba, por lo mismo.
-  fondochat:
-    "M21 11.5a8.4 8.4 0 0 1-9 8.3 9 9 0 0 1-3.3-.6L3 21l1.8-5.1A8.3 8.3 0 0 1 3.1 11 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z",
   dashboard: "M3 12h6v8H3zM10.5 4h3v16h-3zM15 9h6v11h-6z",
   products: "M4 7l8-4 8 4-8 4zM4 7v10l8 4 8-4V7M12 11v10",
   recipes: "M5 3h11l3 3v15H5zM9 8h7M9 12h7M9 16h4",

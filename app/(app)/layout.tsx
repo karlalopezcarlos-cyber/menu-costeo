@@ -39,7 +39,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // dentro de la pantalla. Un tablero que no todos pueden abrir no sirve de tablero.
   const navItems = [
     { href: "/avisos", label: "Avisos" },
-    { href: "/fondochat", label: "FondoChat" },
     ...PANEL_DEFS.filter((p) => hasPanelAccess(user.role, user.allowedPanels, p.key)).map((p) => ({
       href: p.href,
       label: p.label,

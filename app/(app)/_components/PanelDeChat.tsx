@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import type { Bandeja, Mensaje } from "@/lib/chat/conversaciones";
 import {
@@ -154,14 +155,38 @@ export default function PanelDeChat({
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onCerrar}
-          className="rounded-md px-2 py-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
-          aria-label="Cerrar FondoChat"
-        >
-          ✕
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {/* La pantalla completa se llega desde aqui y no desde el menu: FondoChat sale una
+              sola vez alla arriba, con su numerito, y quien quiera mas espacio lo pide desde
+              adentro. Dos entradas al mismo lugar en el mismo menu solo estorban. */}
+          <Link
+            href="/fondochat"
+            onClick={onCerrar}
+            title="Verlo en pantalla completa"
+            className="rounded-md px-2 py-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
+            aria-label="Verlo en pantalla completa"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="h-4 w-4"
+            >
+              <path d="M9 3H3v6M15 21h6v-6M3 3l7 7M21 21l-7-7" />
+            </svg>
+          </Link>
+          <button
+            type="button"
+            onClick={onCerrar}
+            className="rounded-md px-2 py-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
+            aria-label="Cerrar FondoChat"
+          >
+            ✕
+          </button>
+        </div>
       </header>
 
       {error && (
