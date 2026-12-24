@@ -61,10 +61,22 @@ export async function POST(request: Request) {
  * mal escrita" de "la direccion esta bien y algo mas falla", que es la primera pregunta cuando
  * una integracion no llega.
  */
+/**
+ * Para poder abrir la direccion en un navegador y ver que existe.
+ *
+ * Contesta 405 y ok:false a proposito, aunque sea incomodo de leer. Si el POS quedara
+ * configurado con GET en vez de POST mandaria una peticion sin cuerpo, y un 200 diciendo
+ * "ok" le haria dar esas ventas por entregadas: no las reintentaria y se perderian sin que
+ * nadie se enterara. Un error las deja pendientes y lo deja anotado en su bitacora.
+ */
 export function GET() {
-  return NextResponse.json({
-    ok: true,
-    servicio: "Fondo — recepcion de ventas de punto de venta",
-    comoSeUsa: "POST con el JSON de Ventas-ERP y la llave en el encabezado x-api-key.",
-  });
+  return NextResponse.json(
+    {
+      ok: false,
+      servicio: "Fondo — recepcion de ventas de punto de venta",
+      error: "Esta direccion existe, pero solo recibe POST.",
+      comoSeUsa: "POST con el JSON de Ventas-ERP y la llave en el encabezado x-api-key.",
+    },
+    { status: 405, headers: { Allow: "POST" } },
+  );
 }
