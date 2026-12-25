@@ -386,6 +386,12 @@ export default async function SalesPage({
           )}
         </div>
         <div className="flex items-center gap-3">
+          <Link
+            href="/sales/que-se-vendio"
+            className="text-sm font-medium text-neutral-700 hover:underline"
+          >
+            ¿Que se ha vendido?
+          </Link>
           <Link href="/sales/tickets" className="text-sm text-neutral-500 hover:underline">
             Ver tickets de venta
           </Link>
