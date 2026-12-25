@@ -35,12 +35,40 @@ export async function anotarEnBitacora(
     createdByUserId: string | null;
   },
 ): Promise<void> {
-  // La bitacora nunca tumba la operacion: si falla la anotacion, la compra ya se guardo bien y
-  // perder un renglon de historial es mucho menos grave que tirar la captura.
+  // De que lado estamos, que es lo que cambia por completo lo que se puede prometer aqui. Se
+  // pregunta por identidad y no por la forma del objeto: la `tx` de Prisma tambien responde a
+  // `"$transaction" in cliente`, asi que ese atajo daria "suelto" siempre y dejaria el
+  // problema de abajo intacto y sin ruido.
+  const sueltoEnSuPropiaConexion = cliente === prisma;
+
+  // Suelto, la anotacion no tumba la operacion: la compra ya se guardo bien y perder un
+  // renglon de historial es mucho menos grave que tirar la captura.
+  if (sueltoEnSuPropiaConexion) {
+    try {
+      await cliente.purchaseActivity.create({ data: datos });
+    } catch (error) {
+      console.error("No se pudo anotar en la bitacora de la compra:", error);
+    }
+    return;
+  }
+
+  // Dentro de una transaccion eso no se puede, aunque se quiera: en Postgres un comando que
+  // falla aborta la transaccion entera, asi que si este INSERT truena, la compra se cae con
+  // el, se trague el error o no. Tragarselo solo cambia como se entera uno, y para mal: lo
+  // que venga despues revienta con "current transaction is aborted" hablando de otra cosa, y
+  // si no viene nada, el COMMIT se vuelve ROLLBACK sin una sola queja y la app dice que
+  // guardo algo que no guardo. Por eso aqui el error sale a la superficie diciendo de donde
+  // viene.
   try {
     await cliente.purchaseActivity.create({ data: datos });
   } catch (error) {
+    // El detalle se queda en el log: el mensaje de Prisma trae la consulta entera y eso no se
+    // le ensena a nadie en pantalla. Lo que si sale a la pantalla dice de que murio todo.
     console.error("No se pudo anotar en la bitacora de la compra:", error);
+    throw new Error(
+      "No se pudo anotar en la bitacora de la compra, y sin esa anotacion no se guarda nada. El detalle esta en el log.",
+      { cause: error },
+    );
   }
 }
 

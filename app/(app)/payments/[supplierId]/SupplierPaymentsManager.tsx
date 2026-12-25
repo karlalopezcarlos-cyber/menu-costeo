@@ -4,7 +4,14 @@ import { Fragment, useActionState, useEffect, useMemo, useRef, useState, useTran
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import SearchableSelect from "../../_components/SearchableSelect";
-import { addFolioPayment, settleFolios, resetFolios, deleteAdvancePayment } from "./actions";
+import {
+  addFolioPayment,
+  settleFolios,
+  resetFolios,
+  deleteAdvancePayment,
+  crearAnticipo,
+} from "./actions";
+import { PAGAR_CON_ANTICIPO } from "@/lib/payments/origen-del-pago";
 import { claveDeFolio } from "@/lib/payments/documentos";
 
 export type DocumentoRow = {
@@ -30,13 +37,6 @@ export type DocumentoRow = {
   dueDateLabel: string | null;
   dueLabel: string | null;
   dueState: "vigente" | "hoy" | "vencido" | null;
-};
-
-export type LegacyAdvanceRow = {
-  id: string;
-  amount: number;
-  paidDateLabel: string;
-  note: string | null;
 };
 
 export type OrphanedFolioRow = {
@@ -79,6 +79,7 @@ function AbonoForm({
   cuentas,
   cuentaId,
   fechaDePago,
+  saldoAFavor,
 }: {
   supplierId: string;
   doc: string;
@@ -87,6 +88,7 @@ function AbonoForm({
   cuentas: { id: string; name: string }[];
   cuentaId: string;
   fechaDePago: string;
+  saldoAFavor: number;
 }) {
   const [state, formAction, pending] = useActionState(addFolioPayment, abonoInitialState);
   // Arranca con lo que se eligio arriba, pero se puede cambiar para este abono en particular.
@@ -132,7 +134,7 @@ function AbonoForm({
               className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
             />
           </div>
-          {cuentas.length > 0 && (
+          {(cuentas.length > 0 || saldoAFavor > 0) && (
             <div className="space-y-1">
               <label className="text-xs font-medium text-neutral-500">Con que cuenta</label>
               {/* El id de la cuenta se manda por aparte: el selector guarda tambien la opcion
@@ -145,6 +147,11 @@ function AbonoForm({
                 className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
               >
                 <option value="">Elige la cuenta...</option>
+                {saldoAFavor > 0 && (
+                  <option value={PAGAR_CON_ANTICIPO}>
+                    Saldo a favor ({money(saldoAFavor)} disponible)
+                  </option>
+                )}
                 {cuentas.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -180,6 +187,7 @@ function FolioPaymentRow({
   cuentas,
   cuentaId,
   fechaDePago,
+  saldoAFavor,
   faltaDecidirCuenta,
   avisarError,
 }: {
@@ -190,6 +198,7 @@ function FolioPaymentRow({
   cuentas: { id: string; name: string }[];
   cuentaId: string;
   fechaDePago: string;
+  saldoAFavor: number;
   /** Avisa y devuelve true cuando todavia no se ha dicho de donde sale el dinero. */
   faltaDecidirCuenta: () => boolean;
   /** Para pintar arriba lo que la accion no pudo hacer, en vez de tronar la pantalla. */
@@ -318,33 +327,50 @@ function FolioPaymentRow({
           cuentas={cuentas}
           cuentaId={cuentaId}
           fechaDePago={fechaDePago}
+          saldoAFavor={saldoAFavor}
         />
       )}
     </Fragment>
   );
 }
 
+export type AnticipoFila = {
+  id: string;
+  fechaLabel: string;
+  monto: number;
+  aplicado: number;
+  disponible: number;
+  nota: string | null;
+  cuentaLabel: string | null;
+};
+
 export default function SupplierPaymentsManager({
   supplier,
   allSuppliers,
   documentos,
   orphanedFolioRows,
-  legacyAdvanceRows,
+  anticipos,
+  saldoAFavor,
   totalPurchased,
   totalPaid,
   balance,
   cuentas,
+  hoy,
 }: {
   supplier: { id: string; name: string };
   allSuppliers: { id: string; name: string }[];
   documentos: DocumentoRow[];
   orphanedFolioRows: OrphanedFolioRow[];
-  legacyAdvanceRows: LegacyAdvanceRow[];
+  anticipos: AnticipoFila[];
+  /** Lo que queda de los anticipos sin repartir: con lo que se puede pagar sin sacar dinero. */
+  saldoAFavor: number;
   totalPurchased: number;
   totalPaid: number;
   balance: number;
   /** Cuentas de donde puede salir el dinero. Vacio para quien no tiene el panel de Cuentas. */
   cuentas: { id: string; name: string }[];
+  /** El dia de hoy ya formateado en el servidor, para no desacomodar la primera pintada. */
+  hoy: string;
 }) {
   const router = useRouter();
   const [folioSearch, setFolioSearch] = useState("");
@@ -618,7 +644,7 @@ export default function SupplierPaymentsManager({
             onChange={(e) => setFechaDePago(e.target.value || todayInputValue())}
             className="rounded-md border border-neutral-200 px-3 py-1.5 text-sm"
           />
-          {cuentas.length > 0 && (
+          {(cuentas.length > 0 || saldoAFavor > 0) && (
             <>
               <label htmlFor="cuentaDePago" className="font-medium text-neutral-700">
                 Pagando con
@@ -638,6 +664,13 @@ export default function SupplierPaymentsManager({
                 }
               >
                 <option value="">Elige la cuenta...</option>
+                {/* El saldo a favor va antes que las cuentas: si hay anticipo sin repartir, es
+                    casi siempre con lo que toca pagar, porque ese dinero ya se entrego. */}
+                {saldoAFavor > 0 && (
+                  <option value={PAGAR_CON_ANTICIPO}>
+                    Saldo a favor ({money(saldoAFavor)} disponible)
+                  </option>
+                )}
                 {cuentas.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -648,13 +681,15 @@ export default function SupplierPaymentsManager({
             </>
           )}
           <span className="text-xs text-neutral-500">
-            {cuentas.length === 0
+            {cuentas.length === 0 && saldoAFavor === 0
               ? "Se registra el pago al proveedor con esa fecha."
-              : cuentaId === SIN_CUENTA
-                ? "Se registra el pago al proveedor, pero no de donde salio el dinero."
-                : cuentaId
-                  ? "Lo que marques como pagado sale de esa cuenta, con esa fecha."
-                  : "Elige de donde sale el dinero antes de marcar algo como pagado."}
+              : cuentaId === PAGAR_CON_ANTICIPO
+                ? "Se descuenta del anticipo que ya le entregaste. No sale dinero de ninguna cuenta hoy."
+                : cuentaId === SIN_CUENTA
+                  ? "Se registra el pago al proveedor, pero no de donde salio el dinero."
+                  : cuentaId
+                    ? "Lo que marques como pagado sale de esa cuenta, con esa fecha."
+                    : "Elige de donde sale el dinero antes de marcar algo como pagado."}
           </span>
           {faltaCuenta && (
             <p className="w-full text-xs font-medium text-red-600">
@@ -722,6 +757,7 @@ export default function SupplierPaymentsManager({
                   cuentas={cuentas}
                   cuentaId={cuentaId}
                   fechaDePago={fechaDePago}
+                  saldoAFavor={saldoAFavor}
                   faltaDecidirCuenta={faltaDecidirCuenta}
                   avisarError={setAviso}
                 />
@@ -780,52 +816,148 @@ export default function SupplierPaymentsManager({
         </div>
       )}
 
-      {legacyAdvanceRows.length > 0 && (
-        <div className="space-y-3">
-          <h2 className="text-lg font-semibold text-neutral-900">Abonos sin folio (registrados antes)</h2>
+      <div className="space-y-3">
+        <div>
+          <h2 className="text-lg font-semibold text-neutral-900">Anticipos</h2>
           <p className="text-sm text-neutral-500">
-            Estos abonos ya no se pueden crear desde aqui; todo abono nuevo se liga a un folio.
+            Dinero que ya le entregaste a {supplier.name} y que todavia no se le asigna a ninguna
+            factura. Cuando llegue el folio, lo pagas eligiendo &laquo;Saldo a favor&raquo; arriba.
           </p>
+        </div>
+
+        <form
+          action={(formData) => {
+            formData.set("supplierId", supplier.id);
+            startBulkTransition(async () => {
+              const { error } = await crearAnticipo(undefined, formData);
+              if (error) setAviso(error);
+              else router.refresh();
+            });
+          }}
+          className="flex flex-wrap items-end gap-3 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm"
+        >
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-neutral-500">Cuanto le diste</label>
+            <input
+              name="amount"
+              type="number"
+              step="0.01"
+              min="0.01"
+              required
+              placeholder="0.00"
+              className="w-32 rounded-md border border-neutral-200 px-3 py-1.5 text-sm"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-neutral-500">Cuando</label>
+            <input
+              name="paidDate"
+              type="date"
+              required
+              defaultValue={hoy}
+              className="rounded-md border border-neutral-200 px-3 py-1.5 text-sm"
+            />
+          </div>
+          {cuentas.length > 0 && (
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-neutral-500">De que cuenta salio</label>
+              <select
+                name="accountId"
+                defaultValue=""
+                className="rounded-md border border-neutral-200 px-3 py-1.5 text-sm"
+              >
+                <option value="">Sin registrar la salida</option>
+                {cuentas.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="min-w-[12rem] flex-1 space-y-1">
+            <label className="block text-xs font-medium text-neutral-500">Nota (opcional)</label>
+            <input
+              name="note"
+              type="text"
+              placeholder="Ej. deposito para el pedido de navidad"
+              className="w-full rounded-md border border-neutral-200 px-3 py-1.5 text-sm"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={bulkPending}
+            className="rounded-md bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+          >
+            Registrar anticipo
+          </button>
+        </form>
+
+        {anticipos.length > 0 && (
           <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm">
             <table className="w-full text-sm">
               <thead className="border-b border-neutral-200 bg-neutral-50 text-left text-neutral-500">
                 <tr>
                   <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Fecha</th>
-                  <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-right">Monto</th>
+                  <th className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em]">Monto</th>
+                  <th className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em]">Ya usado</th>
+                  <th className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em]">Disponible</th>
+                  <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Cuenta</th>
                   <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Nota</th>
                   <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]"></th>
                 </tr>
               </thead>
               <tbody>
-                {legacyAdvanceRows.map((adv) => (
-                  <tr key={adv.id} className="border-t border-neutral-100 transition-colors hover:bg-neutral-50">
-                    <td className="px-4 py-3 text-neutral-500">{adv.paidDateLabel}</td>
-                    <td className="px-4 py-3 text-right">{money(adv.amount)}</td>
-                    <td className="px-4 py-3 text-neutral-500">{adv.note ?? "-"}</td>
+                {anticipos.map((a) => (
+                  <tr key={a.id} className="border-t border-neutral-100 transition-colors hover:bg-neutral-50">
+                    <td className="px-4 py-3 text-neutral-500">{a.fechaLabel}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">{money(a.monto)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums text-neutral-500">
+                      {a.aplicado > 0 ? money(a.aplicado) : "-"}
+                    </td>
+                    <td
+                      className={
+                        a.disponible > 0
+                          ? "px-4 py-3 text-right font-medium tabular-nums text-emerald-700"
+                          : "px-4 py-3 text-right tabular-nums text-neutral-300"
+                      }
+                    >
+                      {a.disponible > 0 ? money(a.disponible) : "agotado"}
+                    </td>
+                    <td className="px-4 py-3 text-neutral-500">{a.cuentaLabel ?? "-"}</td>
+                    <td className="px-4 py-3 text-neutral-500">{a.nota ?? "-"}</td>
                     <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        className="text-sm text-red-600 hover:underline"
-                        onClick={() => {
-                          const formData = new FormData();
-                          formData.set("id", adv.id);
-                          formData.set("supplierId", supplier.id);
-                          startBulkTransition(async () => {
-                            const { error } = await deleteAdvancePayment(formData);
-                            if (error) setAviso(error);
-                          });
-                        }}
-                      >
-                        Eliminar
-                      </button>
+                      {/* Solo se puede borrar lo que no se ha repartido. Quitarlo despues
+                          dejaria folios cobrados sin con que; el servidor tambien lo impide. */}
+                      {a.aplicado === 0 ? (
+                        <button
+                          type="button"
+                          className="text-sm text-red-600 hover:underline"
+                          onClick={() => {
+                            const formData = new FormData();
+                            formData.set("id", a.id);
+                            formData.set("supplierId", supplier.id);
+                            startBulkTransition(async () => {
+                              const { error } = await deleteAdvancePayment(formData);
+                              if (error) setAviso(error);
+                              else router.refresh();
+                            });
+                          }}
+                        >
+                          Eliminar
+                        </button>
+                      ) : (
+                        <span className="text-xs text-neutral-400">ya se uso</span>
+                      )}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </div>
-      )}
+        )}
+      </div>
+
     </div>
   );
 }

@@ -51,7 +51,10 @@ export async function computeAllSupplierBalances(
     }),
     prisma.supplierPayment.groupBy({
       by: ["supplierId"],
-      where: { sucursalId, paidDate: hastaDoc },
+      // Las aplicaciones de anticipo quedan fuera: ese dinero ya se conto el dia que se
+      // entrego el anticipo. Contarlo otra vez al repartirlo dejaria al proveedor pagado dos
+      // veces. Las sumas POR DOCUMENTO, mas abajo, si las cuentan: el folio si quedo cubierto.
+      where: { sucursalId, paidDate: hastaDoc, fromAdvanceId: null },
       _sum: { amount: true },
     }),
     // Gastos que se capturaron eligiendo cuenta: ya salio el dinero, no se deben.
@@ -251,7 +254,8 @@ export async function loadSupplierDailyMovements(sucursalId: string): Promise<Su
     }),
     prisma.supplierPayment.groupBy({
       by: ["supplierId", "paidDate"],
-      where: { sucursalId },
+      // Igual que arriba: repartir un anticipo no saca un peso de ninguna cuenta ese dia.
+      where: { sucursalId, fromAdvanceId: null },
       _sum: { amount: true },
     }),
     // Un gasto que nacio pagado tambien es dinero que salio, aunque no haya SupplierPayment: el

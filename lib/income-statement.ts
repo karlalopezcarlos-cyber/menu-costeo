@@ -754,7 +754,9 @@ export async function computeIncomeStatement(
       },
     }),
     prisma.supplierPayment.findMany({
-      where: { sucursalId, paidDate: dateFilter },
+      // Sin las aplicaciones de anticipo: "pagado en el periodo" es dinero que salio, y
+      // repartir un anticipo no saca nada. Salio el dia que se entrego, y ese dia ya se conto.
+      where: { sucursalId, paidDate: dateFilter, fromAdvanceId: null },
       select: { amount: true },
     }),
     prisma.otroIngreso.findMany({

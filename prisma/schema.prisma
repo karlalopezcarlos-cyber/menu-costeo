@@ -1078,7 +1078,19 @@ model SupplierPayment {
   createdAt       DateTime         @default(now())
   /// El egreso con que se pago, cuando se eligio una cuenta al capturarlo.
   egreso          AccountMovement?
+  /// Cuando este abono salio de un anticipo y no de dinero nuevo.
+  ///
+  /// El anticipo ya conto como dinero que salio el dia que se capturo. Aplicarlo a un folio no
+  /// mueve un peso mas: solo reparte lo que ya se habia entregado. Por eso las sumas de "cuanto
+  /// se le ha pagado a este proveedor" y "cuanto salio en el periodo" DEJAN FUERA los abonos que
+  /// traen esto, y las sumas POR DOCUMENTO si los cuentan, porque el folio si quedo cubierto.
+  /// Contarlos en las dos seria pagar dos veces la misma factura en los numeros.
+  fromAdvanceId   String?
+  fromAdvance     SupplierPayment? @relation("AnticipoAplicado", fields: [fromAdvanceId], references: [id], onDelete: Restrict)
+  /// Lo que ya se repartio de este anticipo. Lo disponible es `amount` menos la suma de esto.
+  aplicaciones    SupplierPayment[] @relation("AnticipoAplicado")
 
+  @@index([fromAdvanceId])
   @@index([organizationId, supplierId])
   @@index([sucursalId, supplierId])
   @@index([expenseId])

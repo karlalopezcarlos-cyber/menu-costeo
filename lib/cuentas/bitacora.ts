@@ -35,12 +35,41 @@ export async function anotarEnCuenta(
     createdByUserId: string | null;
   },
 ): Promise<void> {
-  // Igual que en compras: una anotacion que falla no tumba la operacion. El movimiento ya
-  // quedo y perder un renglon de historial es menos grave que tirar lo que la persona hizo.
+  // De que lado estamos, que es lo que cambia por completo lo que se puede prometer aqui. Se
+  // pregunta por identidad y no por la forma del objeto: la `tx` de Prisma tambien responde a
+  // `"$transaction" in cliente`, asi que ese atajo daria "suelto" siempre y dejaria el
+  // problema de abajo intacto y sin ruido.
+  const sueltoEnSuPropiaConexion = cliente === prisma;
+
+  // Suelto, una anotacion que falla no tumba la operacion: el movimiento ya quedo guardado
+  // por su cuenta y perder un renglon de historial es menos grave que tirar lo que la
+  // persona hizo.
+  if (sueltoEnSuPropiaConexion) {
+    try {
+      await cliente.accountActivity.create({ data: datos });
+    } catch (error) {
+      console.error("No se pudo anotar en la bitacora de la cuenta:", error);
+    }
+    return;
+  }
+
+  // Dentro de una transaccion no existe esa opcion, por mas que se quiera: en Postgres un
+  // comando que falla aborta la transaccion entera, asi que si este INSERT truena, el
+  // movimiento se cae con el, se trague el error o no. Tragarselo solo cambia como se entera
+  // uno, y para mal: lo que venga despues revienta con "current transaction is aborted"
+  // hablando de otra cosa, y si no viene nada, el COMMIT se vuelve ROLLBACK sin una sola
+  // queja y la app dice que guardo algo que no guardo. Por eso aqui el error sale a la
+  // superficie diciendo de donde viene.
   try {
     await cliente.accountActivity.create({ data: datos });
   } catch (error) {
+    // El detalle se queda en el log: el mensaje de Prisma trae la consulta entera y eso no se
+    // le ensena a nadie en pantalla. Lo que si sale a la pantalla dice de que murio todo.
     console.error("No se pudo anotar en la bitacora de la cuenta:", error);
+    throw new Error(
+      "No se pudo anotar en la bitacora de la cuenta, y sin esa anotacion no se guarda nada. El detalle esta en el log.",
+      { cause: error },
+    );
   }
 }
 

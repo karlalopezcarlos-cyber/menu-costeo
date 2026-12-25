@@ -10,6 +10,12 @@ import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { leeClave, leeClaves, type DocumentoPorPagar } from "@/lib/payments/documentos";
 import { loQueSeLeDebe } from "@/lib/payments/deuda";
 import { totalDeGasto } from "@/lib/gastos/desglose";
+import {
+  anticiposDelProveedor,
+  repartirEntreAnticipos,
+  type Reparto,
+} from "@/lib/payments/anticipos";
+import { PAGAR_CON_ANTICIPO } from "@/lib/payments/origen-del-pago";
 
 async function requireSupplier(organizationId: string, supplierId: string) {
   const supplier = await prisma.supplier.findFirst({ where: { id: supplierId, organizationId } });
@@ -122,6 +128,42 @@ async function saldosDeDocumentos(
   return salida;
 }
 
+/**
+ * De donde sale el dinero de un pago: de una cuenta, del saldo a favor, o de ningun lado.
+ *
+ * "De ningun lado" es valido y es lo de siempre: se registra que se pago sin decir con que.
+ */
+async function origenDelDinero(
+  user: Awaited<ReturnType<typeof requireSucursalContext>>,
+  supplierId: string,
+  accountIdRaw: string | null,
+) {
+  if (accountIdRaw === PAGAR_CON_ANTICIPO) {
+    const anticipos = await anticiposDelProveedor(user.sucursalId, supplierId);
+    return { cuenta: null, anticipos } as const;
+  }
+  return { cuenta: await cuentaParaPagar(user, accountIdRaw), anticipos: null } as const;
+}
+
+/**
+ * Convierte un monto en los pedazos de anticipo que lo cubren, o truena con un mensaje que dice
+ * cuanto falta. Que truene y no que pague de menos: un abono silenciosamente mas chico de lo
+ * que se pidio es peor que un error, porque nadie lo nota hasta que no cuadra el saldo.
+ */
+function repartoObligatorio(
+  anticipos: Parameters<typeof repartirEntreAnticipos>[0],
+  monto: Decimal,
+): Reparto[] {
+  const r = repartirEntreAnticipos(anticipos, monto);
+  if ("falta" in r) {
+    throw new Error(
+      `El saldo a favor no alcanza: hay ${formatMoney(r.disponible.toNumber())} y se necesitan ` +
+        `${formatMoney(monto.toNumber())}.`,
+    );
+  }
+  return r.repartos;
+}
+
 /** Los campos que distinguen a que se aplica un abono. El CHECK de la base exige solo uno. */
 function destinoDelPago(doc: DocumentoPorPagar) {
   return doc.tipo === "folio" ? { folio: doc.folio } : { expenseId: doc.expenseId };
@@ -156,7 +198,7 @@ export async function addFolioPayment(
       throw new Error("Datos invalidos.");
     }
     const proveedor = await requireSupplier(user.organizationId, supplierId);
-    const cuenta = await cuentaParaPagar(user, accountId);
+    const { cuenta, anticipos } = await origenDelDinero(user, supplierId, accountId);
 
     const amount = new Decimal(amountRaw || "0");
     if (amount.lte(0)) throw new Error("El abono debe ser mayor a cero.");
@@ -171,28 +213,39 @@ export async function addFolioPayment(
     }
 
     const paidDate = new Date(`${paidDateRaw}T00:00:00.000Z`);
+    // Pagando con saldo a favor el abono puede quedar partido entre dos anticipos, y entonces
+    // salen dos renglones para el mismo documento. La pantalla ya sabe sumarlos.
+    const pedazos: { monto: Decimal; advanceId: string | null }[] = anticipos
+      ? repartoObligatorio(anticipos, amount).map((r) => ({ monto: r.monto, advanceId: r.advanceId }))
+      : [{ monto: amount, advanceId: null }];
+
     await prisma.$transaction(async (tx) => {
-      const pago = await tx.supplierPayment.create({
-        data: {
-          organizationId: user.organizationId,
-          sucursalId: user.sucursalId,
-          supplierId,
-          ...destinoDelPago(doc),
-          amount: amount.toString(),
-          paidDate,
-          createdByUserId: user.id,
-        },
-        select: { id: true },
-      });
-      if (cuenta) {
-        await registrarEgresoDePago(tx, {
-          user,
-          cuenta,
-          supplierPaymentId: pago.id,
-          amount: amount.toString(),
-          date: paidDate,
-          concept: `Pago a ${proveedor.name} (${saldo.etiqueta})`,
+      for (const pedazo of pedazos) {
+        const pago = await tx.supplierPayment.create({
+          data: {
+            organizationId: user.organizationId,
+            sucursalId: user.sucursalId,
+            supplierId,
+            ...destinoDelPago(doc),
+            amount: pedazo.monto.toString(),
+            paidDate,
+            fromAdvanceId: pedazo.advanceId,
+            createdByUserId: user.id,
+          },
+          select: { id: true },
         });
+        // Solo el dinero nuevo mueve una cuenta. Repartir un anticipo no: ese egreso se
+        // registro el dia que se entrego.
+        if (cuenta) {
+          await registrarEgresoDePago(tx, {
+            user,
+            cuenta,
+            supplierPaymentId: pago.id,
+            amount: pedazo.monto.toString(),
+            date: paidDate,
+            concept: `Pago a ${proveedor.name} (${saldo.etiqueta})`,
+          });
+        }
       }
     });
 
@@ -218,35 +271,61 @@ export async function settleFolios(formData: FormData): Promise<{ error?: string
   const accountId = String(formData.get("accountId") ?? "").trim() || null;
   if (!supplierId || docs.length === 0 || !paidDateRaw) throw new Error("Datos invalidos.");
   const proveedor = await requireSupplier(user.organizationId, supplierId);
-  const cuenta = await cuentaParaPagar(user, accountId);
+  const { cuenta, anticipos } = await origenDelDinero(user, supplierId, accountId);
 
   const saldos = await saldosDeDocumentos(user.sucursalId, supplierId, docs);
   const paidDate = new Date(`${paidDateRaw}T00:00:00.000Z`);
   const toCreate = saldos.filter((t) => t.remaining.gt(0));
   if (toCreate.length > 0) {
+    // Con saldo a favor se reparte TODO de una vez antes de escribir nada. Si no alcanza para
+    // los documentos marcados, truena aqui y no se guarda ninguno: liquidar tres de cinco y
+    // callarlo dejaria a alguien creyendo que ya pago los cinco.
+    const total = toCreate.reduce((t, x) => t.plus(x.remaining), new Decimal(0));
+    const pendiente = anticipos ? repartoObligatorio(anticipos, total) : null;
+    const porColocar = pendiente ? [...pendiente] : null;
+
     await prisma.$transaction(async (tx) => {
       for (const t of toCreate) {
-        const pago = await tx.supplierPayment.create({
-          data: {
-            organizationId: user.organizationId,
-            sucursalId: user.sucursalId,
-            supplierId,
-            ...destinoDelPago(t.doc),
-            amount: t.remaining.toString(),
-            paidDate,
-            createdByUserId: user.id,
-          },
-          select: { id: true },
-        });
-        if (cuenta) {
-          await registrarEgresoDePago(tx, {
-            user,
-            cuenta,
-            supplierPaymentId: pago.id,
-            amount: t.remaining.toString(),
-            date: paidDate,
-            concept: `Pago a ${proveedor.name} (${t.etiqueta})`,
+        // Cada documento se va comiendo los pedazos de anticipo que le toquen, en orden.
+        const pedazos: { monto: Decimal; advanceId: string | null }[] = [];
+        if (porColocar) {
+          let falta = t.remaining;
+          while (falta.gt(0) && porColocar.length > 0) {
+            const cabeza = porColocar[0];
+            const toma = Decimal.min(cabeza.monto, falta);
+            pedazos.push({ monto: toma, advanceId: cabeza.advanceId });
+            falta = falta.minus(toma);
+            if (cabeza.monto.minus(toma).lte(0)) porColocar.shift();
+            else porColocar[0] = { ...cabeza, monto: cabeza.monto.minus(toma) };
+          }
+        } else {
+          pedazos.push({ monto: t.remaining, advanceId: null });
+        }
+
+        for (const pedazo of pedazos) {
+          const pago = await tx.supplierPayment.create({
+            data: {
+              organizationId: user.organizationId,
+              sucursalId: user.sucursalId,
+              supplierId,
+              ...destinoDelPago(t.doc),
+              amount: pedazo.monto.toString(),
+              paidDate,
+              fromAdvanceId: pedazo.advanceId,
+              createdByUserId: user.id,
+            },
+            select: { id: true },
           });
+          if (cuenta) {
+            await registrarEgresoDePago(tx, {
+              user,
+              cuenta,
+              supplierPaymentId: pago.id,
+              amount: pedazo.monto.toString(),
+              date: paidDate,
+              concept: `Pago a ${proveedor.name} (${t.etiqueta})`,
+            });
+          }
         }
       }
     });
@@ -301,13 +380,90 @@ export async function resetFolios(formData: FormData): Promise<{ error?: string 
   }
 }
 
-/** Elimina un abono antiguo que no esta aplicado a nada (ya no se pueden crear nuevos asi). */
+/**
+ * Registra un anticipo: dinero que se le entrega al proveedor antes de que exista el papel.
+ *
+ * Nace sin folio y sin gasto. Si se eligio cuenta, el dinero sale de ella HOY, porque de verdad
+ * salio; lo que queda pendiente es a que factura se le va a asignar, y eso se hace despues
+ * pagando con "Saldo a favor".
+ */
+export async function crearAnticipo(
+  _prevState: { error?: string } | undefined,
+  formData: FormData,
+): Promise<{ error?: string }> {
+  try {
+    const user = await requireSucursalContext();
+    const supplierId = String(formData.get("supplierId") ?? "");
+    const amountRaw = String(formData.get("amount") ?? "");
+    const paidDateRaw = String(formData.get("paidDate") ?? "");
+    const accountId = String(formData.get("accountId") ?? "").trim() || null;
+    const note = String(formData.get("note") ?? "").trim() || null;
+    if (!supplierId || !paidDateRaw) throw new Error("Datos invalidos.");
+
+    const proveedor = await requireSupplier(user.organizationId, supplierId);
+    // Un anticipo no se puede pagar con otro anticipo: seria mover saldo de un lado al otro sin
+    // que entre ni salga nada. El CHECK de la base tambien lo impide.
+    if (accountId === PAGAR_CON_ANTICIPO) {
+      throw new Error("Un anticipo no se puede pagar con el saldo a favor.");
+    }
+    const cuenta = await cuentaParaPagar(user, accountId);
+
+    const amount = new Decimal(amountRaw || "0");
+    if (amount.lte(0)) throw new Error("El anticipo debe ser mayor a cero.");
+
+    const paidDate = new Date(`${paidDateRaw}T00:00:00.000Z`);
+    await prisma.$transaction(async (tx) => {
+      const pago = await tx.supplierPayment.create({
+        data: {
+          organizationId: user.organizationId,
+          sucursalId: user.sucursalId,
+          supplierId,
+          amount: amount.toString(),
+          paidDate,
+          note,
+          createdByUserId: user.id,
+        },
+        select: { id: true },
+      });
+      if (cuenta) {
+        await registrarEgresoDePago(tx, {
+          user,
+          cuenta,
+          supplierPaymentId: pago.id,
+          amount: amount.toString(),
+          date: paidDate,
+          concept: `Anticipo a ${proveedor.name}`,
+        });
+      }
+    });
+
+    revalidatePath(`/payments/${supplierId}`);
+    revalidatePath("/payments");
+    revalidatePath("/accounts");
+    return {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudo registrar el anticipo." };
+  }
+}
+
+/** Elimina un anticipo, siempre que no se haya repartido todavia. */
 export async function deleteAdvancePayment(formData: FormData): Promise<{ error?: string }> {
   try {
   const user = await requireSucursalContext();
   const id = String(formData.get("id") ?? "");
   const supplierId = String(formData.get("supplierId") ?? "");
   if (!id || !supplierId) throw new Error("Datos invalidos.");
+
+  // Borrar un anticipo que ya se repartio dejaria folios marcados como pagados sin con que. La
+  // llave de la base tambien lo impide, pero ahi saldria un error que nadie entiende.
+  const anticipos = await anticiposDelProveedor(user.sucursalId, supplierId);
+  const esteAnticipo = anticipos.find((a) => a.id === id);
+  if (esteAnticipo && esteAnticipo.aplicado.gt(0)) {
+    throw new Error(
+      `Este anticipo ya se uso para pagar ${formatMoney(esteAnticipo.aplicado.toNumber())}. ` +
+        "Quita primero esos pagos de los folios donde se aplico.",
+    );
+  }
 
   await prisma.$transaction(async (tx) => {
     await quitarEgresosDePagos(tx, { user, supplierPaymentIds: [id] });

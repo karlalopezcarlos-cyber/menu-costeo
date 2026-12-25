@@ -624,9 +624,10 @@ export async function borrarCuenta(formData: FormData): Promise<void> {
   }
 
   await prisma.$transaction(async (tx) => {
-    // Se anota ANTES de borrar, para que el renglon exista aunque algo truene despues. Queda
-    // apuntando a la cuenta y el SET NULL de la llave foranea lo suelta solo cuando la cuenta
-    // desaparece: el renglon se queda, sin cuenta, con el nombre escrito en el mensaje.
+    // Se anota ANTES de borrar porque el renglon apunta a la cuenta: al reves, la llave
+    // foranea no tendria a quien apuntar y el INSERT fallaria. El SET NULL lo suelta cuando
+    // la cuenta desaparece y el renglon se queda, sin cuenta, con el nombre en el mensaje.
+    // Los dos van en la misma transaccion, asi que o quedan los dos o no queda ninguno.
     await anotarEnCuenta(tx, {
       organizationId: user.organizationId,
       sucursalId: user.sucursalId,

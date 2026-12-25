@@ -8,8 +8,10 @@ import { computeDueInfo } from "@/lib/payments/credit";
 import { claveDeFolio, claveDeGasto } from "@/lib/payments/documentos";
 import { loQueSeLeDebe } from "@/lib/payments/deuda";
 import { totalDeGasto } from "@/lib/gastos/desglose";
+import { anticiposDelProveedor, saldoAFavor as sumarSaldoAFavor } from "@/lib/payments/anticipos";
+import { todayDateInputValue } from "@/lib/date-inputs";
 import SupplierPaymentsManager, {
-  type LegacyAdvanceRow,
+  type AnticipoFila,
   type DocumentoRow,
   type OrphanedFolioRow,
 } from "./SupplierPaymentsManager";
@@ -232,17 +234,22 @@ export default async function SupplierPaymentsPage({
     })
     .sort((a, b) => b.folio - a.folio);
 
-  // Abonos antiguos sin folio (de antes de este cambio): ya no se pueden crear nuevos asi, pero
-  // se muestran para no esconder dinero que ya se resto del saldo.
-  const legacyAdvanceRows: LegacyAdvanceRow[] = payments
-    .filter((p) => p.folio === null && p.expenseId === null)
-    .map((p) => ({
-      id: p.id,
-      amount: Number(p.amount),
-      paidDateLabel: p.paidDate.toLocaleDateString("es-MX", { timeZone: "UTC" }),
-      note: p.note,
+  // Los anticipos: dinero entregado que todavia no se le asigna a ninguna factura. Aqui caen
+  // tambien los abonos sueltos que se capturaron antes de que esto existiera, y esta bien: son
+  // exactamente lo mismo, dinero a cuenta del proveedor sin documento al cual colgarse.
+  const anticiposCrudos = await anticiposDelProveedor(user.sucursalId, supplierId);
+  const anticipos: AnticipoFila[] = anticiposCrudos
+    .map((a) => ({
+      id: a.id,
+      fechaLabel: a.fecha.toLocaleDateString("es-MX", { timeZone: "UTC" }),
+      monto: a.monto.toNumber(),
+      aplicado: a.aplicado.toNumber(),
+      disponible: a.disponible.toNumber(),
+      nota: a.nota,
+      cuentaLabel: a.cuentaLabel,
     }))
-    .sort((a, b) => b.paidDateLabel.localeCompare(a.paidDateLabel));
+    .reverse();
+  const saldoAFavor = sumarSaldoAFavor(anticiposCrudos).toNumber();
 
   const totalPurchased =
     loQueSeLeDebe(purchases) +
@@ -272,8 +279,10 @@ export default async function SupplierPaymentsPage({
       allSuppliers={allSuppliers}
       documentos={documentos}
       orphanedFolioRows={orphanedFolioRows}
-      legacyAdvanceRows={legacyAdvanceRows}
+      anticipos={anticipos}
+      saldoAFavor={saldoAFavor}
       cuentas={cuentas}
+      hoy={todayDateInputValue()}
       totalPurchased={totalPurchased}
       totalPaid={totalPaid}
       balance={balance}
