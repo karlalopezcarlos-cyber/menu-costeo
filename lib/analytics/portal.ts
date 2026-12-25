@@ -99,6 +99,9 @@ export async function entrar(correo: string, clave: string): Promise<Sesion> {
     __RequestVerificationToken: token,
     Correo: correo,
     Contrasena: clave,
+    // El formulario lo manda palomeado; sin esto la sesion puede durar menos de lo que tarda
+    // bajar varios dias de varias sucursales.
+    Recordar: "true",
   });
 
   const entrada = await fetch(`${PORTAL}/Cuenta/Login`, {
@@ -114,13 +117,22 @@ export async function entrar(correo: string, clave: string): Promise<Sesion> {
   });
   guardarCookies(sesion, entrada);
 
-  if (!entrada.ok) {
-    throw new ErrorDePortal(`Soft Restaurant rechazo el acceso (${entrada.status}).`);
+  if (entrada.status >= 500) {
+    throw new ErrorDePortal(`Soft Restaurant no contesto bien al entrar (${entrada.status}).`);
   }
 
-  // Contesta 200 tanto si entro como si no; lo que distingue es la galleta de sesion.
-  const entro = [...sesion.cookies.keys()].some((n) => n.startsWith(".AspNet"));
-  if (!entro) {
+  // No se adivina si entramos mirando los nombres de las galletas: la de sesion es HttpOnly y
+  // se llama distinto segun la version de ASP.NET (.ASPXAUTH, .AspNet.ApplicationCookie...).
+  // Cualquier lista que pongamos aqui envejece y falla diciendo "contrasena incorrecta" cuando
+  // la contrasena estaba bien. Se comprueba por el comportamiento: se pide una pantalla que
+  // exige sesion y se ve si la entrega.
+  const prueba = await fetch(`${PORTAL}/Dashboard`, {
+    headers: { Cookie: encabezadoDeCookies(sesion), "User-Agent": AGENTE },
+    redirect: "manual",
+  });
+  guardarCookies(sesion, prueba);
+
+  if (prueba.status !== 200) {
     throw new ErrorDePortal("Correo o contrasena incorrectos en Soft Restaurant Admin.");
   }
 
