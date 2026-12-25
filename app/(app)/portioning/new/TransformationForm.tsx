@@ -532,7 +532,7 @@ export default function TransformationForm({
               const calculado = resultado?.outputs.find((o) => o.productId === row.productId);
               return (
                 <tr key={row.key} className="border-t border-neutral-100">
-                  <td className="px-4 py-2">
+                  <td className="px-4 py-2 align-top">
                     <select
                       name="outputProductId"
                       value={row.productId}
@@ -573,7 +573,7 @@ export default function TransformationForm({
                       </p>
                     )}
                   </td>
-                  <td className="px-4 py-2">
+                  <td className="px-4 py-2 align-top">
                     <div className="flex items-center gap-1">
                       <input
                         name="outputQty"
@@ -593,7 +593,7 @@ export default function TransformationForm({
                       <span className="text-xs text-neutral-400">{output?.baseUnitLabel ?? ""}</span>
                     </div>
                   </td>
-                  <td className="px-4 py-2">
+                  <td className="px-4 py-2 align-top">
                     {/* Cuando se capturo el peso total, esta casilla ensenia el resultado de la
                         division en vez de quedarse vacia: es donde se busca el numero. */}
                     <input
@@ -625,7 +625,7 @@ export default function TransformationForm({
                     />
                     {row.pesoTotal ? (
                       <span className="mt-0.5 block text-[11px] text-emerald-700">
-                        {row.qty ? "lo saco Fondo" : "falta cuantas salieron"}
+                        {row.qty ? "peso por porcion" : "falta cuantas salieron"}
                       </span>
                     ) : (
                       pesoTotalDerivado(row) && (
@@ -635,7 +635,7 @@ export default function TransformationForm({
                       )
                     )}
                   </td>
-                  <td className="px-4 py-2">
+                  <td className="px-4 py-2 align-top">
                     <input
                       type="number"
                       step="any"
@@ -653,7 +653,7 @@ export default function TransformationForm({
                       className="w-28 rounded-md border border-neutral-200 px-2 py-1.5 text-sm"
                     />
                   </td>
-                  <td className="px-4 py-2 text-right tabular-nums">
+                  <td className="px-4 py-2 pt-3.5 align-top text-right tabular-nums">
                     {calculado ? (
                       <span className="font-medium text-neutral-900">
                         {formatMoney(calculado.unitCost.toNumber(), 2)}
@@ -662,7 +662,7 @@ export default function TransformationForm({
                       <span className="text-neutral-300">—</span>
                     )}
                   </td>
-                  <td className="px-4 py-2 text-right">
+                  <td className="px-4 py-2 pt-3.5 align-top text-right">
                     {rows.length > 1 && (
                       <button
                         type="button"
