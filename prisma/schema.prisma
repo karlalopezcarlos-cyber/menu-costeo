@@ -2858,6 +2858,13 @@ model AnalyticsConexion {
   ultimaEntradaEn DateTime?
   /// Por que fallo el ultimo intento. Null si el ultimo salio bien.
   ultimoError     String?
+  /// Desde cuando hay una consolidacion corriendo. Es un permiso con fecha de caducidad, no un
+  /// candado: la consolidacion se dispara cuando alguien entra a Fondo, asi que dos personas
+  /// entrando a la vez pedirian el mismo dia dos veces y entrarian dos veces al portal de otro.
+  /// Si un proceso se muere a medias, el permiso vence solo y nadie se queda trabado.
+  consolidandoDesde DateTime?
+  /// Hasta donde se consolido la ultima vez, para no recorrer siempre la misma ventana.
+  consolidadoHasta  DateTime? @db.Date
   createdByUserId String?
   createdBy       User?        @relation("AnalyticsConexionCreatedBy", fields: [createdByUserId], references: [id])
   createdAt       DateTime     @default(now())

@@ -9,6 +9,7 @@ import DailySalesTable, { type DailySalesInput } from "./DailySalesTable";
 import SalesLogTable, { type SaleLogRow } from "./SalesLogTable";
 import DeletedDaysPanel, { type DeletedDay } from "./DeletedDaysPanel";
 import PeriodFilter from "./PeriodFilter";
+import RefrescarDeAnalytics from "./RefrescarDeAnalytics";
 import { loadSalesIvaRate, type IvaMode } from "@/lib/menu-engineering";
 import { puedeVerCuentas } from "@/lib/cuentas/acceso";
 import { cargarCuentasConSaldo } from "@/lib/cuentas/cuentas";
@@ -347,6 +348,13 @@ export default async function SalesPage({
 
   const periodoQuery = `from=${toDateInputValue(from)}&to=${toDateInputValue(to)}`;
 
+  // El boton solo aparece donde hay de donde traer: una sucursal sin su empresa de Analytics
+  // asignada no tiene nada que refrescar, y un boton que nunca funciona ensucia la pantalla.
+  const hayAnalytics =
+    (await prisma.analyticsEmpresa.count({
+      where: { sucursalId: user.sucursalId, conexion: { activa: true } },
+    })) > 0;
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -358,6 +366,7 @@ export default async function SalesPage({
           <Link href="/sales/aliases" className="text-sm text-neutral-500 hover:underline">
             Vinculaciones
           </Link>
+          {hayAnalytics && <RefrescarDeAnalytics />}
           <a
             href="/api/export/sales-template"
             className="rounded-md border border-neutral-200 bg-white px-3.5 py-2 text-sm font-medium text-neutral-700 shadow-xs transition-colors hover:border-neutral-300 hover:bg-neutral-50"

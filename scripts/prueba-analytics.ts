@@ -24,6 +24,7 @@ import {
 import { anotarFallo, guardarDescarga, soloElDia } from "../lib/analytics/descargar";
 import { todayAsUtcDate, todayDateInputValue, yesterdayAsUtcDate } from "../lib/date-inputs";
 import { desviacionPorRedondeo, filasComoRenglones } from "../lib/analytics/cargar";
+import { queFaltaPorHacer, ventanaDeDias } from "../lib/analytics/consolidar";
 
 let fallas = 0;
 function ok(condicion: boolean, que: string) {
@@ -410,6 +411,59 @@ async function main() {
     // 100 / 3 = 33.3333 -> 33.33 x 3 = 99.99. Un centavo que hay que confesar, no esconder.
     const desv = desviacionPorRedondeo([f("Y", 3, 100)]);
     ok(desv === -0.01, `y cuando no divide parejo lo dice (${desv})`);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  console.log("\nQue dias se ponen al dia solos");
+  {
+    const v = ventanaDeDias("2026-12-25");
+    ok(v.length === 7, `son 7 dias (${v.length})`);
+    ok(v[v.length - 1] === "2026-12-24", `el ultimo es ayer (${v[v.length - 1]})`);
+    ok(!v.includes("2026-12-25"), "hoy NO entra: todavia esta corriendo");
+    ok(v[0] === "2026-12-18", `el primero es el mas viejo (${v[0]})`);
+    // Cruzar el mes a mano es de los errores clasicos.
+    ok(ventanaDeDias("2027-01-02")[0] === "2026-12-26", "cruza el fin de anio sin inventar dias");
+    ok(ventanaDeDias("2026-03-02", 3)[0] === "2026-02-27", "y cruza febrero");
+
+    const dias = ["2026-12-22", "2026-12-23", "2026-12-24"];
+    const suc = ["s1"];
+    const sinNada = new Map();
+
+    // LA regla: un dia con ventas capturadas no se toca solo. Cargarlo encima las
+    // reemplazaria, y hacerlo sin que nadie lo pida seria pisar en silencio lo que alguien
+    // tecleo a mano.
+    const conVentas = new Set(["s1|2026-12-23"]);
+    const r1 = queFaltaPorHacer(dias, suc, conVentas, sinNada, null);
+    ok(r1.length === 2, `el dia que ya tiene ventas se deja en paz (${r1.length} de 3)`);
+    ok(!r1.some((x) => x.fecha === "2026-12-23"), "y es justo ese el que se dejo");
+
+    // Que hacer segun como quedo la descarga
+    const estados = new Map([
+      ["s1|2026-12-22", { firme: true, procesada: true, conError: false }],
+      ["s1|2026-12-23", { firme: true, procesada: false, conError: false }],
+      ["s1|2026-12-24", { firme: false, procesada: false, conError: false }],
+    ]);
+    const r2 = queFaltaPorHacer(dias, suc, new Set(), estados, null);
+    ok(!r2.some((x) => x.fecha === "2026-12-22"), "firme y ya cargado: no se vuelve a tocar");
+    const soloCarga = r2.find((x) => x.fecha === "2026-12-23");
+    ok(soloCarga?.soloCargar === true, "firme sin cargar: solo se carga, no se vuelve a bajar");
+    const reBajar = r2.find((x) => x.fecha === "2026-12-24");
+    ok(reBajar?.soloCargar === false, "provisional: se vuelve a bajar ya cerrado");
+
+    const conError = new Map([
+      ["s1|2026-12-22", { firme: true, procesada: true, conError: true }],
+    ]);
+    const r3 = queFaltaPorHacer(["2026-12-22"], suc, new Set(), conError, null);
+    ok(r3[0]?.soloCargar === false, "bajado con error: se intenta completo otra vez");
+
+    // Antes de que existiera la conexion no hay nada que consolidar: si no, conectarla hoy
+    // jalaria una semana de historia encima de lo que ya estaba capturado.
+    const r4 = queFaltaPorHacer(dias, suc, new Set(), sinNada, "2026-12-24");
+    ok(r4.length === 1 && r4[0].fecha === "2026-12-24", `no se va antes de la conexion (${r4.length})`);
+
+    // Dos sucursales no se mezclan
+    const r5 = queFaltaPorHacer(["2026-12-24"], ["s1", "s2"], new Set(["s1|2026-12-24"]), sinNada, null);
+    ok(r5.length === 1 && r5[0].sucursalId === "s2", "lo de una sucursal no tapa lo de la otra");
   }
 
   // -------------------------------------------------------------------------------------------

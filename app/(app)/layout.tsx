@@ -11,6 +11,7 @@ import SucursalSwitcher from "./_components/SucursalSwitcher";
 import OrganizacionSwitcher from "./_components/OrganizacionSwitcher";
 import CampanaDeAlertas from "./_components/CampanaDeAlertas";
 import MegafonoDeAvisos from "./_components/MegafonoDeAvisos";
+import ConsolidarVentas from "./_components/ConsolidarVentas";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireOrgSession();
@@ -127,6 +128,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       pendientes={pendientesPorHacer}
       mensajes={mensajesNuevos}
     >
+      <ConsolidarVentas />
       {children}
     </AppShell>
   );

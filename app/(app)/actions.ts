@@ -1,7 +1,9 @@
 "use server";
 
 import { cookies } from "next/headers";
-import { COOKIE_NEGOCIO_ACTIVO, COOKIE_SUCURSAL_ACTIVA } from "@/lib/tenant";
+import { revalidatePath } from "next/cache";
+import { COOKIE_NEGOCIO_ACTIVO, COOKIE_SUCURSAL_ACTIVA, requireOrgSession } from "@/lib/tenant";
+import { consolidar } from "@/lib/analytics/consolidar";
 
 const UN_ANO = 60 * 60 * 24 * 365;
 
@@ -28,4 +30,29 @@ export async function setActiveOrganizacion(organizationId: string) {
   const store = await cookies();
   store.set(COOKIE_NEGOCIO_ACTIVO, organizationId, { path: "/", maxAge: UN_ANO });
   store.delete(COOKIE_SUCURSAL_ACTIVA);
+}
+
+/**
+ * Pone al dia las ventas que Soft Restaurant ya tiene y Fondo no.
+ *
+ * Se dispara al entrar a Fondo, no en un horario. Un robot nocturno se cae en silencio y nadie
+ * se entera hasta que falta una semana de ventas; esto, en cambio, solo hace falta cuando
+ * alguien va a mirar los numeros, y para entonces ya corrio.
+ *
+ * Nunca avienta: estorbar la entrada a la app por una falla del portal de otro seria peor que
+ * la falla. Lo que salio mal se devuelve y se ve en Configuracion.
+ */
+export async function consolidarVentasDeAnalytics() {
+  try {
+    const user = await requireOrgSession();
+    const r = await consolidar(user.organizationId);
+    if (r.cargados > 0) {
+      revalidatePath("/sales");
+      revalidatePath("/menu-engineering");
+      revalidatePath("/settings/punto-de-venta");
+    }
+    return { cargados: r.cargados, pendientesDeReceta: r.pendientesDeReceta };
+  } catch {
+    return { cargados: 0, pendientesDeReceta: 0 };
+  }
 }
