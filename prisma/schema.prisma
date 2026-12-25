@@ -207,6 +207,9 @@ model Organization {
   bitacoraDeTablajeria      PortioningActivity[]
   conexionesDePos          PosConexion[]
   enviosDePos              PosEnvio[]
+  conexionAnalytics        AnalyticsConexion?
+  empresasEnAnalytics      AnalyticsEmpresa[]
+  descargasDeAnalytics     AnalyticsDescarga[]
   cuentas                   Account[]
   movimientosDeCuenta       AccountMovement[]
   arqueos                   ArqueoDeCuenta[]
@@ -472,6 +475,8 @@ model Sucursal {
   bitacoraDeTablajeria      PortioningActivity[]
   conexionDePos            PosConexion?
   enviosDePos              PosEnvio[]
+  empresaEnAnalytics       AnalyticsEmpresa?
+  descargasDeAnalytics     AnalyticsDescarga[]
   cuentas                   Account[]
   movimientosDeCuenta       AccountMovement[]
   arqueos                   ArqueoDeCuenta[]
@@ -544,6 +549,7 @@ model User {
   bitacoraDeCompras         PurchaseActivity[]         @relation("PurchaseActivityCreatedBy")
   bitacoraDeTablajeria      PortioningActivity[]       @relation("PortioningActivityCreatedBy")
   conexionesDePos          PosConexion[]              @relation("PosConexionCreatedBy")
+  conexionesAnalytics      AnalyticsConexion[]        @relation("AnalyticsConexionCreatedBy")
   cuentasCreadas            Account[]                  @relation("AccountCreatedBy")
   movimientosCreados        AccountMovement[]          @relation("AccountMovementCreatedBy")
   movimientosConciliados    AccountMovement[]          @relation("AccountMovementReconciledBy")
@@ -2832,5 +2838,104 @@ enum PosEnvioEstado {
   RECIBIDO
   PROCESADO
   /// Llego pero no se pudo leer. El cuerpo sigue guardado para poder mirarlo.
+  ERROR
+}
+
+/// La cuenta de Soft Restaurant Admin (Analytics) de una organizacion.
+///
+/// Una sola por organizacion: con ese acceso se ven todas sus empresas. La contrasena se guarda
+/// cifrada --a diferencia del token del POS, que va en claro porque el POS lo tiene que teclear--
+/// porque esta es la contrasena real de la persona en un sistema ajeno.
+model AnalyticsConexion {
+  id              String       @id @default(cuid())
+  organizationId  String       @unique
+  organization    Organization @relation(fields: [organizationId], references: [id])
+  correo          String
+  /// Cifrada con AES-256-GCM. Ver lib/analytics/cifrado.ts.
+  claveCifrada    String
+  activa          Boolean      @default(true)
+  /// Cuando se pudo entrar por ultima vez. Contesta "¿sigue sirviendo la contrasena?".
+  ultimaEntradaEn DateTime?
+  /// Por que fallo el ultimo intento. Null si el ultimo salio bien.
+  ultimoError     String?
+  createdByUserId String?
+  createdBy       User?        @relation("AnalyticsConexionCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  empresas  AnalyticsEmpresa[]
+  descargas AnalyticsDescarga[]
+
+  @@map("analytics_conexiones")
+}
+
+/// A que empresa de Analytics corresponde cada sucursal de Fondo.
+///
+/// Analytics las numera por su cuenta (THUNDER WINGS = 8640, VILLA SUR = 10530) y ese numero es
+/// lo que hay que mandarle para pedir el reporte. Sin esta tabla no hay forma de saber de quien
+/// son las ventas que llegan.
+model AnalyticsEmpresa {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id])
+  conexionId     String
+  conexion       AnalyticsConexion @relation(fields: [conexionId], references: [id], onDelete: Cascade)
+  sucursalId     String            @unique
+  sucursal       Sucursal          @relation(fields: [sucursalId], references: [id])
+  /// El numero con el que Analytics conoce a esta sucursal, ej. "8640".
+  idEmpresa      String
+  /// Como se llama alla, para poder cotejarlo a simple vista con lo que se eligio.
+  nombreAlla     String
+  createdAt      DateTime          @default(now())
+
+  @@unique([conexionId, idEmpresa])
+  @@index([organizationId])
+  @@map("analytics_empresas")
+}
+
+/// Un dia de ventas bajado de Analytics, tal como vino.
+///
+/// Se guarda lo que se leyo antes de convertirlo en nada, por la misma razon que PosEnvio: es un
+/// sistema ajeno y leer mal no puede costar una venta.
+///
+/// La diferencia entre firme y provisional es el corazon de esto. Durante el servicio hay cuentas
+/// abiertas, descuentos que todavia no se aplican y cancelaciones que faltan: esos numeros sirven
+/// para mirar como va el dia, pero no para descontar inventario ni armar el estado de resultados.
+/// Solo el dia ya cerrado entra como venta de verdad.
+model AnalyticsDescarga {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id])
+  conexionId     String
+  conexion       AnalyticsConexion @relation(fields: [conexionId], references: [id], onDelete: Cascade)
+  sucursalId     String
+  sucursal       Sucursal          @relation(fields: [sucursalId], references: [id])
+  /// El dia de ventas al que corresponde, no cuando se bajo.
+  fecha          DateTime          @db.Date
+  /// false mientras el dia corre; true una vez que el dia cerro y el numero ya no se mueve.
+  firme          Boolean           @default(false)
+  /// Los renglones leidos del reporte: clave, descripcion, unidades, importes.
+  filas          Json
+  /// Cuantos renglones traia, para ver de un vistazo si bajo algo.
+  renglones      Int               @default(0)
+  /// El total del dia segun el reporte, para cotejar contra lo que Fondo calcule despues.
+  total          Decimal           @default(0) @db.Decimal(14, 2)
+  estado         AnalyticsEstado   @default(BAJADA)
+  detalle        String?
+  bajadaEn       DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  /// Un solo renglon por sucursal y dia: volver a bajar el mismo dia lo reemplaza, y asi el
+  /// provisional de la tarde se convierte en el firme de la noche sin duplicar nada.
+  @@unique([sucursalId, fecha])
+  @@index([organizationId, fecha])
+  @@map("analytics_descargas")
+}
+
+enum AnalyticsEstado {
+  /// Se bajo y se guardo. Todavia no se convierte en ventas de Fondo.
+  BAJADA
+  PROCESADA
+  /// No se pudo bajar o no se pudo leer. El detalle dice por que.
   ERROR
 }
