@@ -7,6 +7,7 @@ import { cifrar, descifrar } from "@/lib/analytics/cifrado";
 import { entrar, listarEmpresas } from "@/lib/analytics/portal";
 import { bajarDias } from "@/lib/analytics/descargar";
 import { cargarDescarga } from "@/lib/analytics/cargar";
+import { refrescarHoySiHaceFalta } from "@/lib/analytics/consolidar";
 import { todayAsUtcDate, todayDateInputValue } from "@/lib/date-inputs";
 
 export type EstadoAnalytics = { error?: string; aviso?: string };
@@ -259,6 +260,26 @@ export async function cargarUnDia(descargaId: string): Promise<EstadoAnalytics> 
     partes.push(`Ojo: ${dinero(r.desviacion ?? 0)} de diferencia por redondeo del precio.`);
   }
   return { aviso: partes.join(" ") };
+}
+
+/**
+ * Trae lo que va del dia, pero solo si lo que hay ya esta viejo.
+ *
+ * La llaman las pantallas donde se miran numeros del dia al abrirlas. Nunca avienta: una falla
+ * del portal de otro no debe estorbar una pantalla que ya tiene algo que ensenar.
+ */
+export async function refrescarSiHaceFalta(): Promise<{ actualizado: boolean }> {
+  try {
+    const user = await requireSucursalContext();
+    const r = await refrescarHoySiHaceFalta(user.organizationId, user.sucursalId);
+    if (r.actualizado) {
+      revalidatePath("/existencias");
+      revalidatePath("/sales");
+    }
+    return { actualizado: r.actualizado };
+  } catch {
+    return { actualizado: false };
+  }
 }
 
 /** Apaga la conexion sin borrar la contrasena ni lo ya bajado. */

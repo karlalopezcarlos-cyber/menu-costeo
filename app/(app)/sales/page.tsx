@@ -3,13 +3,14 @@ import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { formatSaleFolio } from "@/lib/sales/folio";
 import { formatDateTime, formatMoney } from "@/lib/format";
+import { todayDateInputValue } from "@/lib/date-inputs";
 import SalesManager from "./SalesManager";
 import type { SaleRow } from "./SalesTable";
 import DailySalesTable, { type DailySalesInput } from "./DailySalesTable";
 import SalesLogTable, { type SaleLogRow } from "./SalesLogTable";
 import DeletedDaysPanel, { type DeletedDay } from "./DeletedDaysPanel";
 import PeriodFilter from "./PeriodFilter";
-import RefrescarDeAnalytics from "./RefrescarDeAnalytics";
+import VentasDeHoy from "../_components/VentasDeHoy";
 import { loadSalesIvaRate, type IvaMode } from "@/lib/menu-engineering";
 import { puedeVerCuentas } from "@/lib/cuentas/acceso";
 import { cargarCuentasConSaldo } from "@/lib/cuentas/cuentas";
@@ -348,17 +349,42 @@ export default async function SalesPage({
 
   const periodoQuery = `from=${toDateInputValue(from)}&to=${toDateInputValue(to)}`;
 
-  // El boton solo aparece donde hay de donde traer: una sucursal sin su empresa de Analytics
+  // El sello solo aparece donde hay de donde traer: una sucursal sin su empresa de Analytics
   // asignada no tiene nada que refrescar, y un boton que nunca funciona ensucia la pantalla.
   const hayAnalytics =
     (await prisma.analyticsEmpresa.count({
       where: { sucursalId: user.sucursalId, conexion: { activa: true } },
     })) > 0;
+  const bajadaDeHoy = hayAnalytics
+    ? await prisma.analyticsDescarga.findUnique({
+        where: {
+          sucursalId_fecha: {
+            sucursalId: user.sucursalId,
+            fecha: new Date(`${todayDateInputValue()}T00:00:00.000Z`),
+          },
+        },
+        select: { bajadaEn: true, renglones: true, estado: true },
+      })
+    : null;
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Ventas</h1>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Ventas</h1>
+          {hayAnalytics && (
+            <div className="mt-1.5">
+              <VentasDeHoy
+                bajadoEn={
+                  bajadaDeHoy && bajadaDeHoy.estado !== "ERROR"
+                    ? formatDateTime(bajadaDeHoy.bajadaEn)
+                    : null
+                }
+                platillos={bajadaDeHoy?.renglones ?? 0}
+              />
+            </div>
+          )}
+        </div>
         <div className="flex items-center gap-3">
           <Link href="/sales/tickets" className="text-sm text-neutral-500 hover:underline">
             Ver tickets de venta
@@ -366,7 +392,6 @@ export default async function SalesPage({
           <Link href="/sales/aliases" className="text-sm text-neutral-500 hover:underline">
             Vinculaciones
           </Link>
-          {hayAnalytics && <RefrescarDeAnalytics />}
           <a
             href="/api/export/sales-template"
             className="rounded-md border border-neutral-200 bg-white px-3.5 py-2 text-sm font-medium text-neutral-700 shadow-xs transition-colors hover:border-neutral-300 hover:bg-neutral-50"

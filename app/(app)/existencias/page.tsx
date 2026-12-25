@@ -5,6 +5,7 @@ import { todayDateInputValue } from "@/lib/date-inputs";
 import { computeInventarioAlCorte } from "@/lib/kardex";
 import { claveDeArticulo, consumoDeHoy, sinConsumo } from "@/lib/analytics/vendido-hoy";
 import { formatDateTime } from "@/lib/format";
+import VentasDeHoy from "../_components/VentasDeHoy";
 import ExistenciasTable, { type FilaDeExistencia } from "./ExistenciasTable";
 
 /**
@@ -49,6 +50,13 @@ export default async function ExistenciasPage({
     ? await consumoDeHoy(user.organizationId, user.sucursalId, hoy)
     : sinConsumo();
 
+  // El sello se ensenia donde hay de donde traer, aunque hoy todavia no haya nada bajado: que
+  // diga "todavia no se han traido" es informacion, y un hueco en blanco no.
+  const hayAnalytics =
+    (await prisma.analyticsEmpresa.count({
+      where: { sucursalId: user.sucursalId, conexion: { activa: true } },
+    })) > 0;
+
   const categoriaDe = new Map(productos.map((p) => [p.id, p.category]));
 
   const filas: FilaDeExistencia[] = inventario.rows.map((row) => {
@@ -82,6 +90,14 @@ export default async function ExistenciasPage({
             transformaciones, mermas y traspasos—. Es lo que el sistema cree que hay; la
             diferencia contra un conteo real se mide en Auditoria.
           </p>
+          {esHoy && hayAnalytics && (
+            <div className="mt-2">
+              <VentasDeHoy
+                bajadoEn={vendidoHoy.bajadoEn ? formatDateTime(vendidoHoy.bajadoEn) : null}
+                platillos={vendidoHoy.platillos}
+              />
+            </div>
+          )}
         </div>
         <Link href="/inventory" className="shrink-0 text-sm text-neutral-500 hover:underline">
           Ir a conteos
@@ -129,11 +145,8 @@ export default async function ExistenciasPage({
 
       {vendidoHoy.bajadoEn && (
         <p className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
-          <b>Descontando lo que va del dia.</b> El punto de venta lleva{" "}
-          {vendidoHoy.platillos.toLocaleString("es-MX")} platillos vendidos hoy, traidos a las{" "}
-          {formatDateTime(vendidoHoy.bajadoEn)}. Ese consumo todavia no es una venta cargada: se
+          <b>Descontando lo que va del dia.</b> Ese consumo todavia no es una venta cargada: se
           resta aqui para que veas con que te quedas ahorita, y no toca el costo ni la auditoria.
-          Pica <b>Traer las de hoy</b> en Ventas para ponerlo al minuto.
           {vendidoHoy.sinReceta.length > 0 && (
             <>
               {" "}

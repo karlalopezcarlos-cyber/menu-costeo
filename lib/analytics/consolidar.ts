@@ -242,3 +242,73 @@ export async function consolidar(organizationId: string): Promise<ResumenDeConso
 
   return resumen;
 }
+
+/** Cuanto vale lo bajado de hoy antes de considerarse viejo. */
+export const FRESCURA_MIN = 15;
+
+export interface ResultadoDeRefresco {
+  /** Se trajo algo nuevo: la pantalla que llamo deberia volver a dibujarse. */
+  actualizado: boolean;
+  motivo: "al dia" | "sin conexion" | "ocupado" | "refrescado" | "fallo";
+}
+
+/**
+ * Refresca lo que va del dia, pero solo si ya esta viejo.
+ *
+ * Esto lo llaman las pantallas donde se miran numeros del dia corriendo. Es bajo demanda --si
+ * nadie mira, no se baja nada-- pero sin depender de que alguien se acuerde de picar un boton,
+ * que era lo que dejaba vacia la columna de "queda ahorita".
+ *
+ * El dia de hoy nunca se marca firme ni se carga como venta: sigue siendo provisional hasta que
+ * cierre y lo tome la consolidacion.
+ */
+export async function refrescarHoySiHaceFalta(
+  organizationId: string,
+  sucursalId: string,
+): Promise<ResultadoDeRefresco> {
+  const conexion = await prisma.analyticsConexion.findUnique({
+    where: { organizationId },
+    select: { id: true, activa: true, empresas: { where: { sucursalId }, select: { id: true } } },
+  });
+  if (!conexion || !conexion.activa || conexion.empresas.length === 0) {
+    return { actualizado: false, motivo: "sin conexion" };
+  }
+
+  const hoy = todayDateInputValue();
+  const fecha = new Date(`${hoy}T00:00:00.000Z`);
+  const descarga = await prisma.analyticsDescarga.findUnique({
+    where: { sucursalId_fecha: { sucursalId, fecha } },
+    select: { bajadaEn: true, estado: true },
+  });
+
+  // Ya cargado como venta: el dia dejo de ser provisional y no hay nada que refrescar.
+  if (descarga?.estado === "PROCESADA") return { actualizado: false, motivo: "al dia" };
+
+  const viejo = Date.now() - FRESCURA_MIN * 60_000;
+  if (descarga && descarga.bajadaEn.getTime() > viejo) {
+    return { actualizado: false, motivo: "al dia" };
+  }
+
+  // Mismo permiso que la consolidacion: lo que se cuida es el portal de otro, no la tabla.
+  const vencido = new Date(Date.now() - CADUCIDAD_DEL_PERMISO_MIN * 60_000);
+  const tomado = await prisma.analyticsConexion.updateMany({
+    where: {
+      id: conexion.id,
+      OR: [{ consolidandoDesde: null }, { consolidandoDesde: { lt: vencido } }],
+    },
+    data: { consolidandoDesde: new Date() },
+  });
+  if (tomado.count === 0) return { actualizado: false, motivo: "ocupado" };
+
+  try {
+    const { error } = await bajarDias(prisma, organizationId, [{ fecha, firme: false }], sucursalId);
+    return error
+      ? { actualizado: false, motivo: "fallo" }
+      : { actualizado: true, motivo: "refrescado" };
+  } finally {
+    await prisma.analyticsConexion.update({
+      where: { id: conexion.id },
+      data: { consolidandoDesde: null },
+    });
+  }
+}
