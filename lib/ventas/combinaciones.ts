@@ -196,6 +196,13 @@ export async function computeCombinaciones(
   desde: Date,
   hasta: Date,
   db: Cliente = prisma,
+  /**
+   * Incluir las combinaciones del catalogo que no se vendieron, en cero.
+   *
+   * No es relleno: un sabor caro que nadie pide es justo lo que conviene ver, y con solo lo
+   * vendido nunca aparece. Son 130 en Jardines contra las 29 que salieron un jueves.
+   */
+  incluirNoVendidas = false,
 ): Promise<AnalisisDeCombinaciones> {
   const [ventas, graph] = await Promise.all([
     ventasPorReceta(db, sucursalId, desde, hasta),
@@ -318,6 +325,58 @@ export async function computeCombinaciones(
       costoPct: precioReal ? unitario.dividedBy(precioReal).times(100).toNumber() : null,
       sinCosteoDeProteina: !porPieza,
     });
+  }
+
+  // Las del catalogo que no salieron en el periodo, en cero. Van despues de armar las
+  // vendidas para poder saltarse las que ya estan.
+  if (incluirNoVendidas) {
+    const yaEstan = new Set(combinaciones.map((c) => c.etiqueta));
+    const delCatalogo = await db.recipe.findMany({
+      where: { organizationId, name: { startsWith: "R. " } },
+      select: { id: true, name: true, sellingPrice: true },
+    });
+    for (const r of delCatalogo) {
+      const leido = leerModificador(r.name);
+      if (!leido) continue;
+      const etiqueta = etiquetaDe(leido);
+      if (yaEstan.has(etiqueta)) continue;
+      yaEstan.add(etiqueta);
+
+      const costoSalsa = costoDe(r.id, graph, fecha) ?? new Decimal(0);
+      const porPieza = precioPieza.get(leido.proteina);
+      const costoProteina = porPieza ? porPieza.times(leido.piezas) : new Decimal(0);
+      const unitario = costoProteina.plus(costoSalsa);
+
+      const exacto = precioDePlato.get(`${leido.proteina}:${leido.piezas}`) ?? null;
+      const porPiezaVenta = precioPorPiezaVenta.get(leido.proteina) ?? null;
+      const base = exacto ?? (porPiezaVenta ? porPiezaVenta.times(leido.piezas) : null);
+      const extraDeSalsa = r.sellingPrice ? new Decimal(r.sellingPrice.toString()) : null;
+      const precioReal = base
+        ? base.plus(extraDeSalsa && extraDeSalsa.gt(0) ? extraDeSalsa : 0)
+        : null;
+
+      combinaciones.push({
+        etiqueta,
+        piezas: leido.piezas,
+        sabor: leido.sabor,
+        proteina: leido.proteina,
+        gramos: leido.gramos,
+        cantidad: 0,
+        costoProteina: costoProteina.toNumber(),
+        costoSalsa: costoSalsa.toNumber(),
+        costoUnitario: unitario.toNumber(),
+        costoTotal: 0,
+        gramosPorPieza: leido.piezas > 0 ? leido.gramos / leido.piezas : 0,
+        precio: precioReal ? precioReal.toNumber() : null,
+        precioAproximado: precioReal !== null && exacto === null,
+        utilidad: precioReal ? precioReal.minus(unitario).toNumber() : null,
+        utilidadPct: precioReal
+          ? precioReal.minus(unitario).dividedBy(precioReal).times(100).toNumber()
+          : null,
+        costoPct: precioReal ? unitario.dividedBy(precioReal).times(100).toNumber() : null,
+        sinCosteoDeProteina: !porPieza,
+      });
+    }
   }
 
   combinaciones.sort((a, b) => b.costoTotal - a.costoTotal);

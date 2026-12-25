@@ -21,6 +21,8 @@ export default function CombinacionesTable({
   const [proteina, setProteina] = useState<"" | "ALITA" | "BONELESS">("");
   const [sabor, setSabor] = useState("");
   const [orden, setOrden] = useState<Orden>("costoTotal");
+  const [soloSinVender, setSoloSinVender] = useState(false);
+  const haySinVender = combinaciones.some((c) => c.cantidad === 0);
 
   const sabores = useMemo(
     () => [...new Set(combinaciones.map((c) => c.sabor))].sort(),
@@ -33,6 +35,7 @@ export default function CombinacionesTable({
       if (proteina && c.proteina !== proteina) return false;
       if (sabor && c.sabor !== sabor) return false;
       if (q && !c.etiqueta.toLowerCase().includes(q)) return false;
+      if (soloSinVender && c.cantidad > 0) return false;
       return true;
     });
     return [...lista].sort((a, b) => {
@@ -54,7 +57,7 @@ export default function CombinacionesTable({
           return b.costoTotal - a.costoTotal;
       }
     });
-  }, [combinaciones, busqueda, proteina, sabor, orden]);
+  }, [combinaciones, busqueda, proteina, sabor, orden, soloSinVender]);
 
   const totalFiltrado = filtradas.reduce((t, c) => t + c.costoTotal, 0);
 
@@ -100,6 +103,17 @@ export default function CombinacionesTable({
           <option value="utilidadPct">La utilidad mas baja</option>
           <option value="nombre">Por nombre</option>
         </select>
+        {haySinVender && (
+          <label className="flex items-center gap-2 text-sm text-neutral-700">
+            <input
+              type="checkbox"
+              checked={soloSinVender}
+              onChange={(e) => setSoloSinVender(e.target.checked)}
+              className="size-4"
+            />
+            Solo las que no se vendieron
+          </label>
+        )}
         <span className="ml-auto text-sm text-neutral-500">
           {filtradas.length} combinaciones · {money(totalFiltrado)} de costo
         </span>
@@ -127,7 +141,15 @@ export default function CombinacionesTable({
                     {c.gramos} g de salsa · {c.gramosPorPieza.toFixed(1)} g por pieza
                   </div>
                 </td>
-                <td className="px-4 py-3 text-right tabular-nums">{c.cantidad}</td>
+                <td className="px-4 py-3 text-right tabular-nums">
+                  {c.cantidad === 0 ? (
+                    <span className="text-neutral-300" title="No se vendio en este periodo">
+                      0
+                    </span>
+                  ) : (
+                    c.cantidad
+                  )}
+                </td>
                 <td className="px-4 py-3 text-right tabular-nums">{money(c.costoUnitario)}</td>
                 <td className="px-4 py-3 text-right tabular-nums">
                   {c.precio === null ? (

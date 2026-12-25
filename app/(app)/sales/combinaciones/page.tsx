@@ -33,6 +33,8 @@ export default async function CombinacionesPage({
   const desdeTexto = esFecha(leer("desde")) ? leer("desde") : primeroDelMes;
   const hastaTexto = esFecha(leer("hasta")) ? leer("hasta") : hoy;
 
+  const todas = leer("todas") === "1";
+
   const desde = new Date(`${desdeTexto}T00:00:00.000Z`);
   const hasta = new Date(`${hastaTexto}T00:00:00.000Z`);
 
@@ -45,7 +47,14 @@ export default async function CombinacionesPage({
           costoDeExtras: 0,
           sinCostear: [] as string[],
         }
-      : await computeCombinaciones(user.organizationId, user.sucursalId, desde, hasta);
+      : await computeCombinaciones(
+          user.organizationId,
+          user.sucursalId,
+          desde,
+          hasta,
+          undefined,
+          todas,
+        );
 
   const sinPrecio = datos.combinaciones.filter((c) => c.precio === null).length;
 
@@ -87,6 +96,10 @@ export default async function CombinacionesPage({
             className="rounded-md border border-neutral-200 px-3 py-1.5 text-sm"
           />
         </div>
+        <label className="flex items-center gap-2 pb-1.5 text-sm text-neutral-700">
+          <input type="checkbox" name="todas" value="1" defaultChecked={todas} className="size-4" />
+          Incluir las que no se vendieron
+        </label>
         <button
           type="submit"
           className="rounded-md bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white"
