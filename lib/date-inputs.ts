@@ -30,3 +30,20 @@ export function tomorrowDateInputValue(): string {
 export function monthStartDateInputValue(): string {
   return `${todayDateInputValue().slice(0, 7)}-01`;
 }
+
+/**
+ * Hoy en Mexico, como Date a medianoche UTC.
+ *
+ * Es la forma en que se guardan las columnas DATE y la que hay que mandarle a sistemas de
+ * fuera. Nunca `new Date()` para esto: despues de las 6 de la tarde eso ya es maniana.
+ */
+export function todayAsUtcDate(): Date {
+  const [a, m, d] = todayDateInputValue().split("-").map(Number);
+  return new Date(Date.UTC(a, m - 1, d));
+}
+
+/** El dia de ayer en Mexico, igual. Es el dia que ya cerro y se puede dar por firme. */
+export function yesterdayAsUtcDate(): Date {
+  const [a, m, d] = todayDateInputValue().split("-").map(Number);
+  return new Date(Date.UTC(a, m - 1, d - 1));
+}

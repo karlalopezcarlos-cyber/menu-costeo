@@ -6,6 +6,7 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { cifrar, descifrar } from "@/lib/analytics/cifrado";
 import { entrar, listarEmpresas } from "@/lib/analytics/portal";
 import { bajarDias } from "@/lib/analytics/descargar";
+import { todayAsUtcDate } from "@/lib/date-inputs";
 
 export type EstadoAnalytics = { error?: string; aviso?: string };
 
@@ -151,6 +152,10 @@ export async function asignarEmpresa(
  *
  * Esto es lo que hace el boton de Refrescar. Provisional porque el dia no ha cerrado: sirve para
  * mirar como va, no para costear.
+ *
+ * "Hoy" es hoy en Mexico, no en el servidor. Con `new Date()` esto pedia el dia equivocado a
+ * partir de las 6 de la tarde --justo a la hora en que a un restaurante le interesa mirar como
+ * va-- y el portal contestaba un dia vacio sin error ninguno.
  */
 export async function refrescarHoy(): Promise<EstadoAnalytics> {
   const user = await requireSucursalContext();
@@ -158,7 +163,7 @@ export async function refrescarHoy(): Promise<EstadoAnalytics> {
   const { resultados, error } = await bajarDias(
     prisma,
     user.organizationId,
-    [{ fecha: new Date(), firme: false }],
+    [{ fecha: todayAsUtcDate(), firme: false }],
     user.sucursalId,
   );
   if (error) return { error };

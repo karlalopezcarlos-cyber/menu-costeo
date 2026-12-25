@@ -22,6 +22,7 @@ import {
   type FilaDeReporte,
 } from "../lib/analytics/portal";
 import { anotarFallo, guardarDescarga, soloElDia } from "../lib/analytics/descargar";
+import { todayAsUtcDate, todayDateInputValue, yesterdayAsUtcDate } from "../lib/date-inputs";
 
 let fallas = 0;
 function ok(condicion: boolean, que: string) {
@@ -345,6 +346,31 @@ async function main() {
   {
     const conHora = new Date(Date.UTC(2026, 11, 24, 18, 45, 30));
     ok(soloElDia(conHora).toISOString() === "2026-12-24T00:00:00.000Z", "se queda la fecha pelada");
+  }
+
+  // -------------------------------------------------------------------------------------------
+  console.log("\nEl dia es el de Mexico, no el del servidor");
+  {
+    // La trampa: despues de las 6 de la tarde en Mexico, en UTC ya es otro dia. Justo la hora
+    // en que un restaurante quiere mirar como va. Con new Date() se pedia un dia que no ha
+    // empezado y el portal contestaba vacio, sin error.
+    const enMexico = todayDateInputValue();
+    ok(
+      todayAsUtcDate().toISOString().slice(0, 10) === enMexico,
+      `hoy es ${enMexico} aqui, no ${new Date().toISOString().slice(0, 10)} del servidor`,
+    );
+    ok(
+      todayAsUtcDate().toISOString().endsWith("T00:00:00.000Z"),
+      "y viene a medianoche, que es como se guarda una columna DATE",
+    );
+    const diferencia =
+      (todayAsUtcDate().getTime() - yesterdayAsUtcDate().getTime()) / 86400000;
+    ok(diferencia === 1, `ayer es justo un dia antes (${diferencia})`);
+    ok(
+      comoLasPideElPortal(todayAsUtcDate()) ===
+        enMexico.split("-").reverse().join("/"),
+      `y al portal se le pide como ${comoLasPideElPortal(todayAsUtcDate())}`,
+    );
   }
 
   // -------------------------------------------------------------------------------------------
