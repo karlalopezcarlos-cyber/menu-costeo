@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useMemo, useState, useTransition } from "react";
+import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { formatMoney } from "@/lib/format";
 import { todayDateInputValue } from "@/lib/date-inputs";
@@ -91,6 +91,34 @@ export default function MovementsManager({
 
   const seleccionados = useMemo(() => [...seleccion], [seleccion]);
   const todosConciliados = seleccionados.length > 0 && seleccionados.every((id) => movimientos.find((m) => m.id === id)?.conciliado);
+
+  // Se cuentan solo los de la pantalla: el periodo se puede cambiar con una seleccion
+  // viva, y entonces "todos" tendria que significar todos los que se estan viendo.
+  const visiblesElegidos = useMemo(
+    () => movimientos.filter((m) => seleccion.has(m.id)).length,
+    [movimientos, seleccion],
+  );
+  const todosElegidos = movimientos.length > 0 && visiblesElegidos === movimientos.length;
+
+  /** La palomita del encabezado se pinta a medias cuando hay algunos, no todos. */
+  const casillaDeTodos = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (casillaDeTodos.current) {
+      casillaDeTodos.current.indeterminate = visiblesElegidos > 0 && !todosElegidos;
+    }
+  }, [visiblesElegidos, todosElegidos]);
+
+  function alternarTodos() {
+    setSeleccion((previa) => {
+      const copia = new Set(previa);
+      // Toca solo los que se estan viendo; si habia otros de un periodo anterior, se quedan.
+      for (const m of movimientos) {
+        if (todosElegidos) copia.delete(m.id);
+        else copia.add(m.id);
+      }
+      return copia;
+    });
+  }
 
   function conciliar(conciliarlos: boolean) {
     setError(null);
@@ -254,7 +282,15 @@ export default function MovementsManager({
                 <thead className="bg-neutral-50 text-left text-xs font-semibold uppercase tracking-wide text-neutral-500">
                   <tr>
                     <th className="w-10 px-4 py-3" title="Conciliado contra el estado de cuenta">
-                      OK
+                      <input
+                        ref={casillaDeTodos}
+                        type="checkbox"
+                        checked={todosElegidos}
+                        onChange={alternarTodos}
+                        className="size-4 rounded border-neutral-300"
+                        title={todosElegidos ? "Quitar todos" : "Seleccionar todos"}
+                        aria-label={todosElegidos ? "Quitar todos" : "Seleccionar todos"}
+                      />
                     </th>
                     <th className="px-4 py-3">Fecha</th>
                     <th className="px-4 py-3">Concepto</th>
