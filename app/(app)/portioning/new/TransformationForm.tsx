@@ -594,12 +594,19 @@ export default function TransformationForm({
                     </div>
                   </td>
                   <td className="px-4 py-2">
+                    {/* Cuando se capturo el peso total, esta casilla ensenia el resultado de la
+                        division en vez de quedarse vacia: es donde se busca el numero. */}
                     <input
                       name="outputRefQty"
                       type="number"
                       step="any"
                       min="0"
-                      value={row.ref}
+                      value={
+                        row.pesoTotal
+                          ? (refDesdePesoTotal(row)?.toDecimalPlaces(6).toString() ?? "")
+                          : row.ref
+                      }
+                      readOnly={!!row.pesoTotal}
                       onChange={(e) =>
                         // Escribir aqui limpia el peso total: dos campos que dicen lo mismo con
                         // numeros distintos es peor que no tener el segundo.
@@ -610,12 +617,22 @@ export default function TransformationForm({
                         )
                       }
                       placeholder={refSugerida(row) || "capturalo"}
-                      className="w-28 rounded-md border border-neutral-200 px-2 py-1.5 text-sm"
+                      className={`w-28 rounded-md border px-2 py-1.5 text-sm ${
+                        row.pesoTotal
+                          ? "border-emerald-200 bg-emerald-50 font-medium text-emerald-900"
+                          : "border-neutral-200"
+                      }`}
                     />
-                    {pesoTotalDerivado(row) && (
-                      <span className="mt-0.5 block text-[11px] text-neutral-400">
-                        {pesoTotalDerivado(row)} en total
+                    {row.pesoTotal ? (
+                      <span className="mt-0.5 block text-[11px] text-emerald-700">
+                        {row.qty ? "lo saco Fondo" : "falta cuantas salieron"}
                       </span>
+                    ) : (
+                      pesoTotalDerivado(row) && (
+                        <span className="mt-0.5 block text-[11px] text-neutral-400">
+                          {pesoTotalDerivado(row)} en total
+                        </span>
+                      )
                     )}
                   </td>
                   <td className="px-4 py-2">
@@ -635,16 +652,6 @@ export default function TransformationForm({
                       title="Pesa todas las porciones juntas y Fondo saca cuanto pesa cada una"
                       className="w-28 rounded-md border border-neutral-200 px-2 py-1.5 text-sm"
                     />
-                    {refDesdePesoTotal(row) && (
-                      <span className="mt-0.5 block text-[11px] text-emerald-700">
-                        c/u {refDesdePesoTotal(row)!.toDecimalPlaces(4).toString()}
-                      </span>
-                    )}
-                    {row.pesoTotal && !row.qty && (
-                      <span className="mt-0.5 block text-[11px] text-amber-700">
-                        falta cuantas salieron
-                      </span>
-                    )}
                   </td>
                   <td className="px-4 py-2 text-right tabular-nums">
                     {calculado ? (
