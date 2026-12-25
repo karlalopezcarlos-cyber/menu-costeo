@@ -14,9 +14,16 @@ import type { CorteRow } from "@/lib/kardex-types";
  * definicion.
  */
 
-export type FilaDeExistencia = CorteRow & { categoryId: string | null; categoryName: string | null };
+export type FilaDeExistencia = CorteRow & {
+  categoryId: string | null;
+  categoryName: string | null;
+  /** Consumido por lo que lleva vendido hoy el punto de venta y todavia no es venta cargada. */
+  salioHoy: number;
+  /** saldo - salioHoy: con lo que se cuenta en este momento. */
+  quedaAhorita: number;
+};
 
-type Orden = { key: "nombre" | "saldo" | "valor" | "categoria"; dir: "asc" | "desc" };
+type Orden = { key: "nombre" | "saldo" | "valor" | "categoria" | "queda"; dir: "asc" | "desc" };
 
 function cantidad(n: number): string {
   return n.toLocaleString("es-MX", { maximumFractionDigits: 2 });
@@ -25,9 +32,12 @@ function cantidad(n: number): string {
 export default function ExistenciasTable({
   filas,
   categorias,
+  hayVentaDeHoy = false,
 }: {
   filas: FilaDeExistencia[];
   categorias: { id: string; name: string }[];
+  /** Hay una bajada provisional de hoy: se enseñan las columnas del dia corriendo. */
+  hayVentaDeHoy?: boolean;
 }) {
   const [busqueda, setBusqueda] = useState("");
   const [categoria, setCategoria] = useState("");
@@ -50,6 +60,8 @@ export default function ExistenciasTable({
       switch (orden.key) {
         case "saldo":
           return signo * (a.saldo - b.saldo) || porNombre;
+        case "queda":
+          return signo * (a.quedaAhorita - b.quedaAhorita) || porNombre;
         case "valor":
           return signo * (a.valor - b.valor) || porNombre;
         case "categoria":
@@ -66,10 +78,10 @@ export default function ExistenciasTable({
     () => ({
       articulos: filtradas.length,
       enCero: filtradas.filter((f) => f.saldo === 0).length,
-      negativos: filtradas.filter((f) => f.saldo < 0).length,
+      negativos: filtradas.filter((f) => (hayVentaDeHoy ? f.quedaAhorita : f.saldo) < 0).length,
       valor: filtradas.reduce((s, f) => s + f.valor, 0),
     }),
-    [filtradas],
+    [filtradas, hayVentaDeHoy],
   );
 
   function ordenarPor(key: Orden["key"], inicial: Orden["dir"]) {
@@ -80,6 +92,11 @@ export default function ExistenciasTable({
     { key: "nombre", label: "Articulo", inicial: "asc" },
     { key: "categoria", label: "Categoria", inicial: "asc" },
     { key: "saldo", label: "Existencia", alineado: "right", inicial: "desc" },
+    ...(hayVentaDeHoy
+      ? ([
+          { key: "queda", label: "Queda ahorita", alineado: "right", inicial: "asc" },
+        ] as const)
+      : []),
     { key: "valor", label: "Valor", alineado: "right", inicial: "desc" },
   ];
 
@@ -201,6 +218,27 @@ export default function ExistenciasTable({
                   </span>{" "}
                   <span className="text-xs text-neutral-400">{f.unitLabel}</span>
                 </td>
+                {hayVentaDeHoy && (
+                  <td className="px-4 py-2 text-right tabular-nums">
+                    {f.salioHoy === 0 ? (
+                      <span className="text-neutral-300">—</span>
+                    ) : (
+                      <>
+                        <span
+                          className={
+                            f.quedaAhorita < 0 ? "font-medium text-red-600" : "font-medium"
+                          }
+                          title={`Salieron ${cantidad(f.salioHoy)} ${f.unitLabel} con lo vendido hoy`}
+                        >
+                          {cantidad(f.quedaAhorita)}
+                        </span>{" "}
+                        <span className="text-xs text-neutral-400">
+                          −{cantidad(f.salioHoy)}
+                        </span>
+                      </>
+                    )}
+                  </td>
+                )}
                 <td className="px-4 py-2 text-right tabular-nums text-neutral-600">
                   {f.saldo === 0 ? "—" : formatMoney(f.valor)}
                 </td>

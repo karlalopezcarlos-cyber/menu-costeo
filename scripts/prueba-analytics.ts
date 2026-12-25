@@ -25,6 +25,8 @@ import { anotarFallo, guardarDescarga, soloElDia } from "../lib/analytics/descar
 import { todayAsUtcDate, todayDateInputValue, yesterdayAsUtcDate } from "../lib/date-inputs";
 import { desviacionPorRedondeo, filasComoRenglones } from "../lib/analytics/cargar";
 import { queFaltaPorHacer, ventanaDeDias } from "../lib/analytics/consolidar";
+import { claveDeArticulo, explotarFilas } from "../lib/analytics/vendido-hoy";
+import { loadOrgRecipeGraph } from "../lib/costing";
 
 let fallas = 0;
 function ok(condicion: boolean, que: string) {
@@ -119,6 +121,20 @@ function esperaError(fn: () => unknown, parte: string, que: string) {
     const mensaje = e instanceof Error ? e.message : String(e);
     ok(mensaje.toLowerCase().includes(parte.toLowerCase()), `${que} ("${mensaje.slice(0, 70)}...")`);
   }
+}
+
+/** Una fila del reporte, con lo minimo que importa aqui. */
+function fila(descripcion: string, unidades: number, total = 100) {
+  return {
+    clave: "X",
+    descripcion,
+    unidades,
+    valorVenta: total,
+    descuentos: 0,
+    subtotal: total,
+    impuestos: 0,
+    total,
+  };
 }
 
 async function main() {
@@ -464,6 +480,88 @@ async function main() {
     // Dos sucursales no se mezclan
     const r5 = queFaltaPorHacer(["2026-12-24"], ["s1", "s2"], new Set(["s1|2026-12-24"]), sinNada, null);
     ok(r5.length === 1 && r5[0].sucursalId === "s2", "lo de una sucursal no tapa lo de la otra");
+  }
+
+  // -------------------------------------------------------------------------------------------
+  console.log("\nLo vendido hoy, explotado a productos (contra recetas de verdad)");
+  {
+    // Contra el grafo real de una sucursal con recetas: una receta inventada no comprobaria
+    // nada, porque lo que puede fallar es justo el trato con las recetas que ya existen.
+    const suc = await prisma.sucursal.findFirst({
+      where: { dishAliases: { some: { recipeId: { not: null } } } },
+      select: { id: true, name: true, organizationId: true },
+    });
+    if (!suc) {
+      console.log("  (no hay sucursal con equivalencias; se salta)");
+    } else {
+      const alias = await prisma.dishAlias.findMany({
+        where: { sucursalId: suc.id, recipeId: { not: null }, ignored: false },
+        select: { normalizedName: true, recipeId: true, externalName: true },
+      });
+      const graph = await loadOrgRecipeGraph(suc.organizationId, suc.id, { conHistorial: true });
+      const mapa = new Map(alias.map((a) => [a.normalizedName, a.recipeId as string]));
+      const hoy = new Date();
+
+      // Uno que de verdad consuma algo, para no comprobar contra una receta vacia.
+      let conConsumo: string | null = null;
+      for (const a of alias) {
+        const r = explotarFilas(
+          [fila(a.externalName, 1)],
+          mapa,
+          graph,
+          hoy,
+        );
+        if (r.porArticulo.size > 0) {
+          conConsumo = a.externalName;
+          break;
+        }
+      }
+
+      if (!conConsumo) {
+        console.log("  (ninguna receta de esa sucursal consume nada; se salta)");
+      } else {
+        const una = explotarFilas([fila(conConsumo, 1)], mapa, graph, hoy);
+        const tres = explotarFilas([fila(conConsumo, 3)], mapa, graph, hoy);
+        ok(una.porArticulo.size > 0, `"${conConsumo}" consume ${una.porArticulo.size} articulos`);
+        ok(una.platillos === 1 && tres.platillos === 3, "cuenta los platillos vendidos");
+
+        const [clave, uno] = [...una.porArticulo.entries()][0];
+        const triple = tres.porArticulo.get(clave) ?? 0;
+        ok(
+          Math.abs(triple - uno * 3) < 1e-9,
+          `vender 3 consume el triple que vender 1 (${uno} -> ${triple})`,
+        );
+
+        // La trampa: un renglon sin unidades no debe consumir nada.
+        const cero = explotarFilas([fila(conConsumo, 0)], mapa, graph, hoy);
+        ok(cero.porArticulo.size === 0, "un renglon en 0 unidades no descuenta nada");
+        ok(cero.sinReceta.length === 0, "y tampoco se reporta como sin receta");
+
+        // Lo que no tiene equivalencia se reporta, no se traga en silencio: ese consumo NO
+        // esta descontado y quien mire la pantalla tiene que saberlo.
+        const desconocido = explotarFilas(
+          [fila("ESTO NO EXISTE EN NINGUN MENU 12345", 2)],
+          mapa,
+          graph,
+          hoy,
+        );
+        ok(desconocido.porArticulo.size === 0, "un platillo sin receta no descuenta");
+        ok(desconocido.sinReceta.length === 1, "pero si se reporta");
+        ok(desconocido.platillos === 0, "y no se cuenta entre los platillos descontados");
+
+        // Dos renglones del mismo platillo se suman en vez de pisarse.
+        const dosVeces = explotarFilas([fila(conConsumo, 1), fila(conConsumo, 1)], mapa, graph, hoy);
+        ok(
+          Math.abs((dosVeces.porArticulo.get(clave) ?? 0) - uno * 2) < 1e-9,
+          "dos renglones del mismo platillo se suman",
+        );
+        ok(clave.startsWith("producto:") || clave.startsWith("subreceta:"), `la clave es ${clave.split(":")[0]}`);
+        ok(
+          claveDeArticulo("producto", "abc") === "producto:abc",
+          "la clave se arma igual que la que busca la pantalla",
+        );
+      }
+    }
   }
 
   // -------------------------------------------------------------------------------------------

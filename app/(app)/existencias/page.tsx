@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { todayDateInputValue } from "@/lib/date-inputs";
 import { computeInventarioAlCorte } from "@/lib/kardex";
+import { claveDeArticulo, consumoDeHoy, sinConsumo } from "@/lib/analytics/vendido-hoy";
+import { formatDateTime } from "@/lib/format";
 import ExistenciasTable, { type FilaDeExistencia } from "./ExistenciasTable";
 
 /**
@@ -41,11 +43,24 @@ export default async function ExistenciasPage({
     }),
   ]);
 
+  // Lo que lleva vendido el punto de venta hoy y todavia no es venta cargada. Solo aplica
+  // mirando hoy: a una fecha pasada el dia ya cerro y su consumo esta en el motor de siempre.
+  const vendidoHoy = esHoy
+    ? await consumoDeHoy(user.organizationId, user.sucursalId, hoy)
+    : sinConsumo();
+
   const categoriaDe = new Map(productos.map((p) => [p.id, p.category]));
 
   const filas: FilaDeExistencia[] = inventario.rows.map((row) => {
     const categoria = row.articuloTipo === "producto" ? (categoriaDe.get(row.articuloId) ?? null) : null;
-    return { ...row, categoryId: categoria?.id ?? null, categoryName: categoria?.name ?? null };
+    const salioHoy = vendidoHoy.porArticulo.get(claveDeArticulo(row.articuloTipo, row.articuloId)) ?? 0;
+    return {
+      ...row,
+      categoryId: categoria?.id ?? null,
+      categoryName: categoria?.name ?? null,
+      salioHoy,
+      quedaAhorita: row.saldo - salioHoy,
+    };
   });
 
   // Solo las categorias que de verdad tienen algo en la tabla: ofrecer un filtro que la deja
@@ -112,7 +127,29 @@ export default async function ExistenciasPage({
         </p>
       )}
 
-      <ExistenciasTable filas={filas} categorias={categorias} />
+      {vendidoHoy.bajadoEn && (
+        <p className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+          <b>Descontando lo que va del dia.</b> El punto de venta lleva{" "}
+          {vendidoHoy.platillos.toLocaleString("es-MX")} platillos vendidos hoy, traidos a las{" "}
+          {formatDateTime(vendidoHoy.bajadoEn)}. Ese consumo todavia no es una venta cargada: se
+          resta aqui para que veas con que te quedas ahorita, y no toca el costo ni la auditoria.
+          Pica <b>Traer las de hoy</b> en Ventas para ponerlo al minuto.
+          {vendidoHoy.sinReceta.length > 0 && (
+            <>
+              {" "}
+              <b>
+                {vendidoHoy.sinReceta.length}{" "}
+                {vendidoHoy.sinReceta.length === 1 ? "platillo vendido" : "platillos vendidos"} sin
+                receta
+              </b>{" "}
+              no se esta descontando: {vendidoHoy.sinReceta.slice(0, 6).join(", ")}
+              {vendidoHoy.sinReceta.length > 6 ? "..." : ""}.
+            </>
+          )}
+        </p>
+      )}
+
+      <ExistenciasTable filas={filas} categorias={categorias} hayVentaDeHoy={!!vendidoHoy.bajadoEn} />
     </div>
   );
 }
