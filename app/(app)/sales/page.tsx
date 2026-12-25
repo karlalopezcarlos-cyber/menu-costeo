@@ -392,6 +392,12 @@ export default async function SalesPage({
           >
             ¿Que se ha vendido?
           </Link>
+          <Link
+            href="/sales/combinaciones"
+            className="text-sm font-medium text-neutral-700 hover:underline"
+          >
+            Costo por combinacion
+          </Link>
           <Link href="/sales/tickets" className="text-sm text-neutral-500 hover:underline">
             Ver tickets de venta
           </Link>
