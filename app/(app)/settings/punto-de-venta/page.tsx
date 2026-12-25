@@ -5,6 +5,7 @@ import SettingsNav from "../SettingsNav";
 import ConexionPanel from "./ConexionPanel";
 import AnalyticsPanel from "./AnalyticsPanel";
 import { formatMoney } from "@/lib/format";
+import { todayDateInputValue } from "@/lib/date-inputs";
 
 /**
  * El nombre con el que se le dicta la direccion a quien configura la caja.
@@ -69,6 +70,22 @@ export default async function PuntoDeVentaSettingsPage() {
       },
     }),
   ]);
+
+  // Lo que Fondo ya tiene cargado como venta de esos mismos dias. Es la unica comprobacion que
+  // de verdad importa antes de dejar de subir el archivo a mano: si el dia que ya cargaste y el
+  // que bajo Analytics no dan el mismo total, algo se esta leyendo mal.
+  const ventasPorDia = new Map<string, number>();
+  if (descargas.length > 0) {
+    const ventas = await prisma.dailySale.findMany({
+      where: { sucursalId: user.sucursalId, date: { in: descargas.map((d) => d.fecha) } },
+      select: { date: true, quantitySold: true, unitPrice: true },
+    });
+    for (const v of ventas) {
+      const clave = v.date.toISOString().slice(0, 10);
+      const importe = Number(v.quantitySold) * Number(v.unitPrice);
+      ventasPorDia.set(clave, (ventasPorDia.get(clave) ?? 0) + importe);
+    }
+  }
   if (!sucursal) return null;
 
   return (
@@ -120,7 +137,11 @@ export default async function PuntoDeVentaSettingsPage() {
             estado: d.estado,
             detalle: d.detalle,
             bajadaEn: momento(d.bajadaEn),
+            yaEnFondo: ventasPorDia.has(d.fecha.toISOString().slice(0, 10))
+              ? formatMoney(ventasPorDia.get(d.fecha.toISOString().slice(0, 10)) ?? 0)
+              : null,
           }))}
+          hoy={todayDateInputValue()}
         />
       </div>
 

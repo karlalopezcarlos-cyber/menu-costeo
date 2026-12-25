@@ -6,7 +6,7 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { cifrar, descifrar } from "@/lib/analytics/cifrado";
 import { entrar, listarEmpresas } from "@/lib/analytics/portal";
 import { bajarDias } from "@/lib/analytics/descargar";
-import { todayAsUtcDate } from "@/lib/date-inputs";
+import { todayAsUtcDate, todayDateInputValue } from "@/lib/date-inputs";
 
 export type EstadoAnalytics = { error?: string; aviso?: string };
 
@@ -177,6 +177,49 @@ export async function refrescarHoy(): Promise<EstadoAnalytics> {
     aviso: `Listo: ${mio.renglones} ${
       mio.renglones === 1 ? "producto" : "productos"
     }, $${mio.total.toLocaleString("es-MX", { minimumFractionDigits: 2 })} en lo que va del dia.`,
+  };
+}
+
+/**
+ * Baja un dia cualquiera, para rellenar lo que falte y para comparar contra lo que ya se
+ * cargo a mano.
+ *
+ * Un dia que ya cerro se guarda FIRME; el de hoy, provisional. La diferencia no es cosmetica:
+ * lo firme ya no se deja pisar por un refresco posterior, asi que marcar firme un dia que
+ * todavia esta corriendo congelaria un numero a medias.
+ */
+export async function bajarUnDia(_previo: EstadoAnalytics, formData: FormData) {
+  const user = await requireSucursalContext();
+
+  const texto = String(formData.get("fecha") ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(texto)) return { error: "Elige una fecha." };
+
+  const hoy = todayDateInputValue();
+  if (texto > hoy) return { error: "Ese dia no ha llegado todavia." };
+
+  const [a, m, d] = texto.split("-").map(Number);
+  const fecha = new Date(Date.UTC(a, m - 1, d));
+  if (Number.isNaN(fecha.getTime())) return { error: "Esa fecha no se entiende." };
+
+  const { resultados, error } = await bajarDias(
+    prisma,
+    user.organizationId,
+    [{ fecha, firme: texto < hoy }],
+    user.sucursalId,
+  );
+  if (error) return { error };
+
+  const mio = resultados[0];
+  if (!mio) return { error: "Esta sucursal no tiene asignada su empresa de Analytics." };
+  if (mio.error) return { error: mio.error };
+
+  revalidatePath("/settings/punto-de-venta");
+  const dinero = mio.total.toLocaleString("es-MX", { minimumFractionDigits: 2 });
+  return {
+    aviso:
+      texto < hoy
+        ? `Listo: ${mio.renglones} productos, $${dinero}. Ese dia ya cerro, asi que quedo firme.`
+        : `Listo: ${mio.renglones} productos, $${dinero} en lo que va del dia.`,
   };
 }
 

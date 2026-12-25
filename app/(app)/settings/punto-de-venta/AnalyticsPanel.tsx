@@ -3,6 +3,7 @@
 import { useActionState, useState, useTransition } from "react";
 import {
   asignarEmpresa,
+  bajarUnDia,
   cambiarEstadoAnalytics,
   empresasDisponibles,
   guardarConexionAnalytics,
@@ -19,6 +20,8 @@ export interface DescargaFila {
   estado: string;
   detalle: string | null;
   bajadaEn: string;
+  /** Lo que Fondo ya tiene cargado como venta de ese dia, para poder comparar. null = nada. */
+  yaEnFondo: string | null;
 }
 
 export default function AnalyticsPanel({
@@ -27,12 +30,14 @@ export default function AnalyticsPanel({
   empresa,
   descargas,
   esDueno,
+  hoy,
 }: {
   sucursal: string;
   conexion: { correo: string; activa: boolean; ultimaEntrada: string | null; ultimoError: string | null } | null;
   empresa: { idEmpresa: string; nombreAlla: string } | null;
   descargas: DescargaFila[];
   esDueno: boolean;
+  hoy: string;
 }) {
   const [estadoGuardar, accionGuardar, guardando] = useActionState<EstadoAnalytics, FormData>(
     guardarConexionAnalytics,
@@ -40,6 +45,10 @@ export default function AnalyticsPanel({
   );
   const [estadoAsignar, accionAsignar, asignando] = useActionState<EstadoAnalytics, FormData>(
     asignarEmpresa,
+    {},
+  );
+  const [estadoDia, accionDia, bajandoDia] = useActionState<EstadoAnalytics, FormData>(
+    bajarUnDia,
     {},
   );
   const [cambiandoClave, setCambiandoClave] = useState(false);
@@ -251,6 +260,34 @@ export default function AnalyticsPanel({
       </div>
       <Mensajes estado={resultado} />
 
+      {/* Un dia cualquiera */}
+      {empresa && (
+        <div className="mt-5 rounded-lg bg-neutral-50 p-4">
+          <p className="text-sm font-medium text-neutral-700">Bajar otro dia</p>
+          <p className="mt-1 text-xs text-neutral-500">
+            Para rellenar un dia que falte, y para comprobar: escoge uno que ya hayas subido a
+            mano y mira si los dos totales coinciden.
+          </p>
+          <form action={accionDia} className="mt-2 flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              name="fecha"
+              max={hoy}
+              required
+              className="rounded-lg border border-neutral-300 px-3 py-2 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={bajandoDia}
+              className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+            >
+              {bajandoDia ? "Bajando..." : "Bajar ese dia"}
+            </button>
+          </form>
+          <Mensajes estado={estadoDia} chico />
+        </div>
+      )}
+
       {/* Lo que se ha bajado */}
       <div className="mt-5">
         <p className="text-sm font-medium text-neutral-700">Dias bajados</p>
@@ -276,6 +313,11 @@ export default function AnalyticsPanel({
                   {d.renglones} {d.renglones === 1 ? "producto" : "productos"} · {d.total}
                 </span>
                 <span className="text-xs text-neutral-400">bajado {d.bajadaEn}</span>
+                {d.yaEnFondo && (
+                  <span className="w-full text-xs text-neutral-500">
+                    En Fondo ya hay {d.yaEnFondo} cargados de ese dia
+                  </span>
+                )}
                 {d.detalle && <p className="w-full text-xs text-red-600">{d.detalle}</p>}
               </li>
             ))}
@@ -285,6 +327,10 @@ export default function AnalyticsPanel({
           <strong>Provisional</strong> es el dia todavia corriendo: sirve para mirar como va, pero
           no descuenta inventario ni entra al estado de resultados. <strong>Firme</strong> es el
           dia ya cerrado, y ese ya no se mueve.
+        </p>
+        <p className="mt-2 text-xs text-neutral-500">
+          Bajado no es cargado: esto todavia no entra al estado de resultados ni descuenta
+          inventario. Falta amarrar cada clave de Soft Restaurant a su receta de Fondo.
         </p>
       </div>
     </Caja>
