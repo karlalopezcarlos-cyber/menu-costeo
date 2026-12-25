@@ -6,6 +6,7 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { cifrar, descifrar } from "@/lib/analytics/cifrado";
 import { entrar, listarEmpresas } from "@/lib/analytics/portal";
 import { bajarDias } from "@/lib/analytics/descargar";
+import { cargarDescarga } from "@/lib/analytics/cargar";
 import { todayAsUtcDate, todayDateInputValue } from "@/lib/date-inputs";
 
 export type EstadoAnalytics = { error?: string; aviso?: string };
@@ -221,6 +222,43 @@ export async function bajarUnDia(_previo: EstadoAnalytics, formData: FormData) {
         ? `Listo: ${mio.renglones} productos, $${dinero}. Ese dia ya cerro, asi que quedo firme.`
         : `Listo: ${mio.renglones} productos, $${dinero} en lo que va del dia.`,
   };
+}
+
+/**
+ * Convierte un dia ya bajado en ventas de Fondo.
+ *
+ * Es reversible: el dia se puede borrar desde Ventas, igual que uno cargado por archivo.
+ */
+export async function cargarUnDia(descargaId: string): Promise<EstadoAnalytics> {
+  const user = await requireSucursalContext();
+
+  // La descarga se comprueba contra la sucursal activa antes de tocarla: el id viaja desde el
+  // navegador y sin esto se podria cargar el dia de otra sucursal cambiandolo a mano.
+  const mia = await prisma.analyticsDescarga.findFirst({
+    where: { id: descargaId, sucursalId: user.sucursalId },
+    select: { id: true },
+  });
+  if (!mia) return { error: "Ese dia no es de esta sucursal." };
+
+  const r = await cargarDescarga(descargaId, user.id);
+  if (r.error) return { error: r.error };
+
+  revalidatePath("/settings/punto-de-venta");
+  revalidatePath("/sales");
+  revalidatePath("/menu-engineering");
+
+  const dinero = (n: number) => `$${n.toLocaleString("es-MX", { minimumFractionDigits: 2 })}`;
+  const partes = [`Cargados ${r.cargados} productos, ${dinero(r.dineroCargado ?? 0)}.`];
+  if ((r.pendientes ?? 0) > 0) {
+    partes.push(
+      `Faltan ${r.pendientes} sin receta (${dinero(r.dineroPendiente ?? 0)}): amarralos en Ventas, ` +
+        `en Vinculaciones, y ese dinero entra solo.`,
+    );
+  }
+  if (Math.abs(r.desviacion ?? 0) > 0.01) {
+    partes.push(`Ojo: ${dinero(r.desviacion ?? 0)} de diferencia por redondeo del precio.`);
+  }
+  return { aviso: partes.join(" ") };
 }
 
 /** Apaga la conexion sin borrar la contrasena ni lo ya bajado. */

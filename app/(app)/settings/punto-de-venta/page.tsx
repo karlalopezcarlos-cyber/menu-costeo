@@ -137,6 +137,7 @@ export default async function PuntoDeVentaSettingsPage() {
             estado: d.estado,
             detalle: d.detalle,
             bajadaEn: momento(d.bajadaEn),
+            cargada: d.estado === "PROCESADA",
             yaEnFondo: ventasPorDia.has(d.fecha.toISOString().slice(0, 10))
               ? formatMoney(ventasPorDia.get(d.fecha.toISOString().slice(0, 10)) ?? 0)
               : null,

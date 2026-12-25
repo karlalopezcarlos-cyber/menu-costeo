@@ -5,6 +5,7 @@ import {
   asignarEmpresa,
   bajarUnDia,
   cambiarEstadoAnalytics,
+  cargarUnDia,
   empresasDisponibles,
   guardarConexionAnalytics,
   refrescarHoy,
@@ -22,6 +23,8 @@ export interface DescargaFila {
   bajadaEn: string;
   /** Lo que Fondo ya tiene cargado como venta de ese dia, para poder comparar. null = nada. */
   yaEnFondo: string | null;
+  /** Ya se convirtio en ventas de Fondo. */
+  cargada: boolean;
 }
 
 export default function AnalyticsPanel({
@@ -69,6 +72,11 @@ export default function AnalyticsPanel({
   function refrescar() {
     setResultado({});
     startTrabajo(async () => setResultado(await refrescarHoy()));
+  }
+
+  function cargar(id: string) {
+    setResultado({});
+    startTrabajo(async () => setResultado(await cargarUnDia(id)));
   }
 
   function prenderApagar(activa: boolean) {
@@ -313,6 +321,16 @@ export default function AnalyticsPanel({
                   {d.renglones} {d.renglones === 1 ? "producto" : "productos"} · {d.total}
                 </span>
                 <span className="text-xs text-neutral-400">bajado {d.bajadaEn}</span>
+                {d.estado !== "ERROR" && d.renglones > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => cargar(d.id)}
+                    disabled={trabajando}
+                    className="text-xs font-medium text-amber-700 underline underline-offset-2 hover:text-amber-900 disabled:opacity-50"
+                  >
+                    {d.cargada ? "Volver a cargarlo" : "Cargarlo como venta"}
+                  </button>
+                )}
                 {d.yaEnFondo && (
                   <span className="w-full text-xs text-neutral-500">
                     En Fondo ya hay {d.yaEnFondo} cargados de ese dia
@@ -329,8 +347,10 @@ export default function AnalyticsPanel({
           dia ya cerrado, y ese ya no se mueve.
         </p>
         <p className="mt-2 text-xs text-neutral-500">
-          Bajado no es cargado: esto todavia no entra al estado de resultados ni descuenta
-          inventario. Falta amarrar cada clave de Soft Restaurant a su receta de Fondo.
+          <strong>Bajado</strong> es que Fondo ya tiene la lista; <strong>cargado</strong> es que
+          ya son ventas. Al cargarlo, los platillos que Fondo no conozca se quedan esperando en
+          Ventas &rarr; Vinculaciones, y en cuanto les digas que receta son, su dinero entra solo.
+          Un dia cargado se puede borrar desde Ventas, igual que uno subido por archivo.
         </p>
       </div>
     </Caja>

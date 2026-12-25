@@ -23,6 +23,7 @@ import {
 } from "../lib/analytics/portal";
 import { anotarFallo, guardarDescarga, soloElDia } from "../lib/analytics/descargar";
 import { todayAsUtcDate, todayDateInputValue, yesterdayAsUtcDate } from "../lib/date-inputs";
+import { desviacionPorRedondeo, filasComoRenglones } from "../lib/analytics/cargar";
 
 let fallas = 0;
 function ok(condicion: boolean, que: string) {
@@ -371,6 +372,44 @@ async function main() {
         enMexico.split("-").reverse().join("/"),
       `y al portal se le pide como ${comoLasPideElPortal(todayAsUtcDate())}`,
     );
+  }
+
+  // -------------------------------------------------------------------------------------------
+  console.log("\nDe renglon del reporte a venta de Fondo");
+  {
+    const f = (clave: string, unidades: number, total: number) => ({
+      clave,
+      descripcion: clave,
+      unidades,
+      valorVenta: total,
+      descuentos: 0,
+      subtotal: total,
+      impuestos: 0,
+      total,
+    });
+
+    const r = filasComoRenglones([f("22004", 15, 4335), f("16029", 4, 0), f("08001", 2, 166)]);
+    ok(r[0].precioUnitario === 289, `la promo queda a $${r[0].precioUnitario} la pieza`);
+    ok(r[1].precioUnitario === 0, "un componente en $0.00 queda en cero, no en Infinity");
+    ok(r[2].precioUnitario === 83, `las papas quedan a $${r[2].precioUnitario}`);
+    ok(
+      r.every((x) => x.cantidad * x.precioUnitario >= 0),
+      "ninguna cantidad por precio sale negativa",
+    );
+
+    // La trampa: un renglon sin unidades. Dividir entre cero da Infinity y eso acabaria
+    // guardado como precio, o reventando el Decimal al escribir.
+    const cero = filasComoRenglones([f("X", 0, 150)]);
+    ok(Number.isFinite(cero[0].precioUnitario), "un renglon sin unidades no produce Infinity");
+    ok(cero[0].precioUnitario === 0, "y se queda en cero");
+
+    ok(
+      desviacionPorRedondeo([f("22004", 15, 4335), f("08001", 2, 166)]) === 0,
+      "con precios de carta no se pierde ni un centavo al redondear",
+    );
+    // 100 / 3 = 33.3333 -> 33.33 x 3 = 99.99. Un centavo que hay que confesar, no esconder.
+    const desv = desviacionPorRedondeo([f("Y", 3, 100)]);
+    ok(desv === -0.01, `y cuando no divide parejo lo dice (${desv})`);
   }
 
   // -------------------------------------------------------------------------------------------
