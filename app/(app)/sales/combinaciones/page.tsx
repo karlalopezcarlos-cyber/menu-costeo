@@ -38,7 +38,13 @@ export default async function CombinacionesPage({
 
   const datos =
     desde.getTime() > hasta.getTime()
-      ? { combinaciones: [], extras: [], costoDeCombinaciones: 0, costoDeExtras: 0, sinCostear: [] }
+      ? {
+          combinaciones: [],
+          extras: [],
+          costoDeCombinaciones: 0,
+          costoDeExtras: 0,
+          sinCostear: [] as string[],
+        }
       : await computeCombinaciones(user.organizationId, user.sucursalId, desde, hasta);
 
   const sinPrecio = datos.combinaciones.filter((c) => c.precio === null).length;
@@ -102,17 +108,18 @@ export default async function CombinacionesPage({
 
       {sinPrecio > 0 && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <b>
-            {sinPrecio} {sinPrecio === 1 ? "combinacion no tiene" : "combinaciones no tienen"}{" "}
-            precio
-          </b>{" "}
-          y por eso su utilidad sale en blanco. Es porque se venden dentro de una promocion y el
-          punto de venta las reporta en $0, no porque falte un dato de la venta. En cuanto le
-          pongas a esas recetas lo que cobrarias por ellas a la carta, en{" "}
+          <b>Falta el precio de los platos</b> y por eso la utilidad sale en blanco en{" "}
+          {sinPrecio} {sinPrecio === 1 ? "combinacion" : "combinaciones"}. El punto de venta
+          reporta estas piezas en $0 porque salen dentro de una promocion.
+          <br />
+          No hay que capturar un precio por sabor: el precio va en las recetas de{" "}
+          <b>piezas</b> &mdash;&laquo;8 ALITAS&raquo;, &laquo;12 BONELESS&raquo;&mdash; porque el
+          cliente paga el plato y escoge la salsa. Son unas cuantas, y en cuanto les pongas
+          &laquo;Precio de venta&raquo; en{" "}
           <Link href="/recipes" className="font-medium underline underline-offset-2">
             Recetas
           </Link>
-          , la utilidad aparece sola.
+          , la utilidad aparece sola en todos los sabores de esa presentacion.
         </div>
       )}
 

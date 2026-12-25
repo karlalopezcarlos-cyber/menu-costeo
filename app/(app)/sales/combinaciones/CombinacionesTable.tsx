@@ -133,7 +133,10 @@ export default function CombinacionesTable({
                   {c.precio === null ? (
                     <span className="text-neutral-300">sin precio</span>
                   ) : (
-                    money(c.precio)
+                    <span title={c.precioAproximado ? "Sacado por regla de tres: esa presentacion no tiene precio propio" : undefined}>
+                      {c.precioAproximado ? "~" : ""}
+                      {money(c.precio)}
+                    </span>
                   )}
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums">

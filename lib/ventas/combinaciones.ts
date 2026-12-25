@@ -26,8 +26,16 @@
  */
 
 import { Decimal } from "decimal.js";
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { loadOrgRecipeGraph, resolveRecipeCost, type RecipeGraph } from "@/lib/costing";
+
+/**
+ * El cliente de base que se usa. Se recibe desde afuera para poder probar esto dentro de una
+ * transaccion que se revienta al final: con el `prisma` global, una prueba no ve lo que acaba
+ * de escribir y da un falso negativo.
+ */
+export type Cliente = Prisma.TransactionClient | typeof prisma;
 
 /** Lo que se le pone encima: alita o boneless. Es la letra antes del gramaje. */
 export type Proteina = "ALITA" | "BONELESS";
@@ -83,11 +91,18 @@ export interface Combinacion {
   /** Gramos de salsa por pieza: con esto se ve quien se pasa de la mano. */
   gramosPorPieza: number;
   /**
-   * Lo que se cobra por la combinacion, cuando alguien le capturo precio a la receta del
-   * modificador. Hoy casi todas estan en cero porque se venden dentro de una promocion, y por
-   * eso el margen viene en null en lugar de en un numero inventado.
+   * Lo que se cobra por la combinacion.
+   *
+   * Sale del PLATO, no de la salsa: en un lugar de alitas el cliente paga "8 alitas" y escoge
+   * el sabor sin costo, asi que el precio vive en la receta "8 ALITAS" y no en las veinte
+   * recetas de salsa. Si la salsa ademas se cobra aparte, se le suma.
    */
   precio: number | null;
+  /**
+   * El precio no era de esa presentacion exacta sino sacado por regla de tres de las que si
+   * tienen precio. Se marca para que en pantalla se vea que es aproximado.
+   */
+  precioAproximado: boolean;
   /** Precio menos costo. */
   utilidad: number | null;
   /** La utilidad como porcentaje del precio, que es como se lee en un menu. */
@@ -147,11 +162,12 @@ type VentaCruda = { recipeId: string; nombre: string; cantidad: Decimal };
  * que sirva igual con las ventas que se suben a mano.
  */
 async function ventasPorReceta(
+  db: Cliente,
   sucursalId: string,
   desde: Date,
   hasta: Date,
 ): Promise<VentaCruda[]> {
-  const ventas = await prisma.dailySale.findMany({
+  const ventas = await db.dailySale.findMany({
     where: { sucursalId, date: { gte: desde, lte: hasta } },
     select: { recipeId: true, quantitySold: true, recipe: { select: { name: true } } },
   });
@@ -179,9 +195,10 @@ export async function computeCombinaciones(
   sucursalId: string,
   desde: Date,
   hasta: Date,
+  db: Cliente = prisma,
 ): Promise<AnalisisDeCombinaciones> {
   const [ventas, graph] = await Promise.all([
-    ventasPorReceta(sucursalId, desde, hasta),
+    ventasPorReceta(db, sucursalId, desde, hasta),
     loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }),
   ]);
 
@@ -192,13 +209,19 @@ export async function computeCombinaciones(
   // 1. Cuanto cuesta una pieza de cada proteina. Sale de las recetas "N BONELESS" / "N ALITAS"
   //    que existan en el catalogo, no solo de las que se vendieron en el periodo: si ese mes
   //    nadie pidio boneless a la carta, el costo por pieza seguiria haciendo falta.
-  const presentaciones = await prisma.recipe.findMany({
+  const presentaciones = await db.recipe.findMany({
     where: {
       organizationId,
       OR: [{ name: { contains: "BONELESS" } }, { name: { contains: "ALITAS" } }],
     },
-    select: { id: true, name: true },
+    select: { id: true, name: true, sellingPrice: true },
   });
+  // El precio del plato por presentacion: "8 ALITAS" -> $150. De aqui sale la utilidad.
+  const precioDePlato = new Map<string, Decimal>();
+  const ventaPorPieza = new Map<Proteina, { piezas: number; precio: Decimal }[]>([
+    ["ALITA", []],
+    ["BONELESS", []],
+  ]);
   const porProteina = new Map<Proteina, { piezas: number; costo: Decimal }[]>([
     ["ALITA", []],
     ["BONELESS", []],
@@ -209,7 +232,19 @@ export async function computeCombinaciones(
     const costo = costoDe(r.id, graph, fecha);
     if (!costo) continue;
     const proteina: Proteina = m[2].toUpperCase() === "ALITAS" ? "ALITA" : "BONELESS";
-    porProteina.get(proteina)!.push({ piezas: Number(m[1]), costo });
+    const piezas = Number(m[1]);
+    porProteina.get(proteina)!.push({ piezas, costo });
+    const venta = r.sellingPrice ? new Decimal(r.sellingPrice.toString()) : null;
+    if (venta && venta.gt(0)) {
+      precioDePlato.set(`${proteina}:${piezas}`, venta);
+      ventaPorPieza.get(proteina)!.push({ piezas, precio: venta });
+    }
+  }
+  // Para una presentacion sin precio propio, el promedio por pieza de las que si lo tienen.
+  const precioPorPiezaVenta = new Map<Proteina, Decimal>();
+  for (const [p, lista] of ventaPorPieza) {
+    const c = costoPorPieza(lista.map((x) => ({ piezas: x.piezas, costo: x.precio })));
+    if (c) precioPorPiezaVenta.set(p, c);
   }
   const precioPieza: CostoPorPieza = new Map();
   for (const [p, lista] of porProteina) {
@@ -218,7 +253,7 @@ export async function computeCombinaciones(
   }
 
   // 2. El precio de menu de cada receta, para el margen cuando lo haya.
-  const precios = await prisma.recipe.findMany({
+  const precios = await db.recipe.findMany({
     where: { id: { in: ventas.map((v) => v.recipeId) } },
     select: { id: true, sellingPrice: true },
   });
@@ -251,10 +286,16 @@ export async function computeCombinaciones(
     if (!porPieza) sinCostear.push(v.nombre);
 
     const unitario = costoProteina.plus(costoSalsa);
-    const precio = precioPorReceta.get(v.recipeId) ?? null;
-    // Un precio en cero no es un precio: es un pedazo de promocion. Decir "margen -$21" ahi
-    // seria mentir con cara de dato, asi que se deja en blanco hasta que alguien lo capture.
-    const precioReal = precio && precio.gt(0) ? precio : null;
+    // El precio del plato de esas piezas; si no hay uno para esa presentacion exacta, se saca
+    // por regla de tres de las que si tienen, y se marca como aproximado.
+    const exacto = precioDePlato.get(`${leido.proteina}:${leido.piezas}`) ?? null;
+    const porPiezaVenta = precioPorPiezaVenta.get(leido.proteina) ?? null;
+    const base = exacto ?? (porPiezaVenta ? porPiezaVenta.times(leido.piezas) : null);
+    // La salsa casi siempre va incluida, pero si alguien le puso precio es que se cobra aparte.
+    const extraDeSalsa = precioPorReceta.get(v.recipeId) ?? null;
+    const precioReal = base
+      ? base.plus(extraDeSalsa && extraDeSalsa.gt(0) ? extraDeSalsa : 0)
+      : null;
 
     combinaciones.push({
       etiqueta: etiquetaDe(leido),
@@ -269,6 +310,7 @@ export async function computeCombinaciones(
       costoTotal: unitario.times(v.cantidad).toNumber(),
       gramosPorPieza: leido.piezas > 0 ? leido.gramos / leido.piezas : 0,
       precio: precioReal ? precioReal.toNumber() : null,
+      precioAproximado: precioReal !== null && exacto === null,
       utilidad: precioReal ? precioReal.minus(unitario).toNumber() : null,
       utilidadPct: precioReal
         ? precioReal.minus(unitario).dividedBy(precioReal).times(100).toNumber()
