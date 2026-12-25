@@ -3,6 +3,8 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { ZONA_HORARIA } from "@/lib/format";
 import SettingsNav from "../SettingsNav";
 import ConexionPanel from "./ConexionPanel";
+import AnalyticsPanel from "./AnalyticsPanel";
+import { formatMoney } from "@/lib/format";
 
 /**
  * El nombre con el que se le dicta la direccion a quien configura la caja.
@@ -28,7 +30,8 @@ export default async function PuntoDeVentaSettingsPage() {
   const user = await requireSucursalContext();
   const esDueno = user.role === "OWNER";
 
-  const [sucursal, conexion, envios] = await Promise.all([
+  const [sucursal, conexion, envios, conexionAnalytics, empresaAnalytics, descargas] =
+    await Promise.all([
     prisma.sucursal.findUnique({ where: { id: user.sucursalId }, select: { name: true } }),
     esDueno
       ? prisma.posConexion.findUnique({
@@ -42,6 +45,29 @@ export default async function PuntoDeVentaSettingsPage() {
       take: 10,
       select: { id: true, ventas: true, estado: true, detalle: true, createdAt: true },
     }),
+    prisma.analyticsConexion.findUnique({
+      where: { organizationId: user.organizationId },
+      select: { correo: true, activa: true, ultimaEntradaEn: true, ultimoError: true },
+    }),
+    prisma.analyticsEmpresa.findUnique({
+      where: { sucursalId: user.sucursalId },
+      select: { idEmpresa: true, nombreAlla: true },
+    }),
+    prisma.analyticsDescarga.findMany({
+      where: { sucursalId: user.sucursalId },
+      orderBy: { fecha: "desc" },
+      take: 10,
+      select: {
+        id: true,
+        fecha: true,
+        firme: true,
+        renglones: true,
+        total: true,
+        estado: true,
+        detalle: true,
+        bajadaEn: true,
+      },
+    }),
   ]);
   if (!sucursal) return null;
 
@@ -51,9 +77,60 @@ export default async function PuntoDeVentaSettingsPage() {
         <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Configuracion</h1>
         <SettingsNav active="/settings/punto-de-venta" role={user.role} />
         <p className="mt-3 text-sm text-neutral-500">
-          Soft Restaurant puede mandarle las ventas a Fondo solo, cada cierto rato, sin que nadie
-          baje ni suba un archivo. Aqui sale lo que hay que teclear en la caja de{" "}
-          <strong>{sucursal.name}</strong>. Cada sucursal tiene su propia llave.
+          De donde salen las ventas de <strong>{sucursal.name}</strong>, para que nadie tenga que
+          bajar ni subir un archivo. Hay dos caminos y basta con uno.
+        </p>
+      </div>
+
+      <div>
+        <h2 className="text-sm font-semibold text-neutral-900">
+          1. Fondo las baja de Soft Restaurant Admin
+        </h2>
+        <p className="mb-3 mt-1 text-xs text-neutral-500">
+          El camino recomendado: Analytics viene incluido en la licencia y ya tiene las ventas.
+          Fondo entra con tu cuenta y las baja.
+        </p>
+        <AnalyticsPanel
+          sucursal={sucursal.name}
+          esDueno={esDueno}
+          conexion={
+            conexionAnalytics
+              ? {
+                  correo: conexionAnalytics.correo,
+                  activa: conexionAnalytics.activa,
+                  ultimaEntrada: conexionAnalytics.ultimaEntradaEn
+                    ? momento(conexionAnalytics.ultimaEntradaEn)
+                    : null,
+                  ultimoError: conexionAnalytics.ultimoError,
+                }
+              : null
+          }
+          empresa={empresaAnalytics}
+          descargas={descargas.map((d) => ({
+            id: d.id,
+            fecha: d.fecha.toLocaleDateString("es-MX", {
+              timeZone: "UTC",
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+            }),
+            firme: d.firme,
+            renglones: d.renglones,
+            total: formatMoney(Number(d.total)),
+            estado: d.estado,
+            detalle: d.detalle,
+            bajadaEn: momento(d.bajadaEn),
+          }))}
+        />
+      </div>
+
+      <div>
+        <h2 className="text-sm font-semibold text-neutral-900">
+          2. La caja se las manda a Fondo
+        </h2>
+        <p className="mb-3 mt-1 text-xs text-neutral-500">
+          Soft Restaurant puede empujarlas sola en cuanto se cobra, pero eso necesita el modulo de
+          integracion con ERP, que NationalSoft vende aparte de la licencia.
         </p>
       </div>
 
