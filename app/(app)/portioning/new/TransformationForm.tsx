@@ -37,10 +37,16 @@ type OutputRow = {
   qty: string;
   /** Lo que el usuario teclea como peso por unidad; vacio = el de la ficha. */
   ref: string;
+  /**
+   * El peso total de todas las porciones que salieron, como alternativa a teclear cuanto pesa
+   * cada una. Es lo que de verdad se puede pesar en una cocina: nadie pesa una pieza de 40
+   * gramos, pesan la charola. Fondo divide.
+   */
+  pesoTotal: string;
 };
 
 function nuevaFila(): OutputRow {
-  return { key: Math.random().toString(36).slice(2), productId: "", qty: "", ref: "" };
+  return { key: Math.random().toString(36).slice(2), productId: "", qty: "", ref: "", pesoTotal: "" };
 }
 
 function hoy(): string {
@@ -103,6 +109,7 @@ export default function TransformationForm({
             productId: o.productId,
             qty: "",
             ref: o.refQtyPerUnit,
+            pesoTotal: "",
           }))
         : [nuevaFila()],
     );
@@ -180,6 +187,10 @@ export default function TransformationForm({
   function refDe(row: OutputRow): Decimal | null {
     const output = porId.get(row.productId);
     if (!source || !output) return null;
+    // El peso total manda: es lo que se acaba de pesar. Solo uno de los dos campos tiene valor
+    // a la vez --escribir en uno limpia el otro-- para que nunca haya dos verdades en pantalla.
+    const porTotal = refDesdePesoTotal(row);
+    if (porTotal) return porTotal;
     if (row.ref) {
       try {
         const tecleado = new Decimal(row.ref);
@@ -191,6 +202,31 @@ export default function TransformationForm({
     const deLaFicha = resolveRefQtyPerUnit(source.baseUnit, output);
     if (deLaFicha) return deLaFicha;
     return refDesdeRendimiento(row);
+  }
+
+  /** Lo contrario, para enseniar el total cuando se tecleo el peso de cada una. */
+  function pesoTotalDerivado(row: OutputRow): string | null {
+    if (!row.ref || !row.qty || row.pesoTotal) return null;
+    try {
+      const total = new Decimal(row.ref).times(new Decimal(row.qty));
+      if (total.lte(0)) return null;
+      return `${total.toDecimalPlaces(3).toString()} ${source?.baseUnitLabel ?? ""}`.trim();
+    } catch {
+      return null;
+    }
+  }
+
+  /** Peso por unidad sacado del peso total de las porciones: total / cuantas salieron. */
+  function refDesdePesoTotal(row: OutputRow): Decimal | null {
+    if (!row.pesoTotal || !row.qty) return null;
+    try {
+      const total = new Decimal(row.pesoTotal);
+      const piezas = new Decimal(row.qty);
+      if (total.lte(0) || piezas.lte(0)) return null;
+      return total.dividedBy(piezas);
+    } catch {
+      return null;
+    }
   }
 
   /** Peso por unidad despejado del rendimiento: (lo que entro x rendimiento) / lo que salio. */
@@ -483,6 +519,9 @@ export default function TransformationForm({
               <th className="px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.08em]">
                 Lleva c/u {source && <span className="normal-case">({source.baseUnitLabel})</span>}
               </th>
+              <th className="px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.08em]">
+                o peso total {source && <span className="normal-case">({source.baseUnitLabel})</span>}
+              </th>
               <th className="px-4 py-2 text-right text-[11px] font-semibold uppercase tracking-[0.08em]">Costo c/u</th>
               <th className="px-4 py-2"></th>
             </tr>
@@ -499,7 +538,11 @@ export default function TransformationForm({
                       value={row.productId}
                       onChange={(e) =>
                         setRows((prev) =>
-                          prev.map((r) => (r.key === row.key ? { ...r, productId: e.target.value, ref: "" } : r)),
+                          prev.map((r) =>
+                            r.key === row.key
+                              ? { ...r, productId: e.target.value, ref: "", pesoTotal: "" }
+                              : r,
+                          ),
                         )
                       }
                       className="w-full rounded-md border border-neutral-200 px-2 py-1.5 text-sm"
@@ -558,11 +601,50 @@ export default function TransformationForm({
                       min="0"
                       value={row.ref}
                       onChange={(e) =>
-                        setRows((prev) => prev.map((r) => (r.key === row.key ? { ...r, ref: e.target.value } : r)))
+                        // Escribir aqui limpia el peso total: dos campos que dicen lo mismo con
+                        // numeros distintos es peor que no tener el segundo.
+                        setRows((prev) =>
+                          prev.map((r) =>
+                            r.key === row.key ? { ...r, ref: e.target.value, pesoTotal: "" } : r,
+                          ),
+                        )
                       }
                       placeholder={refSugerida(row) || "capturalo"}
                       className="w-28 rounded-md border border-neutral-200 px-2 py-1.5 text-sm"
                     />
+                    {pesoTotalDerivado(row) && (
+                      <span className="mt-0.5 block text-[11px] text-neutral-400">
+                        {pesoTotalDerivado(row)} en total
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2">
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={row.pesoTotal}
+                      onChange={(e) =>
+                        setRows((prev) =>
+                          prev.map((r) =>
+                            r.key === row.key ? { ...r, pesoTotal: e.target.value, ref: "" } : r,
+                          ),
+                        )
+                      }
+                      placeholder="pesa todo"
+                      title="Pesa todas las porciones juntas y Fondo saca cuanto pesa cada una"
+                      className="w-28 rounded-md border border-neutral-200 px-2 py-1.5 text-sm"
+                    />
+                    {refDesdePesoTotal(row) && (
+                      <span className="mt-0.5 block text-[11px] text-emerald-700">
+                        c/u {refDesdePesoTotal(row)!.toDecimalPlaces(4).toString()}
+                      </span>
+                    )}
+                    {row.pesoTotal && !row.qty && (
+                      <span className="mt-0.5 block text-[11px] text-amber-700">
+                        falta cuantas salieron
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-2 text-right tabular-nums">
                     {calculado ? (
