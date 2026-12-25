@@ -302,8 +302,13 @@ export default function MovementsManager({
                 </thead>
                 <tbody className="divide-y divide-neutral-100">
                   {movimientos.map((m) => (
-                    <tr key={m.id} className={m.conciliado ? "bg-emerald-50/40" : undefined}>
-                      <td className="px-4 py-3">
+                    <tr key={m.id} className={m.conciliado ? "bg-emerald-50" : undefined}>
+                      {/* La barra va siempre, transparente cuando no, para que el renglon no brinque. */}
+                      <td
+                        className={`border-l-4 px-4 py-3 ${
+                          m.conciliado ? "border-emerald-500" : "border-transparent"
+                        }`}
+                      >
                         <input
                           type="checkbox"
                           checked={seleccion.has(m.id)}
@@ -327,7 +332,7 @@ export default function MovementsManager({
                           {ORIGEN[m.origen]}
                         </span>
                         {m.conciliado && (
-                          <span className="ml-1.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                          <span className="ml-1.5 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white">
                             conciliado
                           </span>
                         )}
