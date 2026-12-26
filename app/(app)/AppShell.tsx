@@ -79,11 +79,13 @@ export default function AppShell({
       setSinLeer(r.aviso.sinLeer);
       const u = r.aviso.ultimo;
       if (!u) return;
+      // Un aviso por mensaje y no uno cada quince segundos: apuntamos cual fue el ultimo del
+      // que ya avisamos. La ref sobrevive al cambio de pantalla, porque el armazon no se
+      // vuelve a montar al navegar; solo se olvida al recargar la pagina de verdad, y
+      // entonces el aviso vuelve a salir, que es justo lo que se quiere al entrar.
       const clave = `${u.conversacionId}:${new Date(u.cuando).getTime()}`;
-      const primeraVez = yaAvisado.current === null;
       if (yaAvisado.current === clave) return;
       yaAvisado.current = clave;
-      if (primeraVez) return;
       // En la pantalla completa de FondoChat el mensaje ya se esta viendo llegar: un aviso
       // encima de la conversacion que estas leyendo solo estorba. El numerito si se actualiza.
       if (enLaPantallaDelChat.current) return;
@@ -99,10 +101,10 @@ export default function AppShell({
   // numerito y la consulta que ya venia en camino lo volveria a subir.
   useEffect(() => {
     if (chatAbierto || !hayChat) return;
-    // La primera a los dos segundos y no en el acto: la pagina acaba de pintar con el numero
-    // que ya trajo el servidor, asi que esta consulta solo sirve para apuntar cual fue el
-    // ultimo mensaje y saber que es novedad de aqui en adelante. Nada urge.
-    const primera = setTimeout(() => void preguntar(), 2000);
+    // La primera al segundo, no en el acto: entrar con mensajes sin leer tiene que sacar el
+    // aviso, porque el numerito solo es un puntito en un icono del menu encogido y se pasa
+    // facil. Un segundo de espera para que la pantalla termine de pintar primero.
+    const primera = setTimeout(() => void preguntar(), 1000);
     const reloj = setInterval(() => void preguntar(), 15000);
     return () => {
       clearTimeout(primera);
