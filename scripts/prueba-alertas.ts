@@ -13,8 +13,8 @@
 import { prisma } from "../lib/prisma";
 import { computeRotacionYCobertura } from "../lib/rotacion";
 import { calcularAlertas, CORTES } from "../lib/alertas/calcular";
-import { POR_GRUPO } from "../lib/alertas/tipos";
-import { clavesVisibles } from "../lib/alertas/vistas";
+import { clavesVisibles, POR_GRUPO } from "../lib/alertas/tipos";
+import { DIAS_PARA_COMPRAR } from "../lib/alertas/calcular";
 import { CORTES_PRECIO } from "../lib/alertas/precios";
 import { CORTES_MARGEN } from "../lib/alertas/margenes";
 
@@ -165,13 +165,20 @@ async function main() {
 
   const hasta = new Date().toISOString().slice(0, 10);
   const desde = haceDias(30);
+  // Comprar se mide con la ultima semana y lo demas con el mes, asi que cada tarjeta se
+  // compara contra la ventana que de verdad la produjo. Los dias salen de calcular.ts y no
+  // escritos aqui: una copia del numero seria una segunda verdad, y el dia que cambie una
+  // esta prueba diria que todo esta bien mientras la pantalla ensenia otra cosa.
+  const desdeCompra = haceDias(DIAS_PARA_COMPRAR);
 
   for (const s of sucursales) {
-    const [centro, rotacion] = await Promise.all([
+    const [centro, rotacion, rotacionSemana] = await Promise.all([
       calcularAlertas(s.organizationId, s.id),
       computeRotacionYCobertura(s.organizationId, s.id, desde, hasta),
+      computeRotacionYCobertura(s.organizationId, s.id, desdeCompra, hasta),
     ]);
     const porNombre = new Map(rotacion.renglones.map((r) => [r.articuloNombre, r]));
+    const porNombreSemana = new Map(rotacionSemana.renglones.map((r) => [r.articuloNombre, r]));
 
     const [comprar, noComprar, contar, precio, margen] = centro.grupos;
     ok(comprar.tipo === "comprar", `${s.name}: los grupos no vienen en el orden esperado`);
@@ -212,8 +219,13 @@ async function main() {
 
     // Cada alerta tiene que corresponder a un renglon de rotacion fuera de rango, con los
     // MISMOS numeros. Aqui es donde se caeria si alguien cambiara una formula de un lado.
+    ok(
+      comprar.verTodasHref === `/inventory/rotacion?desde=${desdeCompra}&hasta=${hasta}`,
+      `${s.name}: el "ver todas" de comprar no abre Rotacion en la misma semana de la tarjeta`,
+    );
+
     for (const a of comprar.alertas) {
-      const r = porNombre.get(a.articuloNombre);
+      const r = porNombreSemana.get(a.articuloNombre);
       ok(r !== undefined, `${s.name}: "${a.articuloNombre}" no existe en rotacion`);
       if (!r) continue;
       ok(

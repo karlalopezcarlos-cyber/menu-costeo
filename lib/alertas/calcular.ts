@@ -26,8 +26,23 @@ import {
  * al mismo tiempo; pintarlos todos seria devolver el problema entero sin ayudar a empezar.
  */
 
-/** Los ultimos 30 dias son el periodo con el que se compra; es el mismo que usa Rotacion. */
+/** Los ultimos 30 dias: el periodo de Rotacion, y con el que se miden sobrestock y conteos. */
 const DIAS_DE_CONSUMO = 30;
+
+/**
+ * Lo que hay que COMPRAR se mide con la ultima SEMANA, no con el mes.
+ *
+ * Se compra cada semana, asi que la pregunta real es si lo que hay aguanta hasta el proximo
+ * pedido, y para eso el consumo del mes pasado promedia de mas: una temporada floja de hace
+ * tres semanas rebaja el ritmo de hoy y la sugerencia sale corta.
+ *
+ * El precio de la ventana corta es que es mas nerviosa. Un fin de semana fuerte sube el
+ * consumo diario y pide comprar de mas; una semana muerta lo baja y pide comprar de menos. Y
+ * lo que se vende cada diez dias puede salir con consumo cero en siete, y entonces no aparece
+ * aqui aunque se este acabando. Las otras tres alertas se quedan en 30 dias justamente para
+ * que lo lento no se pierda: lo que no salga por comprar sale por contar.
+ */
+export const DIAS_PARA_COMPRAR = 7;
 
 /**
  * Los cortes son una PROPUESTA, no una verdad del negocio. Se dejan juntos y con nombre para
@@ -203,9 +218,14 @@ export async function calcularAlertas(
 ): Promise<CentroDeAlertas> {
   const hasta = hoyUTC();
   const desde = haceDias(DIAS_DE_CONSUMO);
+  const desdeCompra = haceDias(DIAS_PARA_COMPRAR);
 
-  const [rotacion, porArticulo, ultimoConteo, margen] = await Promise.all([
+  const [rotacion, rotacionSemana, porArticulo, ultimoConteo, margen] = await Promise.all([
     computeRotacionYCobertura(organizationId, sucursalId, desde, hasta),
+    // El mismo calculo sobre la ultima semana. Son dos pasadas y no una porque las dos
+    // ventanas se pintan en la misma pantalla: la de comprar mira la semana y las otras el
+    // mes. Van en paralelo, asi que cuestan lo que la mas lenta, no lo que las dos.
+    computeRotacionYCobertura(organizationId, sucursalId, desdeCompra, hasta),
     ultimoConteoPorArticulo(sucursalId, hasta),
     prisma.inventoryCount.findFirst({
       where: { sucursalId },
@@ -226,23 +246,30 @@ export async function calcularAlertas(
   const noComprar: Alerta[] = [];
   const contar: Alerta[] = [];
 
-  for (const r of rotacion.renglones) {
-    const diasDelConteo = diasDelArticulo(r);
-
+  // Lo que hay que comprar, sobre el consumo de la ultima semana.
+  for (const r of rotacionSemana.renglones) {
     // Una existencia NEGATIVA no es un faltante, es un error de captura, y no se compra para
     // taparlo: se cuenta. Esto no es un caso raro --en LA MAR TERRANOVA 131 de los 132
     // articulos "por acabarse" estan en rojo, $27,845 de compras sugeridas sobre numeros
-    // imposibles-- y es justo la alerta que mas dinero puede costar si se obedece.
-    if (r.existenciaActual < 0) {
-      contar.push(alertaDeNegativo(r, diasDelConteo));
-      continue;
-    }
+    // imposibles-- y es justo la alerta que mas dinero puede costar si se obedece. El conteo
+    // se pide abajo, sobre la ventana de 30 dias, para no pedirlo dos veces.
+    if (r.existenciaActual < 0) continue;
 
     // Riesgo de faltante: la cobertura no alcanza para lo que tarda en llegar la reposicion.
     // Se pide que ademas haya algo que comprar: si lo que falta ya viene en camino, la compra
     // sugerida es cero y una tarjeta que diga "compra 0" no es una accion.
     if (r.estado === "riesgo_faltante" && r.compraSugerida > 0) {
-      comprar.push(alertaDeCompra(r, diasDelConteo));
+      comprar.push(alertaDeCompra(r, diasDelArticulo(r)));
+    }
+  }
+
+  // Y lo demas, sobre el mes.
+  for (const r of rotacion.renglones) {
+    const diasDelConteo = diasDelArticulo(r);
+
+    if (r.existenciaActual < 0) {
+      contar.push(alertaDeNegativo(r, diasDelConteo));
+      continue;
     }
 
     // Sobrestock: hay mas dias guardados que los del objetivo. Se exige un piso de dinero
@@ -265,7 +292,10 @@ export async function calcularAlertas(
   }
 
   const grupos = [
-    armarGrupo("comprar", comprar, "/inventory/rotacion"),
+    // El "Ver todas" de comprar se lleva la semana en la liga. Sin eso, la tarjeta dice una
+    // cobertura y la pantalla de Rotacion abre con el mes y dice otra del mismo producto, y
+    // entonces dejan de creerle a las dos.
+    armarGrupo("comprar", comprar, `/inventory/rotacion?desde=${desdeCompra}&hasta=${hasta}`),
     armarGrupo("no_comprar", noComprar, "/inventory/rotacion"),
     armarGrupo("contar", contar, "/inventory"),
     armarGrupo("precio", precio, "/purchases"),
@@ -278,22 +308,7 @@ export async function calcularAlertas(
     baseDelConteo: rotacion.basisLabel,
     diasDesdeElConteo: ultimoConteo ? diasEntre(ultimoConteo.date, hasta) : null,
     desde,
+    desdeCompra,
     hasta,
   };
-}
-
-/**
- * Solo el numero para la campanita.
- *
- * Hoy recalcula todo, que es lo honesto: un numero cacheado que no coincida con la pantalla
- * cuesta mas confianza de la que ahorra en tiempo. La campanita lo pide desde el navegador
- * DESPUES de pintar la pagina, justamente porque este calculo tarda segundos y ninguna
- * pantalla deberia esperarlo.
- */
-export async function contarAcciones(
-  organizationId: string,
-  sucursalId: string,
-): Promise<number> {
-  const centro = await calcularAlertas(organizationId, sucursalId);
-  return centro.acciones;
 }

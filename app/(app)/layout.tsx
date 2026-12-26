@@ -9,7 +9,7 @@ import { mensajesSinLeer } from "@/lib/chat/conversaciones";
 import AppShell from "./AppShell";
 import SucursalSwitcher from "./_components/SucursalSwitcher";
 import OrganizacionSwitcher from "./_components/OrganizacionSwitcher";
-import CampanaDeAlertas from "./_components/CampanaDeAlertas";
+import OjoDelDia from "./_components/OjoDelDia";
 import MegafonoDeAvisos from "./_components/MegafonoDeAvisos";
 import ConsolidarVentas from "./_components/ConsolidarVentas";
 
@@ -96,7 +96,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         {/* Solo para quien puede ver Inventario: de ahi salen todas las alertas de hoy. */}
         {sucursalActivaId && <MegafonoDeAvisos sinVer={avisosNuevos} />}
         {hasPanelAccess(user.role, user.allowedPanels, "INVENTORY") && (
-          <CampanaDeAlertas sucursalId={sucursalActivaId} />
+          <OjoDelDia />
         )}
         {organizacionSwitcher}
         {sucursalSwitcher}

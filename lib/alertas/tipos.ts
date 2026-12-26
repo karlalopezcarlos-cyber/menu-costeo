@@ -58,8 +58,15 @@ export type CentroDeAlertas = {
   diasDesdeElConteo: number | null;
   /** El periodo de consumo que se midio, para poder decirlo en pantalla. */
   desde: string;
+  /** El de COMPRAR, que es mas corto: se compra por semana, no por mes. */
+  desdeCompra: string;
   hasta: string;
 };
+
+/** Las claves de las tarjetas que se pintan. */
+export function clavesVisibles(centro: CentroDeAlertas): string[] {
+  return centro.grupos.flatMap((g) => g.alertas.map((a) => a.clave));
+}
 
 export const ETIQUETAS: Record<TipoDeAlerta, { titulo: string; coletilla: string }> = {
   comprar: { titulo: "COMPRAR", coletilla: "Urgente" },

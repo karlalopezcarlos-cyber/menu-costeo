@@ -3,11 +3,9 @@ import Link from "next/link";
 import { requireSucursalContext } from "@/lib/tenant";
 import { calcularAlertas, CORTES } from "@/lib/alertas/calcular";
 import { ETIQUETAS, pesos, type GrupoDeAlertas } from "@/lib/alertas/tipos";
-import { clavesVisibles } from "@/lib/alertas/vistas";
-import MarcarVistas from "./MarcarVistas";
 
 /**
- * Centro de alertas: que hay que hacer hoy en esta sucursal, ordenado por dinero.
+ * Lo de hoy: que hay que atender en esta sucursal, ordenado por dinero.
  *
  * La lista va dentro de un Suspense porque el calculo tarda segundos --cobertura de cada
  * articulo, conteo a conteo-- y una pantalla que no pinta nada hasta terminar se siente rota.
@@ -140,8 +138,6 @@ async function Lista({
 
   return (
     <div className="space-y-6">
-      {/* Con esto se apaga la campanita: lo que se esta viendo deja de contar como nuevo. */}
-      <MarcarVistas sucursalId={sucursalId} claves={clavesVisibles(centro)} />
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
         <p className="text-sm font-medium text-neutral-900">
           Hoy tienes {centro.acciones} {centro.acciones === 1 ? "accion" : "acciones"}
@@ -192,8 +188,10 @@ async function Lista({
       ))}
 
       <p className="text-xs text-neutral-400">
-        El consumo se mide del {centro.desde} al {centro.hasta}. Los dias objetivo, de reposicion
-        y de seguridad de cada producto se configuran en Inventario &gt; Rotacion y cobertura.
+        Lo de COMPRAR se mide con la ultima semana, del {centro.desdeCompra} al {centro.hasta},
+        porque se compra por semana. Lo demas con el mes, del {centro.desde} al {centro.hasta}.
+        Los dias objetivo, de reposicion y de seguridad de cada producto se configuran en
+        Inventario &gt; Rotacion y cobertura.
       </p>
     </div>
   );
@@ -216,13 +214,11 @@ export default async function AlertasPage() {
   return (
     <div className="max-w-4xl space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">
-          Centro de alertas
-        </h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Lo de hoy</h1>
         <p className="mt-1 max-w-2xl text-sm text-neutral-500">
           Lo que hay que atender en esta sucursal, ordenado por lo que cuesta. No hay un
           calculo aparte: sale de Rotacion y cobertura, de las compras capturadas y de las
-          ventas de los ultimos dos meses. Aqui solo esta el recorte de lo que mas pesa.
+          ventas. Aqui solo esta el recorte de lo que mas pesa.
         </p>
       </div>
 
