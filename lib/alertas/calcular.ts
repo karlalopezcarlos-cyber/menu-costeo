@@ -30,17 +30,25 @@ import {
 const DIAS_DE_CONSUMO = 30;
 
 /**
- * Lo que hay que COMPRAR se mide con la ultima SEMANA, no con el mes.
+ * Lo que hay que COMPRAR se mide con DOS ventanas, y gana la que consume mas rapido.
  *
  * Se compra cada semana, asi que la pregunta real es si lo que hay aguanta hasta el proximo
- * pedido, y para eso el consumo del mes pasado promedia de mas: una temporada floja de hace
- * tres semanas rebaja el ritmo de hoy y la sugerencia sale corta.
+ * pedido. Para eso el mes promedia de mas: en VILLASUR pedia 6 articulos por $311 mientras el
+ * ritmo de la semana pedia 16 por $2,045, porque una temporada floja de hace tres semanas
+ * rebajaba el ritmo de hoy.
  *
- * El precio de la ventana corta es que es mas nerviosa. Un fin de semana fuerte sube el
- * consumo diario y pide comprar de mas; una semana muerta lo baja y pide comprar de menos. Y
- * lo que se vende cada diez dias puede salir con consumo cero en siete, y entonces no aparece
- * aqui aunque se este acabando. Las otras tres alertas se quedan en 30 dias justamente para
- * que lo lento no se pierda: lo que no salga por comprar sale por contar.
+ * Pero la semana sola tampoco sirve, y eso se vio con numeros reales: en JARDINES quedaba UNA
+ * VICTORIA 355 ML, el mes decia "cobertura 0.3 dias, compra 27" y la semana --la del 20 al 25
+ * de diciembre, que no se parece a ninguna-- decia "cobertura 2.3 dias, estas bien". Con una
+ * cerveza en el almacen, "estas bien" es una alarma que no sirve para accionar.
+ *
+ * Asi que se miran las dos y de cada articulo se toma el renglon de la ventana mas rapida,
+ * ENTERO. No se mezclan numeros de una con numeros de otra: la cobertura, el sugerido y el
+ * dinero de una tarjeta vienen todos de la misma ventana, porque un numero compuesto de dos
+ * periodos no es de ningun periodo y no se puede ir a verificar a ningun lado.
+ *
+ * Lo que cuesta es comprar de mas en lo dudoso. Para una alerta de "no te quedes sin", ese es
+ * el error barato.
  */
 export const DIAS_PARA_COMPRAR = 7;
 
@@ -56,6 +64,9 @@ export const CORTES = {
   /** Y solo si lo que hay guardado vale la pena ir a pesarlo. */
   valorSinContarMinimo: 500,
 };
+
+/** Cual de las dos ventanas produjo una tarjeta de comprar. */
+type Ritmo = "semana" | "mes";
 
 function haceDias(n: number): string {
   const hoy = new Date();
@@ -117,12 +128,20 @@ async function ultimoConteoPorArticulo(
   return diasPorArticulo;
 }
 
-function alertaDeCompra(r: RenglonDeRotacion, diasDelConteo: number | null): Alerta {
+function alertaDeCompra(
+  r: RenglonDeRotacion,
+  diasDelConteo: number | null,
+  ritmo: Ritmo,
+): Alerta {
   // El renglon de rotacion ya trae la etiqueta resuelta (KG, PZA, LT).
   const unidad = r.unitLabel;
+  // Cual de las dos ventanas gano se DICE en la tarjeta. Sin eso, dos tarjetas con la misma
+  // forma saldrian de periodos distintos sin manera de saber cual, y el numero no se podria
+  // ir a verificar a Rotacion.
   const detalle =
     `cobertura ${r.coberturaActual === null ? "sin datos" : diasTexto(r.coberturaActual)}, ` +
-    `sugerido ${cantidad(r.compraSugerida, unidad)}`;
+    `sugerido ${cantidad(r.compraSugerida, unidad)}, ` +
+    `al ritmo ${ritmo === "semana" ? "de la semana" : "del mes"}`;
   return {
     clave: clave("comprar", `${r.articuloTipo}:${r.articuloId}`),
     tipo: "comprar",
@@ -246,8 +265,21 @@ export async function calcularAlertas(
   const noComprar: Alerta[] = [];
   const contar: Alerta[] = [];
 
-  // Lo que hay que comprar, sobre el consumo de la ultima semana.
+  // De cada articulo, el renglon de la ventana que consume mas rapido, entero.
+  const masRapido = new Map<string, { r: RenglonDeRotacion; ritmo: Ritmo }>();
   for (const r of rotacionSemana.renglones) {
+    masRapido.set(clave(r.articuloTipo, r.articuloId), { r, ritmo: "semana" });
+  }
+  for (const r of rotacion.renglones) {
+    const k = clave(r.articuloTipo, r.articuloId);
+    const gana = masRapido.get(k);
+    // Empate para la semana: si las dos ventanas ven el mismo ritmo, la corta es la que
+    // responde a lo que esta pasando hoy.
+    if (!gana || r.consumoDiario > gana.r.consumoDiario) masRapido.set(k, { r, ritmo: "mes" });
+  }
+
+  // Lo que hay que comprar.
+  for (const { r, ritmo } of masRapido.values()) {
     // Una existencia NEGATIVA no es un faltante, es un error de captura, y no se compra para
     // taparlo: se cuenta. Esto no es un caso raro --en LA MAR TERRANOVA 131 de los 132
     // articulos "por acabarse" estan en rojo, $27,845 de compras sugeridas sobre numeros
@@ -259,7 +291,7 @@ export async function calcularAlertas(
     // Se pide que ademas haya algo que comprar: si lo que falta ya viene en camino, la compra
     // sugerida es cero y una tarjeta que diga "compra 0" no es una accion.
     if (r.estado === "riesgo_faltante" && r.compraSugerida > 0) {
-      comprar.push(alertaDeCompra(r, diasDelArticulo(r)));
+      comprar.push(alertaDeCompra(r, diasDelArticulo(r), ritmo));
     }
   }
 
@@ -292,9 +324,11 @@ export async function calcularAlertas(
   }
 
   const grupos = [
-    // El "Ver todas" de comprar se lleva la semana en la liga. Sin eso, la tarjeta dice una
-    // cobertura y la pantalla de Rotacion abre con el mes y dice otra del mismo producto, y
-    // entonces dejan de creerle a las dos.
+    // El "Ver todas" de comprar abre Rotacion con la SEMANA, que es de donde sale la mayoria
+    // de las tarjetas. No hay una sola ventana que las contenga a todas --ese es el punto de
+    // mirar dos-- asi que cada tarjeta dice de cual salio y la nota al pie lo explica. Lo que
+    // no se vale es que una tarjeta diga una cobertura y la pantalla de al lado diga otra del
+    // mismo producto sin que nada avise.
     armarGrupo("comprar", comprar, `/inventory/rotacion?desde=${desdeCompra}&hasta=${hasta}`),
     armarGrupo("no_comprar", noComprar, "/inventory/rotacion"),
     armarGrupo("contar", contar, "/inventory"),

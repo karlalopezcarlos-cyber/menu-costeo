@@ -225,12 +225,23 @@ async function main() {
     );
 
     for (const a of comprar.alertas) {
-      const r = porNombreSemana.get(a.articuloNombre);
+      // La tarjeta DICE de que ventana salio, asi que se verifica contra esa y no contra la
+      // que uno suponga. Es la unica manera de que esta prueba siga sirviendo: comparar una
+      // tarjeta de la semana contra el mes daba "falla" aunque las dos estuvieran bien.
+      const delMes = a.detalle.includes("al ritmo del mes");
+      const r = (delMes ? porNombre : porNombreSemana).get(a.articuloNombre);
+      const cual = delMes ? "el mes" : "la semana";
       ok(r !== undefined, `${s.name}: "${a.articuloNombre}" no existe en rotacion`);
       if (!r) continue;
       ok(
         r.estado === "riesgo_faltante",
-        `${s.name}: "${a.articuloNombre}" se alerta como compra pero esta en "${r.estado}"`,
+        `${s.name}: "${a.articuloNombre}" se alerta como compra pero en ${cual} esta en "${r.estado}"`,
+      );
+      // Y la ventana que la tarjeta dice tiene que ser de verdad la mas rapida de las dos.
+      const otra = (delMes ? porNombreSemana : porNombre).get(a.articuloNombre);
+      ok(
+        otra === undefined || r.consumoDiario >= otra.consumoDiario,
+        `${s.name}: "${a.articuloNombre}" dice salir de ${cual} pero la otra ventana consume mas rapido`,
       );
       ok(r.compraSugerida > 0, `${s.name}: "${a.articuloNombre}" se sugiere comprar cero`);
       // La regla que mas dinero cuida de toda la pantalla: nunca se sugiere comprar sobre una

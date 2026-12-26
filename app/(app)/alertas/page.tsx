@@ -188,10 +188,12 @@ async function Lista({
       ))}
 
       <p className="text-xs text-neutral-400">
-        Lo de COMPRAR se mide con la ultima semana, del {centro.desdeCompra} al {centro.hasta},
-        porque se compra por semana. Lo demas con el mes, del {centro.desde} al {centro.hasta}.
-        Los dias objetivo, de reposicion y de seguridad de cada producto se configuran en
-        Inventario &gt; Rotacion y cobertura.
+        Lo de COMPRAR mira dos ritmos y se queda con el mas rapido: la ultima semana (del{" "}
+        {centro.desdeCompra} al {centro.hasta}) o el mes (del {centro.desde} al {centro.hasta}).
+        Cada tarjeta dice de cual salio. Asi la semana levanta la temporada alta y el mes no
+        deja que lo que se vende despacio se esconda. Lo demas se mide con el mes. Los dias
+        objetivo, de reposicion y de seguridad de cada producto se configuran en Inventario
+        &gt; Rotacion y cobertura.
       </p>
     </div>
   );
