@@ -6,6 +6,7 @@ import { PANEL_DEFS, hasPanelAccess, veTodasLasSucursales } from "@/lib/permissi
 import { avisosSinVer } from "@/lib/avisos/tablero";
 import { pendientesSinHacer } from "@/lib/pendientes/lista";
 import { mensajesSinLeer } from "@/lib/chat/conversaciones";
+import { leerFijados } from "@/lib/menu/fijados";
 import AppShell from "./AppShell";
 import SucursalSwitcher from "./_components/SucursalSwitcher";
 import OrganizacionSwitcher from "./_components/OrganizacionSwitcher";
@@ -78,7 +79,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Una cuenta sobre dos columnas indexadas: se puede pedir aqui sin que se note, al reves que
   // el numero de la campanita de alertas, que tarda segundos y por eso llega desde el
   // navegador despues de pintar.
-  const [avisosNuevos, pendientesPorHacer, mensajesNuevos] = await Promise.all([
+  const [avisosNuevos, pendientesPorHacer, mensajesNuevos, fijados] = await Promise.all([
     sucursalActivaId ? avisosSinVer(sucursalActivaId, user.id) : Promise.resolve(0),
     pendientesSinHacer(user.id),
     sucursalActivaId
@@ -88,6 +89,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           userId: user.id,
         })
       : Promise.resolve(0),
+    // Por llave primaria, al lado de las tres de arriba: no le suma nada perceptible a la
+    // pantalla y evita meter la lista en la sesion, que solo se relee cada minuto y haria que
+    // fijar un modulo tardara en verse.
+    leerFijados(user.id),
   ]);
 
   const header = (
@@ -128,6 +133,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       pendientes={pendientesPorHacer}
       mensajes={mensajesNuevos}
       hayChat={sucursalActivaId !== ""}
+      fijados={fijados}
     >
       <ConsolidarVentas />
       {children}

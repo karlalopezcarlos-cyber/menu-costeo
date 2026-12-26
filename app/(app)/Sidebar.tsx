@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { FondoBadge } from "@/components/brand/FondoLogo";
+import { fijarEnElMenu } from "./actions";
 
 export type NavItem = { href: string; label: string };
 
@@ -73,6 +74,25 @@ const ICONS: Record<string, string> = {
     "M12 9a3 3 0 100 6 3 3 0 000-6zM19 12a7 7 0 00-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 00-2-1.2L14.2 3H9.8l-.4 2.7a7 7 0 00-2 1.2l-2.3-1-2 3.4 2 1.5a7 7 0 000 2.4l-2 1.5 2 3.4 2.3-1a7 7 0 002 1.2l.4 2.7h4.4l.4-2.7a7 7 0 002-1.2l2.3 1 2-3.4-2-1.5c.07-.4.1-.8.1-1.2z",
 };
 
+/** El alfiler de fijar. Relleno cuando ya esta arriba, de puro trazo cuando no. */
+function PinIcon({ lleno }: { lleno: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill={lleno ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="h-[15px] w-[15px]"
+    >
+      <path d="M9.5 4h5v1.2l-1.4 1.4v4l2.4 2.4v1.4H8.5v-1.4l2.4-2.4v-4L9.5 5.2V4Z" />
+      <path d="M12 14.4V20" fill="none" />
+    </svg>
+  );
+}
+
 function NavIcon({ section }: { section: string }) {
   const path = ICONS[section] ?? "M5 12h14";
   return (
@@ -111,6 +131,7 @@ export default function Sidebar({
   onAbrirChat,
   pendientes,
   mensajes,
+  fijados,
 }: {
   items: NavItem[];
   pinned: boolean;
@@ -125,12 +146,41 @@ export default function Sidebar({
   pendientes: number;
   /** Cuantos mensajes sin leer tiene. */
   mensajes: number;
+  /** Las secciones que esta persona fijo arriba, en su orden. Llega de la base. */
+  fijados: string[];
 }) {
   const pathname = usePathname();
   const router = useRouter();
   const currentSection = pathname.split("/")[1] ?? "";
   const [asomada, setAsomada] = useState(false);
   const [busqueda, setBusqueda] = useState("");
+  // Copia local para que el renglon brinque arriba en el acto y no despues de ir al servidor.
+  // Se vuelve a igualar cuando lo que manda la base cambia --otra pestania, otra computadora--
+  // comparando por contenido y no por identidad, que en un arreglo cambia en cada render.
+  // El ajuste va aqui en el cuerpo y no en un efecto: asi React lo resuelve antes de pintar,
+  // en vez de pintar lo viejo y volver a pintar.
+  const [mios, setMios] = useState(fijados);
+  const deLaBase = fijados.join("|");
+  const [ultimaDeLaBase, setUltimaDeLaBase] = useState(deLaBase);
+  if (ultimaDeLaBase !== deLaBase) {
+    setUltimaDeLaBase(deLaBase);
+    setMios(deLaBase ? deLaBase.split("|") : []);
+  }
+  const [guardando, empezar] = useTransition();
+  const [tope, setTope] = useState<string | null>(null);
+
+  function alternarFijado(section: string) {
+    const fijar = !mios.includes(section);
+    setMios(fijar ? [...mios, section] : mios.filter((x) => x !== section));
+    setTope(null);
+    empezar(async () => {
+      const r = await fijarEnElMenu(section, fijar);
+      // La base manda: si rebota por el tope, el renglon se regresa a su grupo solo.
+      if (r.fijados) setMios(r.fijados);
+      if (r.error) setTope(r.error);
+      router.refresh();
+    });
+  }
 
   const abierta = pinned || asomada;
 
@@ -144,17 +194,28 @@ export default function Sidebar({
     if (!pinned) setBusqueda("");
   }
 
+  // Lo fijado sube y SE SALE de su grupo. Verlo dos veces no es un atajo, es un estorbo: al
+  // buscar con la vista uno ya no sabe cual de los dos renglones es el bueno.
+  const estaFijado = (item: NavItem) => mios.includes(sectionOf(item.href));
+  // En el orden en que se fijaron, no en el del menu: ese orden lo escogio la persona.
+  const arriba = mios
+    .map((section) => items.find((item) => sectionOf(item.href) === section))
+    .filter((item): item is NavItem => Boolean(item));
+  const resto = items.filter((item) => !estaFijado(item));
+
   const used = new Set<string>();
   const groups = GROUPS.map((group) => {
     const groupItems = group.sections
-      .map((section) => items.find((item) => sectionOf(item.href) === section))
+      .map((section) => resto.find((item) => sectionOf(item.href) === section))
       .filter((item): item is NavItem => Boolean(item));
     groupItems.forEach((item) => used.add(sectionOf(item.href)));
     return { title: group.title, items: groupItems };
   }).filter((group) => group.items.length > 0);
 
-  const leftovers = items.filter((item) => !used.has(sectionOf(item.href)));
+  const leftovers = resto.filter((item) => !used.has(sectionOf(item.href)));
   if (leftovers.length > 0) groups.push({ title: "Otros", items: leftovers });
+
+  if (arriba.length > 0) groups.unshift({ title: "Fijados", items: arriba });
 
   // Se filtra sobre los grupos ya armados, no sobre la lista suelta, para que lo que quede
   // siga bajo su titulo: saber que "Kardex" vive en Analisis es la mitad de la respuesta.
@@ -369,6 +430,11 @@ export default function Sidebar({
         </div>
 
         <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4">
+          {abierta && tope && (
+            <p className="mb-3 rounded-md bg-neutral-800 px-2.5 py-2 text-xs text-neutral-300">
+              {tope}
+            </p>
+          )}
           {abierta && consulta && gruposVisibles.length === 0 && (
             <p className="px-2.5 py-2 text-sm text-neutral-500">
               Nada en el menu se llama asi.
@@ -385,9 +451,11 @@ export default function Sidebar({
               )}
               <ul className="space-y-0.5">
                 {group.items.map((item) => {
-                  const isActive = currentSection === sectionOf(item.href);
+                  const seccion = sectionOf(item.href);
+                  const isActive = currentSection === seccion;
+                  const fijado = mios.includes(seccion);
                   return (
-                    <li key={item.href}>
+                    <li key={item.href} className="group relative">
                       <Link
                         href={item.href}
                         title={item.label}
@@ -406,16 +474,37 @@ export default function Sidebar({
                             isActive ? "text-brand-300" : "text-neutral-500"
                           }`}
                         >
-                          <NavIcon section={sectionOf(item.href)} />
+                          <NavIcon section={seccion} />
                         </span>
                         <span
-                          className={`truncate pr-3 transition-opacity duration-150 ${
+                          className={`truncate pr-9 transition-opacity duration-150 ${
                             abierta ? "opacity-100" : "opacity-0"
                           }`}
                         >
                           {item.label}
                         </span>
                       </Link>
+                      {/* El alfiler solo con el menu abierto: en la tira de iconos no cabe, y
+                          puesto encima del dibujo se tocaria sin querer al navegar. */}
+                      {abierta && (
+                        <button
+                          type="button"
+                          onClick={() => alternarFijado(seccion)}
+                          disabled={guardando}
+                          title={fijado ? `Quitar ${item.label} de arriba` : `Fijar ${item.label} arriba`}
+                          aria-label={
+                            fijado ? `Quitar ${item.label} de arriba` : `Fijar ${item.label} arriba`
+                          }
+                          aria-pressed={fijado}
+                          className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 transition-opacity hover:bg-neutral-700 hover:text-neutral-100 ${
+                            fijado
+                              ? "text-brand-300 opacity-100"
+                              : "text-neutral-500 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                          }`}
+                        >
+                          <PinIcon lleno={fijado} />
+                        </button>
+                      )}
                     </li>
                   );
                 })}
@@ -428,7 +517,9 @@ export default function Sidebar({
       {/* Navegacion compacta (moviles y tablets): misma lista, en tira horizontal */}
       <nav className="border-b border-neutral-200 bg-neutral-900 lg:hidden">
         <div className="flex items-center gap-1 overflow-x-auto px-4 py-2">
-          {items.map((item) => {
+          {/* Lo fijado tambien adelante aqui, que es donde mas se nota: en una tira que se
+              arrastra, estar al principio es la diferencia entre un toque y buscar. */}
+          {[...arriba, ...resto].map((item) => {
             const isActive = currentSection === sectionOf(item.href);
             return (
               <Link

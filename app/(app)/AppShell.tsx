@@ -24,6 +24,7 @@ export default function AppShell({
   pendientes,
   mensajes,
   hayChat,
+  fijados,
   children,
 }: {
   items: NavItem[];
@@ -39,6 +40,8 @@ export default function AppShell({
    * un redirect a la misma pantalla: un rebote cada quince segundos, para siempre.
    */
   hayChat: boolean;
+  /** Las secciones que esta persona fijo arriba del menu, en su orden. */
+  fijados: string[];
   children: React.ReactNode;
 }) {
   const [pinned, setPinned] = useState(pinnedInicial);
@@ -151,6 +154,7 @@ export default function AppShell({
         onAbrirChat={() => abrirElChat(null)}
         pendientes={pendientes}
         mensajes={sinLeer}
+        fijados={fijados}
       />
       <Asistente abierto={asistenteAbierto} onCerrar={() => setAsistenteAbierto(false)} />
       <PanelDePendientes

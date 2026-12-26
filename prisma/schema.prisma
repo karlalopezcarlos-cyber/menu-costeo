@@ -515,6 +515,15 @@ model User {
   permissions    UserPermission[] @default([])
   organizationId String?
   organization   Organization?    @relation(fields: [organizationId], references: [id])
+  /// Los modulos que esta persona fijo arriba del menu, en el orden en que los fijo.
+  ///
+  /// Se guardan las SECCIONES (el primer pedazo del href: "purchases", "inventory"), no los
+  /// href completos, porque la seccion es con lo que el menu ya agrupa y con lo que decide
+  /// cual renglon esta activo. Un href puede cambiar de forma; la seccion no.
+  ///
+  /// Va en la base y no en una galleta porque es de la PERSONA, no de la computadora: quien
+  /// entra desde otra maquina espera encontrar su menu como lo dejo.
+  menuFijado     String[]         @default([])
   isActive       Boolean          @default(true)
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt

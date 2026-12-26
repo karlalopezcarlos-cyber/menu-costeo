@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { COOKIE_NEGOCIO_ACTIVO, COOKIE_SUCURSAL_ACTIVA, requireOrgSession } from "@/lib/tenant";
 import { consolidar } from "@/lib/analytics/consolidar";
+import { cambiarFijado } from "@/lib/menu/fijados";
 
 const UN_ANO = 60 * 60 * 24 * 365;
 
@@ -55,4 +56,15 @@ export async function consolidarVentasDeAnalytics() {
   } catch {
     return { cargados: 0, pendientesDeReceta: 0 };
   }
+}
+
+/**
+ * Fija o quita un modulo de la parte de arriba del menu.
+ *
+ * Es de la persona que entro, no de un id que llegue del navegador: quien lo manda no elige
+ * a quien le cambia el menu.
+ */
+export async function fijarEnElMenu(section: string, fijar: boolean) {
+  const user = await requireOrgSession();
+  return cambiarFijado(user.id, section, fijar);
 }
