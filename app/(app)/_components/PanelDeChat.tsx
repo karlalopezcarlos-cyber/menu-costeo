@@ -16,13 +16,16 @@ import {
 /**
  * FondoChat en un panel que se abre encima de la pantalla en la que estes.
  *
- * Pregunta por mensajes nuevos cada pocos segundos MIENTRAS ESTA ABIERTO, y nada mas. Cerrado
- * no consulta nada. No hay forma de empujar desde el servidor sin montar otra pieza, y un chat
- * que pregunta cada tres segundos en quince sucursales todo el dia es una cuenta de base de
- * datos que no vale lo que mejora.
+ * Abierto pregunta cada dos segundos por la conversacion que estas leyendo. Cerrado no carga
+ * nada: de los mensajes nuevos se entera el menu, con una consulta mucho mas barata y mas
+ * espaciada, y es el menu quien saca el aviso de la esquina.
+ *
+ * Dos segundos y no medio: no hay forma de empujar desde el servidor sin montar otra pieza, y
+ * una conexion abierta por persona, todo el dia, en todas las sucursales, no vale los cuatro
+ * segundos que ahorra en una conversacion de cuatro personas.
  */
 
-const CADA_CUANTO_PREGUNTA = 5000;
+const CADA_CUANTO_PREGUNTA = 2000;
 
 function cuando(fecha: Date): string {
   return new Date(fecha).toLocaleString("es-MX", {
@@ -35,10 +38,22 @@ function cuando(fecha: Date): string {
 
 export default function PanelDeChat({
   abierto,
+  abrirEn,
   onCerrar,
+  onSinLeer,
 }: {
   abierto: boolean;
+  /** En cual conversacion entrar al abrirse, cuando se abre desde el aviso de la esquina. */
+  abrirEn?: string | null;
   onCerrar: () => void;
+  /**
+   * Cuantos quedan sin leer, para el numerito del menu.
+   *
+   * Mientras el panel esta abierto el menu deja de preguntar por su cuenta y se fia de esto:
+   * abrir una conversacion la marca leida aqui adentro, y el numerito tiene que bajar en el
+   * mismo momento, no quince segundos despues.
+   */
+  onSinLeer?: (n: number) => void;
 }) {
   const [bandeja, setBandeja] = useState<Bandeja | null>(null);
   const [enCual, setEnCual] = useState<string | null>(null);
@@ -83,6 +98,11 @@ export default function PanelDeChat({
     if (enCual) finRef.current?.scrollIntoView({ block: "end" });
   }, [mensajes, enCual]);
 
+  // El numerito del menu, cada vez que la bandeja cambia aqui adentro.
+  useEffect(() => {
+    if (bandeja) onSinLeer?.(bandeja.sinLeer);
+  }, [bandeja, onSinLeer]);
+
   function recibir(r: {
     error?: string;
     mensajes?: Mensaje[];
@@ -113,6 +133,29 @@ export default function PanelDeChat({
     setMensajes([]);
     aplicar(abrir(id));
   }
+
+  // Abierto desde el aviso de la esquina: entra derecho a esa conversacion, no a la lista. No
+  // llama a entrar() para no arrastrarlo a la lista de dependencias: aqui se hace lo mismo.
+  const vinoDe = useRef<string | null>(null);
+  useEffect(() => {
+    if (!abierto) {
+      // Cerrarlo olvida de donde se abrio, para que el mismo aviso vuelva a funcionar maniana.
+      vinoDe.current = null;
+      return;
+    }
+    if (!abrirEn || vinoDe.current === abrirEn) return;
+    vinoDe.current = abrirEn;
+    setEnCual(abrirEn);
+    setMensajes([]);
+    void abrir(abrirEn)
+      .then((r) => {
+        if (r.error) setError(r.error);
+        if (r.bandeja) setBandeja(r.bandeja);
+        if (r.mensajes) setMensajes(r.mensajes);
+        if (r.titulo) setTitulo(r.titulo);
+      })
+      .catch(() => setError("No se pudo abrir la conversacion. Intenta de nuevo."));
+  }, [abierto, abrirEn]);
 
   function enviar(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();

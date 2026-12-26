@@ -3,8 +3,10 @@
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import {
+  avisoDeMensajes,
   cargarBandeja,
   leerConversacion,
+  type AvisoDeChat,
   type Bandeja,
   type Mensaje,
   type Quien,
@@ -40,6 +42,19 @@ async function quienSoy(): Promise<Quien> {
     sucursalId: user.sucursalId,
     userId: user.id,
   };
+}
+
+/**
+ * Lo unico que pregunta el menu mientras trabajas, con el chat cerrado: cuantos faltan y cual
+ * fue el ultimo.
+ *
+ * Es a proposito lo mas barato que hay aqui: dos consultas de conteo, sin la bandeja ni la
+ * lista de la gente. Lo contesta toda la plantilla cada pocos segundos en toda pantalla, asi
+ * que lo que cueste se multiplica por todo el dia de todas las sucursales.
+ */
+export async function hayAlgoNuevo(): Promise<{ error?: string; aviso?: AvisoDeChat }> {
+  const quien = await quienSoy();
+  return { aviso: await avisoDeMensajes(quien) };
 }
 
 export async function verBandeja(): Promise<ConBandeja> {

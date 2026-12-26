@@ -11,7 +11,7 @@ import { abrir, abrirGrupo, borrar, escribirle, mandar, refrescar, verBandeja } 
  * coinciden en lo que muestran, no va a ser porque una sepa algo que la otra no.
  */
 
-const CADA_CUANTO_PREGUNTA = 5000;
+const CADA_CUANTO_PREGUNTA = 2000;
 
 function cuando(fecha: Date): string {
   return new Date(fecha).toLocaleString("es-MX", {

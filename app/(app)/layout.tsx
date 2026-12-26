@@ -127,6 +127,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       header={header}
       pendientes={pendientesPorHacer}
       mensajes={mensajesNuevos}
+      hayChat={sucursalActivaId !== ""}
     >
       <ConsolidarVentas />
       {children}

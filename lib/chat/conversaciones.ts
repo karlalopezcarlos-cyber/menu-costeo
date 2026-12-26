@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma/client";
 import { genteDeLaSucursal, type Cliente } from "@/lib/gente/sucursal";
 import { prisma } from "@/lib/prisma";
 
@@ -229,8 +230,103 @@ export async function leerConversacion(
   };
 }
 
+/**
+ * Donde esta lo que esta persona no ha leido.
+ *
+ * Sale aparte de cargarBandeja porque el numerito se pregunta cada pocos segundos desde el
+ * menu, en toda pantalla y de toda la gente, y la bandeja entera trae de paso la lista de
+ * quien trabaja en la sucursal, que para contar no sirve de nada. Devuelve null cuando no hay
+ * ni una conversacion: sin eso, un OR vacio en la consulta de abajo contaria TODOS los
+ * mensajes de la base.
+ *
+ * El filtro es el mismo que el de cargarBandeja a proposito: si fueran distintos, el numerito
+ * del menu diria tres y la lista del chat enseniaria dos, y nadie sabria cual miente.
+ */
+async function dondeEstaLoNoLeido(
+  quien: Quien,
+  cliente: Cliente = prisma,
+): Promise<Prisma.MensajeWhereInput | null> {
+  const desde = cortePorAntiguedad();
+  const mias = await cliente.conversacion.findMany({
+    where: {
+      sucursalId: quien.sucursalId,
+      organizationId: quien.organizationId,
+      OR: [{ esGrupo: true }, { participantes: { some: { userId: quien.userId } } }],
+    },
+    select: {
+      id: true,
+      participantes: { where: { userId: quien.userId }, select: { lastReadAt: true } },
+    },
+  });
+  if (mias.length === 0) return null;
+
+  return {
+    createdAt: { gte: desde },
+    // Lo mio nunca cuenta como no leido, aunque no haya vuelto a abrir.
+    NOT: { userId: quien.userId },
+    OR: mias.map((c) => {
+      const marca = c.participantes[0]?.lastReadAt ?? null;
+      return marca
+        ? { conversacionId: c.id, createdAt: { gt: marca } }
+        : { conversacionId: c.id };
+    }),
+  };
+}
+
 /** Cuantos mensajes sin leer tiene, para el numerito del menu. */
-export async function mensajesSinLeer(quien: Quien): Promise<number> {
-  const bandeja = await cargarBandeja(quien);
-  return bandeja.sinLeer;
+export async function mensajesSinLeer(quien: Quien, cliente: Cliente = prisma): Promise<number> {
+  const donde = await dondeEstaLoNoLeido(quien, cliente);
+  if (!donde) return 0;
+  return cliente.mensaje.count({ where: donde });
+}
+
+export type AvisoDeChat = {
+  sinLeer: number;
+  /** El mas nuevo de los que no ha leido, para el aviso que salta en la esquina. */
+  ultimo: {
+    conversacionId: string;
+    autor: string;
+    texto: string;
+    cuando: Date;
+  } | null;
+};
+
+/**
+ * Lo que el menu pregunta cada pocos segundos: cuantos faltan y cual fue el ultimo.
+ *
+ * El conteo cuenta los borrados, igual que la bandeja. El aviso en cambio los salta: un globo
+ * que dice "Mensaje borrado" no avisa de nada.
+ */
+export async function avisoDeMensajes(
+  quien: Quien,
+  cliente: Cliente = prisma,
+): Promise<AvisoDeChat> {
+  const donde = await dondeEstaLoNoLeido(quien, cliente);
+  if (!donde) return { sinLeer: 0, ultimo: null };
+
+  const [sinLeer, ultimo] = await Promise.all([
+    cliente.mensaje.count({ where: donde }),
+    cliente.mensaje.findFirst({
+      where: { ...donde, deletedAt: null },
+      orderBy: { createdAt: "desc" },
+      select: {
+        conversacionId: true,
+        texto: true,
+        createdAt: true,
+        user: { select: { name: true, email: true } },
+      },
+    }),
+  ]);
+
+  return {
+    sinLeer,
+    ultimo: ultimo
+      ? {
+          conversacionId: ultimo.conversacionId,
+          autor: ultimo.user ? nombreDe(ultimo.user) : "Alguien que ya no esta en el sistema",
+          texto: ultimo.texto,
+          cuando: ultimo.createdAt,
+        }
+      : null,
+  };
 }
