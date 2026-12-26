@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { exigirDiaSinDeposito } from "@/lib/cuentas/deposito";
 import { exigirPeriodoAbierto } from "@/lib/cierres";
+import { almacenDeLaVenta, tamizDeAlmacenesDeLaVenta } from "@/lib/almacenes/captura";
 import { createPaymentPreference } from "@/lib/mercadopago";
 
 type CambioDeVenta = {
@@ -83,6 +84,16 @@ export async function upsertDailySale(
 
     // Lo que habia antes se lee primero: es lo unico que permite contar la correccion en la
     // bitacora ("pasaron 10 a 12"), no solo el valor final.
+    // El almacen se CONGELA aqui, copiado de la receta, igual que `ivaRate` en una compra y por
+    // la misma razon: `Recipe.warehouseId` es un dato de hoy y no tiene historia, asi que leerlo
+    // al vuelo al calcular el saldo reescribe el pasado. Clasificar un platillo en PANADERIA le
+    // cargaria toda su venta historica y la sucursal apareceria perdiendo existencia.
+    const warehouseId = await almacenDeLaVenta(
+      user.organizationId,
+      user.sucursalId,
+      recipe.warehouseId,
+    );
+
     const anterior = await prisma.dailySale.findUnique({
       where: {
         organizationId_sucursalId_recipeId_date: {
@@ -107,6 +118,7 @@ export async function upsertDailySale(
         organizationId: user.organizationId,
         sucursalId: user.sucursalId,
         recipeId: recipe.id,
+        warehouseId,
         date,
         quantitySold: quantitySold.toString(),
         unitPrice: unitPrice.toString(),
@@ -116,6 +128,9 @@ export async function upsertDailySale(
       update: {
         quantitySold: quantitySold.toString(),
         unitPrice: unitPrice.toString(),
+        // Recapturar la venta de un dia vuelve a tomar el almacen del PLU: es la misma venta
+        // volviendose a registrar, no una vieja que se reescribe sola.
+        warehouseId,
         source: "manual",
         createdByUserId: user.id,
       },
@@ -341,6 +356,10 @@ export async function createSaleTicket(
       return { recipe, quantity, unitPrice };
     });
 
+    // Una sola consulta para todo el ticket: cada renglon se queda con el almacen que su PLU
+    // tiene hoy, congelado, igual que en la captura manual.
+    const tamizDeAlmacen = await tamizDeAlmacenesDeLaVenta(user.organizationId, user.sucursalId);
+
     ticketId = await prisma.$transaction(async (tx) => {
       // Todos los platillos capturados en este ticket comparten un solo folio, igual que
       // Compras/Pedidos/Requisiciones/Produccion.
@@ -391,6 +410,7 @@ export async function createSaleTicket(
               organizationId: user.organizationId,
               sucursalId: user.sucursalId,
               recipeId: item.recipe.id,
+              warehouseId: tamizDeAlmacen(item.recipe.warehouseId),
               date: saleDate,
               quantitySold: item.quantity.toString(),
               unitPrice: item.unitPrice.toString(),
@@ -641,12 +661,24 @@ export async function restoreDeletedDay(dateKey: string): Promise<{ restauradas:
     });
     const yaHay = new Set(existentes.map((v) => v.recipeId));
 
+    // La bitacora no guarda el almacen, asi que al restaurar se vuelve a tomar el del PLU. Es lo
+    // correcto: restaurar es volver a registrar la venta, no revivir el renglon tal cual estaba.
+    const [recetas, tamizDeAlmacen] = await Promise.all([
+      prisma.recipe.findMany({
+        where: { id: { in: [...porReceta.keys()] }, organizationId: user.organizationId },
+        select: { id: true, warehouseId: true },
+      }),
+      tamizDeAlmacenesDeLaVenta(user.organizationId, user.sucursalId),
+    ]);
+    const almacenPorReceta = new Map(recetas.map((r) => [r.id, r.warehouseId]));
+
     const porCrear = [...porReceta.values()]
       .filter((v) => !yaHay.has(v.recipeId) && v.previousQuantity !== null)
       .map((v) => ({
         organizationId: user.organizationId,
         sucursalId: user.sucursalId,
         recipeId: v.recipeId,
+        warehouseId: tamizDeAlmacen(almacenPorReceta.get(v.recipeId)),
         date,
         quantitySold: v.previousQuantity!.toString(),
         unitPrice: (v.previousPrice ?? 0).toString(),

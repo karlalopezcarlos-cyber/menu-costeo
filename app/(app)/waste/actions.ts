@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import { getSucursalProductCosts, loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
+import { almacenAlGuardar } from "@/lib/almacenes/captura";
 import { convertQty, removeYieldFactor, UNIT_META, UNITS, type UnitValue } from "@/lib/units";
 
 type WasteRowInput = {
@@ -78,6 +79,15 @@ export async function createWasteEntries(
 
     const wasteDate = new Date(wasteDateRaw);
 
+    // Una merma se registra parado en un lugar: lo que se tiro en la barra se tiro en la barra.
+    // Por eso el almacen es de todo el registro y no de cada renglon.
+    const almacen = await almacenAlGuardar(
+      user.organizationId,
+      user.sucursalId,
+      String(formData.get("warehouseId") ?? "") || null,
+    );
+    if (almacen.error) throw new Error(almacen.error);
+
     const productItems = productRows.map((row, index) => {
       const product = productById.get(row.productId!);
       if (!product) throw new Error(`Selecciona un producto valido (fila ${index + 1}).`);
@@ -106,6 +116,7 @@ export async function createWasteEntries(
       return {
         organizationId: user.organizationId,
         sucursalId: user.sucursalId,
+        warehouseId: almacen.warehouseId ?? null,
         productId: product.id,
         date: wasteDate,
         quantity: quantity.toString(),
@@ -139,6 +150,7 @@ export async function createWasteEntries(
       return {
         organizationId: user.organizationId,
         sucursalId: user.sucursalId,
+        warehouseId: almacen.warehouseId ?? null,
         subRecipeId: subRecipe.id,
         date: wasteDate,
         quantity: quantity.toString(),

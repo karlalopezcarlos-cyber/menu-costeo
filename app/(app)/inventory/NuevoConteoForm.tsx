@@ -2,6 +2,8 @@
 
 import { useActionState } from "react";
 import { createInventoryCount, type ConteoState } from "./actions";
+import SelectorDeAlmacen from "../_components/SelectorDeAlmacen";
+import type { AlmacenParaCapturar } from "@/lib/almacenes/captura";
 
 const inicial: ConteoState = {};
 
@@ -14,7 +16,7 @@ function hoyEnCampo(): string {
  * la accion. Antes era un <form action={...}> directo y cualquier fallo -por ejemplo una fecha
  * dentro de un periodo cerrado- mandaba la pantalla a "This page couldn't load".
  */
-export default function NuevoConteoForm() {
+export default function NuevoConteoForm({ almacenes }: { almacenes: AlmacenParaCapturar[] }) {
   const [state, formAction, pending] = useActionState(createInventoryCount, inicial);
 
   return (
@@ -36,6 +38,7 @@ export default function NuevoConteoForm() {
             className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
           />
         </div>
+        <SelectorDeAlmacen almacenes={almacenes} className="min-w-44" />
         <button
           type="submit"
           disabled={pending}

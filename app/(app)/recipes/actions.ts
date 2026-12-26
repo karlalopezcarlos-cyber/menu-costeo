@@ -121,6 +121,9 @@ export async function updateRecipeDetails(
     const yieldQty = new Decimal(String(formData.get("yieldQty") ?? "0"));
     const yieldUnit = parseUnit(formData.get("yieldUnit"));
     const categoryId = String(formData.get("categoryId") ?? "").trim() || null;
+    // Vacio = sin almacen, o sea el por omision de cada sucursal. El campo solo se pinta cuando
+    // el negocio tiene almacenes, asi que en los demas llega vacio y no cambia nada.
+    const warehouseId = String(formData.get("warehouseId") ?? "").trim() || null;
     const manualCostRaw = String(formData.get("manualCost") ?? "").trim();
     let manualCost: Decimal | null = null;
     if (manualCostRaw !== "") {
@@ -134,7 +137,7 @@ export async function updateRecipeDetails(
 
     const recipe = await prisma.recipe.findFirst({
       where: { id: recipeId, organizationId: user.organizationId },
-      include: { category: { select: { name: true } } },
+      include: { category: { select: { name: true } }, warehouse: { select: { name: true } } },
     });
     if (!recipe) throw new Error("Receta no encontrada.");
 
@@ -157,6 +160,17 @@ export async function updateRecipeDetails(
     });
     if (duplicate) throw new Error(`Ya existe otra receta llamada "${duplicate.name}".`);
 
+    // El almacen del PLU es del negocio, no de una sucursal: la receta tampoco lo es.
+    let warehouseName: string | null = null;
+    if (warehouseId) {
+      const warehouse = await prisma.warehouse.findFirst({
+        where: { id: warehouseId, organizationId: user.organizationId, archivedAt: null },
+        select: { name: true },
+      });
+      if (!warehouse) throw new Error("Ese almacen no existe o esta inactivo.");
+      warehouseName = warehouse.name;
+    }
+
     const changes: string[] = [];
     if (recipe.name !== name) changes.push(`el nombre de "${recipe.name}" a "${name}"`);
     if (!recipe.yieldQty.equals(yieldQty) || recipe.yieldUnit !== yieldUnit) {
@@ -167,6 +181,13 @@ export async function updateRecipeDetails(
     if (recipe.categoryId !== categoryId) {
       changes.push(
         `la categoria de ${recipe.category?.name ?? "sin categoria"} a ${categoryName ?? "sin categoria"}`,
+      );
+    }
+    if (recipe.warehouseId !== warehouseId) {
+      // Se anota en la bitacora porque es el cambio menos obvio de esta pantalla: manda sobre
+      // de donde se descuenta TODO lo que se venda de aqui en adelante.
+      changes.push(
+        `el almacen de ${recipe.warehouse?.name ?? "sin almacen"} a ${warehouseName ?? "sin almacen"}`,
       );
     }
     const manualAntes = recipe.manualCost === null ? null : new Decimal(recipe.manualCost);
@@ -187,6 +208,7 @@ export async function updateRecipeDetails(
         yieldQty: yieldQty.toString(),
         yieldUnit,
         categoryId,
+        warehouseId,
         manualCost: manualCost === null ? null : manualCost.toString(),
       },
     });

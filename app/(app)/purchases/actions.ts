@@ -13,6 +13,7 @@ import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { anotarEnBitacora } from "@/lib/purchases/bitacora";
 import { problemaDeCuadre } from "@/lib/compras/cuadre";
 import { formatMoney } from "@/lib/format";
+import { almacenesAlGuardarRenglones } from "@/lib/almacenes/captura";
 import {
   guardarAsociaciones,
   leerAsociaciones,
@@ -28,6 +29,8 @@ function parseUnit(value: unknown): UnitValue {
 
 type PurchaseRowInput = {
   productId: string;
+  /** A que almacen entra este renglon. Lo valida el servidor contra los de la sucursal. */
+  warehouseId?: string;
   presentationLabel: string;
   presentationQty: string;
   presentationUnit: string;
@@ -118,6 +121,17 @@ export async function createPurchase(
 
     const purchaseDate = new Date(purchaseDateRaw);
 
+    // El almacen es del RENGLON: una sola nota puede meter la harina a la panaderia y el
+    // refresco a la barra. Se resuelven los de toda la compra de un golpe para no consultar la
+    // lista de almacenes una vez por renglon, y cada id se valida contra los de esta sucursal.
+    const almacenes = await almacenesAlGuardarRenglones(
+      user.organizationId,
+      user.sucursalId,
+      rows.map((r) => r.warehouseId ?? null),
+    );
+    if (almacenes.error) throw new Error(almacenes.error);
+    const warehouseIds = almacenes.warehouseIds ?? rows.map(() => null);
+
     // Cuando la compra referencia un pedido, sumamos aqui cuanto se recibio de cada producto (en
     // su unidad base) para acreditarlo al pedido despues de guardar la compra.
     const receivedByProduct = new Map<string, Decimal>();
@@ -162,6 +176,7 @@ export async function createPurchase(
         organizationId: user.organizationId,
         sucursalId: user.sucursalId,
         productId: product.id,
+        warehouseId: warehouseIds[index] ?? null,
         purchaseDate,
         presentationLabel,
         presentationQty: presentationQty.toString(),

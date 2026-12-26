@@ -7,6 +7,7 @@ import { convertQty, UNIT_LABELS, type UnitValue } from "@/lib/units";
 import { updateRecipeInstructions, updateRecipeStoreDescription } from "../actions";
 import EditorDeIngredientes from "./EditorDeIngredientes";
 import EditRecipeDetailsForm from "./EditRecipeDetailsForm";
+import { almacenesDelNegocio } from "@/lib/almacenes/captura";
 import RecipePhotoForm from "./RecipePhotoForm";
 import PriceSimulator from "./PriceSimulator";
 import { type IngredientRow } from "./RecipeIngredientsTable";
@@ -56,6 +57,7 @@ export default async function RecipeDetailPage({
     where: { id: recipeId, organizationId: user.organizationId },
     include: {
       category: { select: { name: true } },
+      warehouse: { select: { name: true } },
       items: {
         orderBy: { sortOrder: "asc" },
         include: { product: { include: { category: true } }, subRecipe: true },
@@ -120,7 +122,7 @@ export default async function RecipeDetailPage({
     if (!latestFolioByProduct.has(p.productId)) latestFolioByProduct.set(p.productId, p.folio);
   }
 
-  const [products, allRecipes, recipeCategories] = await Promise.all([
+  const [products, allRecipes, recipeCategories, almacenes] = await Promise.all([
     prisma.product.findMany({
       where: { organizationId: user.organizationId, archivedAt: null },
       orderBy: { name: "asc" },
@@ -136,6 +138,7 @@ export default async function RecipeDetailPage({
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),
+    almacenesDelNegocio(user.organizationId),
   ]);
   const subRecipeOptions = allRecipes.filter((r) => r.id !== recipe.id);
 
@@ -213,6 +216,9 @@ export default async function RecipeDetailPage({
               categoryId={recipe.categoryId}
               categoryName={recipe.category?.name ?? null}
               categories={recipeCategories}
+              warehouseId={recipe.warehouseId}
+              warehouseName={recipe.warehouse?.name ?? null}
+              almacenes={almacenes}
             />
           </div>
         </div>

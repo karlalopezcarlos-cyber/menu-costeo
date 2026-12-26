@@ -3,16 +3,18 @@ import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { loadTransformationProducts } from "@/lib/transformation-options";
 import TransformationForm from "./TransformationForm";
+import { almacenesAlCapturar } from "@/lib/almacenes/captura";
 
 export default async function NewTransformationPage() {
   const user = await requireSucursalContext();
-  const [products, templates] = await Promise.all([
+  const [products, templates, { almacenes }] = await Promise.all([
     loadTransformationProducts(user.organizationId, user.sucursalId),
     prisma.transformationTemplate.findMany({
       where: { organizationId: user.organizationId },
       orderBy: { name: "asc" },
       include: { outputs: { orderBy: { sortOrder: "asc" } } },
     }),
+    almacenesAlCapturar(user.organizationId, user.sucursalId),
   ]);
 
   return (
@@ -48,6 +50,7 @@ export default async function NewTransformationPage() {
         </p>
       ) : (
         <TransformationForm
+          almacenes={almacenes}
           products={products}
           templates={templates.map((t) => ({
             id: t.id,

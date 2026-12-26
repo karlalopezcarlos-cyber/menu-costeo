@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { almacenesAlCapturar } from "@/lib/almacenes/captura";
 import { computeUnitCost, type UnitValue } from "@/lib/units";
 import { formatOrderFolio } from "@/lib/orders/folio";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
@@ -15,7 +16,8 @@ export default async function NewPurchasePage({
   const { pedido } = await searchParams;
   const user = await requireSucursalContext();
 
-  const [organization, products, suppliers, recentPurchases, openOrders] = await Promise.all([
+  const [organization, products, suppliers, recentPurchases, openOrders, { almacenes }] =
+    await Promise.all([
     prisma.organization.findUniqueOrThrow({
       where: { id: user.organizationId },
       select: { nextPurchaseFolio: true },
@@ -69,6 +71,7 @@ export default async function NewPurchasePage({
         supplier: { select: { name: true } },
       },
     }),
+    almacenesAlCapturar(user.organizationId, user.sucursalId),
   ]);
 
   const pendingOrders: PendingOrderOption[] = openOrders
@@ -138,7 +141,8 @@ export default async function NewPurchasePage({
         </p>
       ) : (
         <PurchaseForm
-      suggestedFolio={formatPurchaseFolio(organization.nextPurchaseFolio)}
+          almacenes={almacenes}
+          suggestedFolio={formatPurchaseFolio(organization.nextPurchaseFolio)}
           products={products.map((p) => ({
             ...p,
             baseUnit: p.baseUnit as UnitValue,

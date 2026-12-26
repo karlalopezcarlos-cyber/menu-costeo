@@ -23,6 +23,8 @@ import {
 import { createPurchase } from "../actions";
 import { deletePurchaseOrder } from "../../orders/[orderId]/actions";
 import SearchableSelect from "../../_components/SearchableSelect";
+import SelectorDeAlmacen from "../../_components/SelectorDeAlmacen";
+import type { AlmacenParaCapturar } from "@/lib/almacenes/captura";
 import type { PresentationOption } from "../../_components/PresentationQuantityInput";
 import { computeTaxes, sinImpuestos, sumTaxes } from "@/lib/taxes";
 import { formatMoney } from "@/lib/format";
@@ -80,10 +82,16 @@ type Row = {
   ivaRateOverride: string | null;
   /** Lo mismo para el IEPS. */
   iepsRateOverride: string | null;
+  /** A que almacen entra ESTE renglon. "" cuando la sucursal no usa almacenes. */
+  warehouseId: string;
 };
 
 const GRID_COLS =
   "grid-cols-[1.5rem_minmax(0,2.2fr)_7rem_5rem_5.5rem_6rem_minmax(0,1.8fr)_1.5rem]";
+
+/** La misma rejilla con la columna de almacen metida despues del producto. */
+const GRID_COLS_CON_ALMACEN =
+  "grid-cols-[1.5rem_minmax(0,1.9fr)_8rem_7rem_5rem_5.5rem_6rem_minmax(0,1.6fr)_1.5rem]";
 
 /** Si el texto es de un solo tramo tipo "1 COSTAL 25 KG" (no compuesto con " + "), separa el
  * numero de piezas del nombre de la presentacion para intentar matchearlo contra el catalogo. */
@@ -97,10 +105,11 @@ function parseSingleSegmentLabel(label: string): { count: number; name: string }
   return { count, name: match[2] };
 }
 
-function emptyRow(key: string): Row {
+function emptyRow(key: string, warehouseId = ""): Row {
   return {
     key,
     productId: "",
+    warehouseId,
     presentationLabel: "",
     presentationQty: "",
     presentationUnit: "ML",
@@ -122,6 +131,7 @@ export default function PurchaseForm({
   pendingOrders,
   initialPedidoId,
   suggestedFolio,
+  almacenes,
 }: {
   products: ProductOption[];
   suppliers: SupplierOption[];
@@ -130,9 +140,15 @@ export default function PurchaseForm({
   initialPedidoId?: string;
   /** Folio interno que le tocaria a esta compra (COM-0043); se usa como sugerencia. */
   suggestedFolio: string;
+  /** Los almacenes de esta sucursal. Vacio o de uno solo: la columna no se pinta. */
+  almacenes: AlmacenParaCapturar[];
 }) {
   const [state, formAction, pending] = useActionState(createPurchase, initialState);
   const nextKeyRef = useRef(1);
+
+  const hayQueElegirAlmacen = almacenes.length >= 2;
+  const almacenPorOmision = almacenes.find((a) => a.esElPorOmision)?.id ?? almacenes[0]?.id ?? "";
+  const rejilla = hayQueElegirAlmacen ? GRID_COLS_CON_ALMACEN : GRID_COLS;
 
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const pendingOrderById = useMemo(() => new Map(pendingOrders.map((o) => [o.id, o])), [pendingOrders]);
@@ -143,7 +159,10 @@ export default function PurchaseForm({
   // unidad base. Tambien sugiere el precio a partir de la ultima compra registrada de ese producto.
   function rowsFromOrder(order: PendingOrderOption): Row[] {
     return order.items.map((item) => {
-      const base = { ...emptyRow(`row-${nextKeyRef.current++}`), productId: item.productId };
+      const base = {
+        ...emptyRow(`row-${nextKeyRef.current++}`, almacenPorOmision),
+        productId: item.productId,
+      };
       const product = productById.get(item.productId);
       if (!product) return base;
 
@@ -218,7 +237,9 @@ export default function PurchaseForm({
   const initialOrder = initialPedidoId ? pendingOrderById.get(initialPedidoId) : undefined;
 
   const [rows, setRows] = useState<Row[]>(() =>
-    initialOrder && initialOrder.items.length > 0 ? rowsFromOrder(initialOrder) : [emptyRow("row-0")],
+    initialOrder && initialOrder.items.length > 0
+      ? rowsFromOrder(initialOrder)
+      : [emptyRow("row-0", almacenPorOmision)],
   );
   const [supplierId, setSupplierId] = useState(() => initialOrder?.supplierId ?? "");
   const [selectedPedidoId, setSelectedPedidoId] = useState(initialOrder ? initialOrder.id : "");
@@ -229,7 +250,11 @@ export default function PurchaseForm({
     const order = pendingOrderById.get(orderId);
     if (!order) return;
     if (order.supplierId) setSupplierId(order.supplierId);
-    setRows(order.items.length > 0 ? rowsFromOrder(order) : [emptyRow(`row-${nextKeyRef.current++}`)]);
+    setRows(
+      order.items.length > 0
+        ? rowsFromOrder(order)
+        : [emptyRow(`row-${nextKeyRef.current++}`, almacenPorOmision)],
+    );
   }
 
   function updateRow(key: string, patch: Partial<Row>) {
@@ -303,7 +328,12 @@ export default function PurchaseForm({
   }
 
   function addRow() {
-    setRows((prev) => [...prev, emptyRow(`row-${nextKeyRef.current++}`)]);
+    setRows((prev) => [
+      ...prev,
+      // Hereda el almacen del renglon anterior: una nota que entra entera a la panaderia se
+      // escoge una vez y no doce.
+      emptyRow(`row-${nextKeyRef.current++}`, prev[prev.length - 1]?.warehouseId || almacenPorOmision),
+    ]);
   }
 
   function removeRow(key: string) {
@@ -445,6 +475,7 @@ export default function PurchaseForm({
       JSON.stringify(
         rows.map((row) => ({
           productId: row.productId,
+          warehouseId: row.warehouseId,
           presentationLabel: row.presentationLabel,
           presentationQty: row.presentationQty,
           presentationUnit: row.presentationUnit,
@@ -575,9 +606,10 @@ export default function PurchaseForm({
 
       <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-5">
         <div className="space-y-2">
-          <div className={`grid ${GRID_COLS} gap-2 px-1 text-xs font-medium text-neutral-500`}>
+          <div className={`grid ${rejilla} gap-2 px-1 text-xs font-medium text-neutral-500`}>
             <span></span>
             <span>Producto</span>
+            {hayQueElegirAlmacen && <span>Almacen</span>}
             <span>Cantidad</span>
             <span>Unidad</span>
             <span>Impuesto</span>
@@ -619,7 +651,7 @@ export default function PurchaseForm({
             }
 
             return (
-              <div key={row.key} className={`grid ${GRID_COLS} items-start gap-2 rounded-md px-1 py-1`}>
+              <div key={row.key} className={`grid ${rejilla} items-start gap-2 rounded-md px-1 py-1`}>
                 <span className="text-xs text-neutral-400">{index + 1}</span>
 
                 <SearchableSelect
@@ -629,6 +661,19 @@ export default function PurchaseForm({
                   onChange={(id) => handleProductChange(row.key, id)}
                   placeholder="Buscar producto..."
                 />
+
+                {/* El almacen es del RENGLON: una sola nota del proveedor trae la harina de la
+                    panaderia y el refresco de la barra, y partirla en dos compras obligaria a
+                    capturar el mismo papel dos veces. */}
+                {hayQueElegirAlmacen && (
+                  <SelectorDeAlmacen
+                    almacenes={almacenes}
+                    name={`warehouseId-${row.key}`}
+                    valor={row.warehouseId}
+                    onChange={(id) => updateRow(row.key, { warehouseId: id })}
+                    etiqueta={null}
+                  />
+                )}
 
                 <div className="space-y-1">
                   <input

@@ -13,6 +13,8 @@ import {
   type TransformationResult,
 } from "@/lib/transformations";
 import { createTransformation, updateTransformation } from "../actions";
+import SelectorDeAlmacen from "../../_components/SelectorDeAlmacen";
+import type { AlmacenParaCapturar } from "@/lib/almacenes/captura";
 
 const initialState: { error?: string } = {};
 
@@ -29,6 +31,8 @@ export type TransformacionParaCorregir = {
   initialQty: string;
   comment: string;
   outputs: { productId: string; qty: string; ref: string }[];
+  /** El almacen que tiene guardado, para que la correccion no lo cambie sin querer. */
+  warehouseId: string | null;
 };
 
 type OutputRow = {
@@ -64,10 +68,12 @@ export default function TransformationForm({
   products,
   templates,
   corregir,
+  almacenes,
 }: {
   products: TransformationProduct[];
   templates: TransformationTemplateOption[];
   corregir?: TransformacionParaCorregir;
+  almacenes: AlmacenParaCapturar[];
 }) {
   const accion = useMemo(
     () => (corregir ? updateTransformation.bind(null, corregir.entryId) : createTransformation),
@@ -415,7 +421,9 @@ export default function TransformationForm({
         </div>
       )}
 
-      <div className="grid gap-4 rounded-xl border border-neutral-200 bg-white p-5 shadow-sm md:grid-cols-3">
+      <div
+        className={`grid gap-4 rounded-xl border border-neutral-200 bg-white p-5 shadow-sm ${almacenes.length >= 2 ? "md:grid-cols-4" : "md:grid-cols-3"}`}
+      >
         <div className="space-y-1">
           <label htmlFor="date" className="text-sm font-medium text-neutral-700">
             Fecha
@@ -429,6 +437,10 @@ export default function TransformationForm({
             className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
           />
         </div>
+        <SelectorDeAlmacen
+          almacenes={almacenes}
+          valor={corregir?.warehouseId ?? undefined}
+        />
         <div className="space-y-1">
           <label htmlFor="sourceProductId" className="text-sm font-medium text-neutral-700">
             Que entro

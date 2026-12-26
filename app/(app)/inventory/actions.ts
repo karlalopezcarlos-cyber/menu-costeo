@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { revisarPeriodoAbierto } from "@/lib/cierres";
+import { almacenAlGuardar } from "@/lib/almacenes/captura";
 
 export type ConteoState = { error?: string };
 
@@ -27,11 +28,22 @@ export async function createInventoryCount(
   const cerrado = await revisarPeriodoAbierto(user.sucursalId, date, "Este conteo");
   if (cerrado) return { error: cerrado };
 
+  const almacen = await almacenAlGuardar(
+    user.organizationId,
+    user.sucursalId,
+    String(formData.get("warehouseId") ?? "") || null,
+  );
+  if (almacen.error) return { error: almacen.error };
+
+  // El duplicado es por fecha Y ALMACEN. Contar la panaderia y la operacion el mismo dia no es
+  // duplicar: son dos hojas distintas de dos lugares distintos, y es justo como se reparte una
+  // sucursal. Sin el almacen en esta llave, levantar el conteo del segundo almacen abria el del
+  // primero y acababas sobrescribiendole las cantidades.
   const existing = await prisma.inventoryCount.findFirst({
-    where: { sucursalId: user.sucursalId, date },
+    where: { sucursalId: user.sucursalId, date, warehouseId: almacen.warehouseId ?? null },
   });
   if (existing) {
-    // Ya existe un conteo para esta fecha: se abre ese en vez de crear uno duplicado.
+    // Ya existe el conteo de ese dia y ese almacen: se abre ese en vez de crear uno duplicado.
     redirect(`/inventory/${existing.id}?existing=1`);
   }
 
@@ -39,6 +51,7 @@ export async function createInventoryCount(
     data: {
       organizationId: user.organizationId,
       sucursalId: user.sucursalId,
+      warehouseId: almacen.warehouseId ?? null,
       date,
       createdByUserId: user.id,
     },

@@ -5,15 +5,19 @@ import { formatMoney } from "@/lib/format";
 import DeleteCountButton from "./DeleteCountButton";
 import InventoryTabs from "./InventoryTabs";
 import NuevoConteoForm from "./NuevoConteoForm";
+import { almacenesAlCapturar } from "@/lib/almacenes/captura";
 
 export default async function InventoryPage() {
   const user = await requireSucursalContext();
 
-  const counts = await prisma.inventoryCount.findMany({
-    where: { sucursalId: user.sucursalId },
-    orderBy: { date: "desc" },
-    include: { items: true },
-  });
+  const [counts, { almacenes }] = await Promise.all([
+    prisma.inventoryCount.findMany({
+      where: { sucursalId: user.sucursalId },
+      orderBy: { date: "desc" },
+      include: { items: true, warehouse: { select: { name: true } } },
+    }),
+    almacenesAlCapturar(user.organizationId, user.sucursalId),
+  ]);
 
   const rows = counts.map((count) => {
     const totalValue = count.items.reduce(
@@ -23,10 +27,15 @@ export default async function InventoryPage() {
     return {
       id: count.id,
       dateLabel: count.date.toLocaleDateString("es-MX", { timeZone: "UTC" }),
+      almacenNombre: count.warehouse?.name ?? null,
       itemCount: count.items.length,
       totalValue,
     };
   });
+
+  // El almacen solo se muestra donde significa algo. En una sucursal que no los usa, una
+  // columna que dice "Sin almacen" en cada renglon es ruido puro.
+  const hayAlmacenes = almacenes.length > 0;
 
   return (
     <div className="space-y-6">
@@ -50,13 +59,16 @@ export default async function InventoryPage() {
         </div>
       </div>
 
-      <NuevoConteoForm />
+      <NuevoConteoForm almacenes={almacenes} />
 
       <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm">
         <table className="w-full text-sm">
           <thead className="border-b border-neutral-200 bg-neutral-50 text-left text-neutral-500">
             <tr>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Fecha</th>
+              {hayAlmacenes && (
+                <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Almacen</th>
+              )}
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Productos contados</th>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Valor de inventario</th>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]"></th>
@@ -65,7 +77,7 @@ export default async function InventoryPage() {
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-4 py-6 text-center text-neutral-400">
+                <td colSpan={hayAlmacenes ? 5 : 4} className="px-4 py-6 text-center text-neutral-400">
                   Todavia no hay conteos de inventario.
                 </td>
               </tr>
@@ -77,6 +89,14 @@ export default async function InventoryPage() {
                     {row.dateLabel}
                   </Link>
                 </td>
+                {hayAlmacenes && (
+                  <td className="px-4 py-3 text-neutral-500">
+                    {/* Los conteos de antes de los almacenes no dicen de cual son, y decir
+                        "Operacion" por ellos seria inventarlo: lo que se sabe es que se leen
+                        como del almacen por omision, no que se haya contado ahi. */}
+                    {row.almacenNombre ?? <span className="text-neutral-300">Sin almacen</span>}
+                  </td>
+                )}
                 <td className="px-4 py-3 text-neutral-500">{row.itemCount}</td>
                 <td className="px-4 py-3 font-medium">{formatMoney(row.totalValue)}</td>
                 <td className="px-4 py-3 text-right">

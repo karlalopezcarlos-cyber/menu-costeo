@@ -5,6 +5,8 @@ import Link from "next/link";
 import { UNITS, UNIT_LABELS, type UnitValue } from "@/lib/units";
 import { createRequisicion } from "../actions";
 import SearchableSelect from "../../_components/SearchableSelect";
+import SelectorDeAlmacen from "../../_components/SelectorDeAlmacen";
+import type { AlmacenParaCapturar } from "@/lib/almacenes/captura";
 import { formatMoney } from "@/lib/format";
 
 /** `unitPrice` es el precio de venta interna de esta sucursal. Null = el renglon va a costo. */
@@ -50,14 +52,24 @@ export default function RequisicionForm({
   products,
   subRecipes,
   sucursales,
+  almacenesPropios,
+  almacenesPorSucursal,
 }: {
   products: ProductOption[];
   subRecipes: SubRecipeOption[];
   sucursales: SucursalOption[];
+  /** Los almacenes de la sucursal que manda: de ahi sale la mercancia. */
+  almacenesPropios: AlmacenParaCapturar[];
+  /** Los de cada sucursal destino. La lista cambia al cambiar el destino. */
+  almacenesPorSucursal: Record<string, AlmacenParaCapturar[]>;
 }) {
   const [state, formAction, pending] = useActionState(createRequisicion, initialState);
   const [rows, setRows] = useState<Row[]>(() => [emptyRow("row-0", "PIECE")]);
+  const [toSucursalId, setToSucursalId] = useState("");
   const nextKeyRef = useRef(1);
+
+  // Los almacenes del destino solo se pueden listar una vez que se sabe a que sucursal va.
+  const almacenesDelDestino = almacenesPorSucursal[toSucursalId] ?? [];
 
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const subRecipeById = useMemo(() => new Map(subRecipes.map((r) => [r.id, r])), [subRecipes]);
@@ -173,6 +185,8 @@ export default function RequisicionForm({
               id="toSucursalId"
               name="toSucursalId"
               required
+              value={toSucursalId}
+              onChange={(e) => setToSucursalId(e.target.value)}
               className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
             >
               <option value="">Selecciona una sucursal...</option>
@@ -196,6 +210,14 @@ export default function RequisicionForm({
               className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
             />
           </div>
+          {/* Los dos lados del traspaso: de donde sale aqui y a donde entra alla. El destino no
+              se puede listar hasta saber a que sucursal va. */}
+          <SelectorDeAlmacen almacenes={almacenesPropios} etiqueta="Sale del almacen" />
+          <SelectorDeAlmacen
+            almacenes={almacenesDelDestino}
+            name="destWarehouseId"
+            etiqueta="Entra al almacen"
+          />
         </div>
         <div className="mt-3 space-y-1">
           <label htmlFor="note" className="block text-sm font-medium text-neutral-700">

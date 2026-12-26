@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { exigirDiaSinDeposito, exigirDiasSinDeposito } from "@/lib/cuentas/deposito";
 import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import { normalize } from "@/lib/normalize";
+import { almacenDeLaVenta } from "@/lib/almacenes/captura";
 
 export function parseNumericLoose(raw: string): Decimal | null {
   const cleaned = raw.replace(/[^0-9.,-]/g, "").replace(/,/g, "");
@@ -259,6 +260,14 @@ export async function recomputeDailySale(
   }
   const precio = cantidad.isZero() ? new Decimal(0) : dinero.dividedBy(cantidad);
 
+  // El almacen del PLU, congelado en la venta. Solo en `create`: una venta que ya existe trae el
+  // suyo, del dia que se cargo, y recalcular la cantidad no es razon para moverla de almacen.
+  const receta = await prisma.recipe.findUnique({
+    where: { id: recipeId },
+    select: { warehouseId: true },
+  });
+  const warehouseId = await almacenDeLaVenta(organizationId, sucursalId, receta?.warehouseId);
+
   await prisma.dailySale.upsert({
     where: {
       organizationId_sucursalId_recipeId_date: { organizationId, sucursalId, recipeId, date },
@@ -267,6 +276,7 @@ export async function recomputeDailySale(
       organizationId,
       sucursalId,
       recipeId,
+      warehouseId,
       date,
       quantitySold: cantidad.toString(),
       unitPrice: precio.toDecimalPlaces(2).toString(),

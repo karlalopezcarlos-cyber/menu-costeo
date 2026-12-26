@@ -4,6 +4,8 @@ import { useActionState, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { UNIT_LABELS, type UnitValue } from "@/lib/units";
 import { createProductionEntries } from "../actions";
+import SelectorDeAlmacen from "../../_components/SelectorDeAlmacen";
+import type { AlmacenParaCapturar } from "@/lib/almacenes/captura";
 import SearchableSelect from "../../_components/SearchableSelect";
 import { formatMoney } from "@/lib/format";
 
@@ -24,7 +26,13 @@ function emptyRow(key: string): Row {
 
 const initialState: { error?: string } = {};
 
-export default function ProductionForm({ subRecipes }: { subRecipes: SubRecipeOption[] }) {
+export default function ProductionForm({
+  subRecipes,
+  almacenes,
+}: {
+  subRecipes: SubRecipeOption[];
+  almacenes: AlmacenParaCapturar[];
+}) {
   const [state, formAction, pending] = useActionState(createProductionEntries, initialState);
   const [rows, setRows] = useState<Row[]>(() => [emptyRow("row-0")]);
   const nextKeyRef = useRef(1);
@@ -74,18 +82,21 @@ export default function ProductionForm({ subRecipes }: { subRecipes: SubRecipeOp
       <input type="hidden" name="rows" value={rowsPayload} />
 
       <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-5">
-        <div className="max-w-xs space-y-1">
-          <label htmlFor="productionDate" className="text-sm font-medium text-neutral-700">
-            Fecha de produccion
-          </label>
-          <input
-            id="productionDate"
-            name="productionDate"
-            type="date"
-            required
-            defaultValue={new Date().toISOString().slice(0, 10)}
-            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-          />
+        <div className="flex flex-wrap gap-4">
+          <div className="w-44 space-y-1">
+            <label htmlFor="productionDate" className="text-sm font-medium text-neutral-700">
+              Fecha de produccion
+            </label>
+            <input
+              id="productionDate"
+              name="productionDate"
+              type="date"
+              required
+              defaultValue={new Date().toISOString().slice(0, 10)}
+              className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
+            />
+          </div>
+          <SelectorDeAlmacen almacenes={almacenes} className="w-44" />
         </div>
       </div>
 

@@ -24,6 +24,8 @@ export type DatosDeEdicion = {
   initialQty: string;
   comment: string | null;
   filas: FilaCapturada[];
+  /** El almacen ya resuelto y validado por quien llama. `undefined` lo deja como estaba. */
+  warehouseId?: string | null;
 };
 
 /**
@@ -206,6 +208,9 @@ export async function editarTransformacion(
       type: esPorcionamiento ? "PORTIONING" : "CLEANING",
       date: fecha,
       productId: source.id,
+      // Solo se toca si quien llama mando uno: asi una correccion de pesos no mueve de lugar
+      // la tanda sin querer.
+      ...(datos.warehouseId === undefined ? {} : { warehouseId: datos.warehouseId }),
       initialQty: calculo.initialQty.toString(),
       unitCost: unitCost.toDecimalPlaces(6).toString(),
       // El rendimiento puede pasar de 100 cuando salio mas de lo capturado; la columna solo

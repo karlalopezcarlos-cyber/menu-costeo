@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import { loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
+import { almacenAlGuardar } from "@/lib/almacenes/captura";
 
 type ProductionRowInput = {
   subRecipeId: string;
@@ -44,6 +45,16 @@ export async function createProductionEntries(
     const subRecipeById = new Map(subRecipes.map((r) => [r.id, r]));
 
     const graph = await loadOrgRecipeGraph(user.organizationId, user.sucursalId);
+
+    // El almacen manda sobre los DOS lados del movimiento: la subreceta entra ahi y sus insumos
+    // salen de ahi. Producir la salsa en la cocina con harina de la panaderia seria otra cosa
+    // -un traspaso- y no se captura aqui.
+    const almacen = await almacenAlGuardar(
+      user.organizationId,
+      user.sucursalId,
+      String(formData.get("warehouseId") ?? "") || null,
+    );
+    if (almacen.error) throw new Error(almacen.error);
     const costMemo = new Map<string, Decimal>();
 
     const productionDate = new Date(productionDateRaw);
@@ -70,6 +81,7 @@ export async function createProductionEntries(
       return {
         organizationId: user.organizationId,
         sucursalId: user.sucursalId,
+        warehouseId: almacen.warehouseId ?? null,
         subRecipeId: subRecipe.id,
         date: productionDate,
         quantity: quantity.toString(),

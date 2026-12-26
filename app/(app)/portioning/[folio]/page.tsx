@@ -7,6 +7,7 @@ import { formatPortioningFolio, parsePortioningFolio } from "@/lib/portioning/qu
 import { cargarBitacora, momento } from "@/lib/portioning/bitacora";
 import { revisarPeriodoAbierto } from "@/lib/cierres";
 import TransformationForm from "../new/TransformationForm";
+import { almacenesAlCapturar } from "@/lib/almacenes/captura";
 
 const ETIQUETAS: Record<string, string> = {
   REGISTRADA: "Registro",
@@ -35,7 +36,7 @@ export default async function TransformationDetailPage({
   });
   if (!entry) notFound();
 
-  const [products, templates, bitacora, cerrado] = await Promise.all([
+  const [products, templates, bitacora, cerrado, { almacenes }] = await Promise.all([
     loadTransformationProducts(user.organizationId, user.sucursalId),
     prisma.transformationTemplate.findMany({
       where: { organizationId: user.organizationId },
@@ -44,6 +45,7 @@ export default async function TransformationDetailPage({
     }),
     cargarBitacora(user.organizationId, folio, entry),
     revisarPeriodoAbierto(user.sucursalId, entry.date, "Esta transformacion"),
+    almacenesAlCapturar(user.organizationId, user.sucursalId),
   ]);
 
   const folioLabel = formatPortioningFolio(entry.folio);
@@ -96,6 +98,7 @@ export default async function TransformationDetailPage({
         </p>
       ) : (
         <TransformationForm
+          almacenes={almacenes}
           products={products}
           templates={templates.map((t) => ({
             id: t.id,
@@ -113,6 +116,7 @@ export default async function TransformationDetailPage({
             sourceProductId: entry.productId,
             initialQty: entry.initialQty.toString(),
             comment: entry.comment ?? "",
+            warehouseId: entry.warehouseId,
             outputs: salidas,
           }}
         />

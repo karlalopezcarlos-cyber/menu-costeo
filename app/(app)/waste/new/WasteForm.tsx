@@ -12,6 +12,8 @@ import Link from "next/link";
 import { convertQty, removeYieldFactor, UNITS, UNIT_LABELS, UNIT_META, type UnitValue } from "@/lib/units";
 import { createWasteEntries } from "../actions";
 import SearchableSelect from "../../_components/SearchableSelect";
+import SelectorDeAlmacen from "../../_components/SelectorDeAlmacen";
+import type { AlmacenParaCapturar } from "@/lib/almacenes/captura";
 import { formatMoney } from "@/lib/format";
 import { blockEnterSubmit } from "@/lib/ui/block-enter-submit";
 
@@ -67,9 +69,11 @@ const initialState: { error?: string } = {};
 export default function WasteForm({
   products,
   subRecipes,
+  almacenes,
 }: {
   products: ProductOption[];
   subRecipes: SubRecipeOption[];
+  almacenes: AlmacenParaCapturar[];
 }) {
   const [state, formAction, pending] = useActionState(createWasteEntries, initialState);
   const [rows, setRows] = useState<Row[]>(() => [emptyRow("row-0")]);
@@ -181,6 +185,7 @@ export default function WasteForm({
               className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
             />
           </div>
+          <SelectorDeAlmacen almacenes={almacenes} className="w-44" />
           <div className="min-w-64 flex-1 space-y-1">
             <label htmlFor="concept" className="text-sm font-medium text-neutral-700">
               Concepto

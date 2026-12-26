@@ -4,6 +4,8 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import { UNITS, UNIT_LABELS, type UnitValue } from "@/lib/units";
 import { archiveRecipe, updateRecipeDetails } from "../actions";
 import { formatMoney } from "@/lib/format";
+import SelectorDeAlmacen from "../../_components/SelectorDeAlmacen";
+import type { AlmacenParaCapturar } from "@/lib/almacenes/captura";
 
 const initialState: { error?: string } = {};
 
@@ -18,6 +20,9 @@ export default function EditRecipeDetailsForm({
   categoryId,
   categoryName,
   categories,
+  warehouseId,
+  warehouseName,
+  almacenes,
 }: {
   recipeId: string;
   name: string;
@@ -29,6 +34,11 @@ export default function EditRecipeDetailsForm({
   categoryId: string | null;
   categoryName: string | null;
   categories: { id: string; name: string }[];
+  /** De que almacen se descuenta lo que lleva este PLU. Null = el por omision de cada sucursal. */
+  warehouseId: string | null;
+  warehouseName: string | null;
+  /** Los almacenes del negocio. Vacio: el campo no se pinta. */
+  almacenes: AlmacenParaCapturar[];
 }) {
   const [editing, setEditing] = useState(false);
   const boundAction = updateRecipeDetails.bind(null, recipeId);
@@ -50,6 +60,7 @@ export default function EditRecipeDetailsForm({
             <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">{name}</h1>
             <p className="text-sm text-neutral-500">
               {categoryName ?? "Sin categoria"} - Rendimiento: {yieldQty} {UNIT_LABELS[yieldUnit]}
+              {warehouseName && ` - Almacen: ${warehouseName}`}
               {isMenuItem && " - Platillo de menu"}
               {sellingPrice && ` - Precio de venta: ${formatMoney(Number(sellingPrice))}`}
             </p>
@@ -135,6 +146,18 @@ export default function EditRecipeDetailsForm({
                   className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
                 />
               </div>
+              {/* De donde se descuenta lo que lleva este platillo. Solo manda sobre lo que se
+                  venda de aqui en adelante: cada venta se guarda con el almacen que el PLU
+                  tenia ese dia, asi que cambiarlo no reescribe el historico. */}
+              <SelectorDeAlmacen
+                almacenes={almacenes}
+                id="edit-warehouseId"
+                etiqueta="Almacen"
+                opcional
+                textoVacio="El que este por omision"
+                valor={warehouseId ?? ""}
+                className="col-span-3 sm:col-span-1 [&>label]:text-xs"
+              />
             </div>
 
             <p className="text-xs text-neutral-500">

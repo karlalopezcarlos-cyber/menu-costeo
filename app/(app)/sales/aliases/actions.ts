@@ -7,6 +7,7 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { recomputeDailySale } from "@/lib/import-processing";
 import { exigirDiasSinDeposito } from "@/lib/cuentas/deposito";
 import { candadoDeSucursal, caeEnPeriodoCerrado, exigirPeriodoAbierto } from "@/lib/cierres";
+import { tamizDeAlmacenesDeLaVenta } from "@/lib/almacenes/captura";
 
 /**
  * Una vinculacion de venta amarra el nombre que escupe el punto de venta ("AFFOGATO ESP.") con
@@ -216,10 +217,22 @@ export async function recomputeAllImportedSales(): Promise<{
     existentes.map((v) => [`${v.recipeId}|${v.date.toISOString()}`, v]),
   );
 
+  // El almacen de cada PLU, para congelarlo en las ventas que esto crea. Las que YA existen no
+  // se tocan: su almacen es el que tenian el dia que se cargaron.
+  const [recetasConAlmacen, tamizDeAlmacen] = await Promise.all([
+    prisma.recipe.findMany({
+      where: { organizationId: user.organizationId, warehouseId: { not: null } },
+      select: { id: true, warehouseId: true },
+    }),
+    tamizDeAlmacenesDeLaVenta(user.organizationId, user.sucursalId),
+  ]);
+  const almacenPorReceta = new Map(recetasConAlmacen.map((r) => [r.id, r.warehouseId]));
+
   let porCrear: {
     organizationId: string;
     sucursalId: string;
     recipeId: string;
+    warehouseId: string | null;
     date: Date;
     quantitySold: string;
     unitPrice: string;
@@ -247,6 +260,7 @@ export async function recomputeAllImportedSales(): Promise<{
         organizationId: user.organizationId,
         sucursalId: user.sucursalId,
         recipeId: acumulado.recipeId,
+        warehouseId: tamizDeAlmacen(almacenPorReceta.get(acumulado.recipeId)),
         date: acumulado.date,
         quantitySold: cantidad.toString(),
         unitPrice: precio.toString(),

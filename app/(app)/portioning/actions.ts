@@ -10,6 +10,7 @@ import { computeTransformation, TransformationError } from "@/lib/transformation
 import { loadTransformationProducts } from "@/lib/transformation-options";
 import { armarSalidas, filasConDatos } from "@/lib/portioning/captura";
 import { editarTransformacion, recostearSalidas } from "@/lib/portioning/editar";
+import { almacenAlGuardar } from "@/lib/almacenes/captura";
 import { anotarEnBitacora, fechaDeTransformacion } from "@/lib/portioning/bitacora";
 import { recalcProductCostsForYield } from "@/lib/costing";
 import type { UnitValue } from "@/lib/units";
@@ -69,6 +70,15 @@ export async function createTransformation(
     const esPorcionamiento = outputs.some((o) => porId.get(o.productId)?.portionQty);
     const fecha = new Date(`${dateRaw}T00:00:00.000Z`);
 
+    // El almacen cubre los dos lados: el granel sale de ahi y las porciones entran ahi. Limpiar
+    // camaron de la barra con producto de la cocina seria un traspaso, no una tablajeria.
+    const almacen = await almacenAlGuardar(
+      user.organizationId,
+      user.sucursalId,
+      String(formData.get("warehouseId") ?? "") || null,
+    );
+    if (almacen.error) return { error: almacen.error };
+
     await prisma.$transaction(async (tx) => {
       const org = await tx.organization.update({
         where: { id: user.organizationId },
@@ -82,6 +92,7 @@ export async function createTransformation(
         data: {
           organizationId: user.organizationId,
           sucursalId: user.sucursalId,
+          warehouseId: almacen.warehouseId ?? null,
           folio,
           type: esPorcionamiento ? "PORTIONING" : "CLEANING",
           date: fecha,
@@ -262,6 +273,13 @@ export async function updateTransformation(
     const user = await requireSucursalContext();
     const catalogo = await loadTransformationProducts(user.organizationId, user.sucursalId);
 
+    const almacen = await almacenAlGuardar(
+      user.organizationId,
+      user.sucursalId,
+      String(formData.get("warehouseId") ?? "") || null,
+    );
+    if (almacen.error) return { error: almacen.error };
+
     const resultado = await prisma.$transaction((tx) =>
       editarTransformacion(
         tx,
@@ -273,6 +291,7 @@ export async function updateTransformation(
           sourceProductId: String(formData.get("sourceProductId") ?? "").trim(),
           initialQty: String(formData.get("initialQty") ?? "0"),
           comment: String(formData.get("comment") ?? "").trim() || null,
+          warehouseId: almacen.warehouseId ?? null,
           filas: filasConDatos(
             formData.getAll("outputProductId").map((v) => String(v)),
             formData.getAll("outputQty").map((v) => String(v)),

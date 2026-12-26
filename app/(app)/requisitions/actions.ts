@@ -14,6 +14,7 @@ import {
   pegarCostoEnDestino,
 } from "@/lib/internal-prices";
 import { UNITS, type UnitValue } from "@/lib/units";
+import { almacenAlGuardar } from "@/lib/almacenes/captura";
 
 type RequisicionRowInput = {
   itemType?: "product" | "subrecipe";
@@ -102,6 +103,25 @@ export async function createRequisicion(
     await exigirPeriodoAbierto(user.sucursalId, date, "El traspaso");
     await exigirPeriodoAbierto(toSucursalId, date, "El traspaso, en la sucursal destino,");
 
+    // Los dos lados se validan contra SU PROPIA sucursal: el almacen de origen tiene que ser de
+    // aqui y el de destino de alla. Mandar el id de un almacen ajeno no mueve nada de lugar
+    // -almacenAlGuardar lo rechaza- y asi un traspaso no puede sacar mercancia de la panaderia
+    // de otro negocio.
+    const [almacenOrigen, almacenDestino] = await Promise.all([
+      almacenAlGuardar(
+        user.organizationId,
+        user.sucursalId,
+        String(formData.get("warehouseId") ?? "") || null,
+      ),
+      almacenAlGuardar(
+        user.organizationId,
+        toSucursalId,
+        String(formData.get("destWarehouseId") ?? "") || null,
+      ),
+    ]);
+    if (almacenOrigen.error) throw new Error(almacenOrigen.error);
+    if (almacenDestino.error) throw new Error(`En la sucursal destino: ${almacenDestino.error}`);
+
     const productItems = productRows.map((row, index) => {
       const product = productById.get(row.productId!);
       if (!product) throw new Error(`Selecciona un producto valido (fila ${index + 1}).`);
@@ -117,6 +137,8 @@ export async function createRequisicion(
 
       return {
         productId: product.id,
+        warehouseId: almacenOrigen.warehouseId ?? null,
+        destWarehouseId: almacenDestino.warehouseId ?? null,
         quantity: quantity.toString(),
         unit,
         unitCost: unitCost.toString(),
@@ -153,6 +175,8 @@ export async function createRequisicion(
       return {
         subRecipeId: subRecipe.id,
         destSubRecipeId,
+        warehouseId: almacenOrigen.warehouseId ?? null,
+        destWarehouseId: almacenDestino.warehouseId ?? null,
         quantity: quantity.toString(),
         unit,
         unitCost: unitCost.toString(),

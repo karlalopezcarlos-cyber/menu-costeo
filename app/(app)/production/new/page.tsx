@@ -4,17 +4,19 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
 import type { UnitValue } from "@/lib/units";
 import ProductionForm from "./ProductionForm";
+import { almacenesAlCapturar } from "@/lib/almacenes/captura";
 
 export default async function NewProductionPage() {
   const user = await requireSucursalContext();
 
-  const [subRecipes, graph] = await Promise.all([
+  const [subRecipes, graph, { almacenes }] = await Promise.all([
     prisma.recipe.findMany({
       where: { organizationId: user.organizationId, archivedAt: null, isMenuItem: false },
       orderBy: { name: "asc" },
       select: { id: true, name: true, yieldUnit: true },
     }),
     loadOrgRecipeGraph(user.organizationId, user.sucursalId),
+    almacenesAlCapturar(user.organizationId, user.sucursalId),
   ]);
 
   const memo = new Map<string, Decimal>();
@@ -45,7 +47,7 @@ export default async function NewProductionPage() {
           Primero agrega al menos una subreceta en Recetas.
         </p>
       ) : (
-        <ProductionForm subRecipes={subRecipeOptions} />
+        <ProductionForm subRecipes={subRecipeOptions} almacenes={almacenes} />
       )}
     </div>
   );

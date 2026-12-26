@@ -4,6 +4,7 @@ import { getSucursalProductCosts, loadOrgRecipeGraph, getRecipeCost } from "@/li
 import type { UnitValue } from "@/lib/units";
 import { getInternalProductPrices, getInternalRecipePrices } from "@/lib/internal-prices";
 import RequisicionForm from "./RequisicionForm";
+import { almacenesAlCapturar } from "@/lib/almacenes/captura";
 
 export default async function NewRequisicionPage() {
   const user = await requireSucursalContext();
@@ -26,6 +27,16 @@ export default async function NewRequisicionPage() {
     }),
     loadOrgRecipeGraph(user.organizationId, user.sucursalId),
   ]);
+
+  // Los almacenes de cada sucursal destino se traen de una vez: la lista del formulario cambia
+  // al cambiar el destino y no hay por que ir al servidor otra vez para pintarla.
+  const [{ almacenes: almacenesPropios }, ...almacenesDeCadaDestino] = await Promise.all([
+    almacenesAlCapturar(user.organizationId, user.sucursalId),
+    ...sucursales.map((s) => almacenesAlCapturar(user.organizationId, s.id)),
+  ]);
+  const almacenesPorSucursal = Object.fromEntries(
+    sucursales.map((s, i) => [s.id, almacenesDeCadaDestino[i].almacenes]),
+  );
 
   const [productCosts, productPrices, recipePrices] = await Promise.all([
     getSucursalProductCosts(
@@ -57,6 +68,8 @@ export default async function NewRequisicionPage() {
         </p>
       ) : (
         <RequisicionForm
+          almacenesPropios={almacenesPropios}
+          almacenesPorSucursal={almacenesPorSucursal}
           products={products.map((p) => ({
             id: p.id,
             name: p.name,
