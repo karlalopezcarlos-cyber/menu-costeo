@@ -9,6 +9,14 @@ import {
   type RecipeUsage,
 } from "@/lib/costing";
 import { convertQty, UNIT_LABELS, type UnitValue } from "@/lib/units";
+import {
+  cajonesDeLectura,
+  dondeElAlmacen,
+  dondeElAlmacenDe,
+  resolverAlmacenDeLectura,
+  type AlmacenDeLectura,
+} from "@/lib/almacenes/lectura";
+import type { Cliente } from "@/lib/gente/sucursal";
 import { ZONA_HORARIA } from "@/lib/format";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { formatPortioningFolio } from "@/lib/portioning/query";
@@ -89,13 +97,14 @@ async function resolverArticulo(
   organizationId: string,
   sucursalId: string,
   articuloId: string,
+  cliente: Cliente = prisma,
 ): Promise<ArticuloRef | null> {
   const [producto, subreceta] = await Promise.all([
-    prisma.product.findFirst({
+    cliente.product.findFirst({
       where: { id: articuloId, organizationId },
       select: { id: true, name: true },
     }),
-    prisma.recipe.findFirst({
+    cliente.recipe.findFirst({
       where: { id: articuloId, organizationId },
       select: { id: true, name: true },
     }),
@@ -116,13 +125,44 @@ function dateRange(dateFrom: string, dateTo: string) {
 export async function loadKardexRows(
   organizationId: string,
   sucursalId: string,
-  options: { articuloId?: string; dateFrom: string; dateTo: string },
+  options: {
+    articuloId?: string;
+    dateFrom: string;
+    dateTo: string;
+    /**
+     * Mirar un solo almacen. Sin esto se ven todos juntos, que es como se veia antes de que
+     * existieran y es lo que tiene que seguir dando los mismos numeros.
+     *
+     * Se puede mandar el id (se resuelve y se valida aqui) o un almacen ya resuelto, que es lo
+     * que hace computeInventarioAlCorte para no resolverlo dos veces.
+     */
+    almacen?: AlmacenDeLectura | null;
+    warehouseId?: string | null;
+  },
+  /**
+   * El cliente de base de datos. Se recibe de afuera para que una prueba pueda pasar el de su
+   * propia transaccion y ver los movimientos que acaba de escribir. Con el `prisma` del modulo,
+   * una prueba que mete una compra a un almacen y luego pide su existencia no la encuentra, y
+   * el que parece estar mal es el codigo.
+   */
+  cliente: Cliente = prisma,
 ): Promise<KardexRow[]> {
   const { articuloId, dateFrom, dateTo } = options;
   if (!dateFrom && !dateTo) return [];
   const rango = dateRange(dateFrom, dateTo);
 
-  const filtro = articuloId ? await resolverArticulo(organizationId, sucursalId, articuloId) : null;
+  const almacen =
+    options.almacen !== undefined
+      ? options.almacen
+      : await resolverAlmacenDeLectura(organizationId, sucursalId, options.warehouseId, cliente);
+
+  // Sale de un `AND` y no de un `...` a proposito: puede producir un OR, y varias de las
+  // consultas de abajo ya traen el suyo. Ver dondeElAlmacen.
+  const deEsteAlmacen = dondeElAlmacen(almacen);
+
+  const filtro = articuloId
+    ? await resolverArticulo(organizationId, sucursalId, articuloId, cliente)
+    : null;
   // Pedir un articulo que no existe no es lo mismo que no pedir ninguno: lo segundo trae todo.
   if (articuloId && !filtro) return [];
   const filtroProducto = filtro?.tipo === "producto" ? filtro.id : null;
@@ -149,31 +189,35 @@ export async function loadKardexRows(
     sales,
     graph,
   ] = await Promise.all([
-    prisma.product.findMany({
+    cliente.product.findMany({
       where: { organizationId, ...(filtroProducto ? { id: filtroProducto } : {}) },
       select: { id: true, name: true, baseUnit: true },
     }),
-    prisma.recipe.findMany({
+    cliente.recipe.findMany({
       where: { organizationId, ...(filtroSubreceta ? { id: filtroSubreceta } : {}) },
       select: { id: true, name: true, yieldUnit: true },
     }),
     // Solo los productos se compran: con el filtro en una subreceta no hay nada que leer.
     filtroSubreceta
       ? []
-      : prisma.purchase.findMany({
+      : cliente.purchase.findMany({
           where: {
             sucursalId,
             purchaseDate: rango,
             ...(filtroProducto ? { productId: filtroProducto } : {}),
+            AND: [deEsteAlmacen],
           },
           include: { supplier: { select: { name: true } }, createdBy: USER_SELECT },
         }),
-    prisma.wasteEntry.findMany({
-      where: { sucursalId, date: rango, ...porArticulo() },
+    cliente.wasteEntry.findMany({
+      where: { sucursalId, date: rango, AND: [porArticulo(), deEsteAlmacen] },
       include: { createdBy: USER_SELECT },
     }),
-    prisma.requisicionItem.findMany({
-      where: { requisicion: { fromSucursalId: sucursalId, date: rango }, ...porArticulo() },
+    cliente.requisicionItem.findMany({
+      where: {
+        requisicion: { fromSucursalId: sucursalId, date: rango },
+        AND: [porArticulo(), deEsteAlmacen],
+      },
       include: {
         requisicion: {
           include: { toSucursal: { select: { name: true } }, createdBy: USER_SELECT },
@@ -182,10 +226,12 @@ export async function loadKardexRows(
     }),
     // El que recibe acredita SU copia de la subreceta, no la del que la mando: cada sucursal
     // tiene la suya y son renglones de inventario distintos.
-    prisma.requisicionItem.findMany({
+    cliente.requisicionItem.findMany({
       where: {
         requisicion: { toSucursalId: sucursalId, date: rango },
-        ...porArticulo("destSubRecipeId"),
+        // El que recibe filtra por el almacen de DESTINO: el de origen es un almacen de la otra
+        // sucursal y aqui no significa nada.
+        AND: [porArticulo("destSubRecipeId"), dondeElAlmacen(almacen, "destWarehouseId")],
       },
       include: {
         requisicion: {
@@ -196,22 +242,27 @@ export async function loadKardexRows(
     // Lo que entra a transformarse siempre es un producto entero.
     filtroSubreceta
       ? []
-      : prisma.portioningEntry.findMany({
+      : cliente.portioningEntry.findMany({
           where: {
             sucursalId,
             date: rango,
             ...(filtroProducto ? { productId: filtroProducto } : {}),
+            AND: [deEsteAlmacen],
           },
           include: { createdBy: USER_SELECT },
         }),
-    prisma.portioningOutput.findMany({
+    cliente.portioningOutput.findMany({
       where: {
         portioningEntry: { sucursalId, date: rango },
-        ...(filtroProducto
-          ? { productId: filtroProducto }
-          : filtroSubreceta
-            ? { recipeId: filtroSubreceta }
-            : { OR: [{ productId: { not: null } }, { recipeId: { not: null } }] }),
+        AND: [
+          filtroProducto
+            ? { productId: filtroProducto }
+            : filtroSubreceta
+              ? { recipeId: filtroSubreceta }
+              : { OR: [{ productId: { not: null } }, { recipeId: { not: null } }] },
+          // La porcion no lleva almacen propio: hereda el de la transformacion que la produjo.
+          dondeElAlmacenDe("portioningEntry", almacen),
+        ],
       },
       include: {
         portioningEntry: {
@@ -219,15 +270,19 @@ export async function loadKardexRows(
         },
       },
     }),
-    prisma.productionEntry.findMany({
-      where: { sucursalId, date: rango },
+    cliente.productionEntry.findMany({
+      where: { sucursalId, date: rango, AND: [deEsteAlmacen] },
       include: { subRecipe: { select: { name: true } }, createdBy: USER_SELECT },
     }),
-    prisma.dailySale.findMany({
-      where: { sucursalId, date: rango },
+    cliente.dailySale.findMany({
+      // El almacen lo decide el PLATILLO -si la michelada esta en Barra, su cerveza y su limon
+      // salen de Barra- pero se lee de la VENTA, no de la receta, porque al capturarla se copio
+      // ahi y se congelo. Preguntarle a la receta leeria el ajuste de hoy sobre las ventas de
+      // hace meses, y eso movia existencia de verdad. Ver DailySale.warehouseId.
+      where: { sucursalId, date: rango, AND: [deEsteAlmacen] },
       include: { recipe: { select: { name: true } }, createdBy: USER_SELECT },
     }),
-    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }),
+    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }, cliente),
   ]);
 
   const productById = new Map(products.map((p) => [p.id, p]));
@@ -649,12 +704,46 @@ export async function computeKardexOpening(
   sucursalId: string,
   articuloId: string,
   dateFrom: string,
+  warehouseId?: string | null,
+  /** Ver loadKardexRows: se recibe de afuera para poder probar dentro de una transaccion. */
+  cliente: Cliente = prisma,
 ): Promise<KardexOpening> {
   if (!dateFrom) return { qty: 0, basisLabel: "Sin fecha inicial" };
+
+  // Por la misma razon que en computeInventarioAlCorte: el saldo inicial cuelga del ultimo
+  // conteo, y un conteo es de un almacen. Sin repartir, contar la panaderia le cambiaria el
+  // saldo inicial a la operacion.
+  const cajones = await cajonesDeLectura(organizationId, sucursalId, warehouseId, cliente);
+  if (cajones.length === 1) {
+    return aperturaDeUnAlmacen(organizationId, sucursalId, articuloId, dateFrom, cajones[0], cliente);
+  }
+
+  const partes = await Promise.all(
+    cajones.map((c) =>
+      aperturaDeUnAlmacen(organizationId, sucursalId, articuloId, dateFrom, c, cliente),
+    ),
+  );
+  return {
+    qty: partes.reduce((suma, p) => suma + p.qty, 0),
+    basisLabel: "Conteo mas reciente de cada almacen mas sus movimientos",
+  };
+}
+
+/** El saldo inicial de un articulo en UN almacen (o en el cajon de los que no dicen de cual). */
+async function aperturaDeUnAlmacen(
+  organizationId: string,
+  sucursalId: string,
+  articuloId: string,
+  dateFrom: string,
+  almacen: AlmacenDeLectura,
+  cliente: Cliente,
+): Promise<KardexOpening> {
   const inicio = new Date(`${dateFrom}T00:00:00.000Z`);
 
-  const conteo = await prisma.inventoryCount.findFirst({
-    where: { sucursalId, date: { lt: inicio } },
+  const conteo = await cliente.inventoryCount.findFirst({
+    // Mirando un almacen, el punto de partida es el ultimo conteo DE ESE ALMACEN. Tomar el de
+    // la sucursal entera le daria a la panaderia el saldo de la operacion.
+    where: { sucursalId, date: { lt: inicio }, AND: [dondeElAlmacen(almacen)] },
     orderBy: { date: "desc" },
     // El conteo guarda productos y subrecetas en la misma tabla: el renglon es el que apunte
     // a este articulo, por el lado que sea.
@@ -680,11 +769,17 @@ export async function computeKardexOpening(
     };
   }
 
-  const movimientos = await loadKardexRows(organizationId, sucursalId, {
-    articuloId,
-    dateFrom: desdeLabel || "2000-01-01",
-    dateTo: hastaLabel,
-  });
+  const movimientos = await loadKardexRows(
+    organizationId,
+    sucursalId,
+    {
+      articuloId,
+      dateFrom: desdeLabel || "2000-01-01",
+      dateTo: hastaLabel,
+      almacen,
+    },
+    cliente,
+  );
   const qty = movimientos.reduce((sum, row) => sum + row.qtyDelta, base);
 
   return {
@@ -720,18 +815,93 @@ export async function computeInventarioAlCorte(
    * hoja de conteo: sin los gastos ni las categorias marcadas como que no se cuentan. Listar
    * el gas y las servilletas en cero no es completitud, es ruido.
    */
-  opciones: { catalogoCompleto?: boolean } = {},
+  opciones: {
+    catalogoCompleto?: boolean;
+    /** Un solo almacen. Sin esto se suman todos los de la sucursal. */
+    warehouseId?: string | null;
+  } = {},
+  /** Ver loadKardexRows: se recibe de afuera para poder probar dentro de una transaccion. */
+  cliente: Cliente = prisma,
+): Promise<InventarioAlCorte> {
+  const cajones = await cajonesDeLectura(
+    organizationId,
+    sucursalId,
+    opciones.warehouseId,
+    cliente,
+  );
+
+  // Un solo cajon es el camino de siempre, sin costo extra ni suma: es el caso de una sucursal
+  // sin almacenes y el de una con un solo almacen por omision, o sea casi todas.
+  if (cajones.length === 1) {
+    return corteDeUnAlmacen(organizationId, sucursalId, fecha, cajones[0], opciones, cliente);
+  }
+
+  const partes = await Promise.all(
+    cajones.map((c) => corteDeUnAlmacen(organizationId, sucursalId, fecha, c, opciones, cliente)),
+  );
+  return sumarCortes(partes);
+}
+
+/**
+ * Suma los pedazos de una sucursal repartida en varios almacenes.
+ *
+ * Se suman las cantidades y el valor, nunca el costo unitario: el costo es del producto en esa
+ * sucursal, el mismo en todos sus almacenes, asi que sumarlo lo multiplicaria por el numero de
+ * almacenes. Se toma el primero que no venga en cero.
+ */
+function sumarCortes(partes: InventarioAlCorte[]): InventarioAlCorte {
+  const porArticulo = new Map<string, CorteRow>();
+  for (const parte of partes) {
+    for (const r of parte.rows) {
+      const k = `${r.articuloTipo}:${r.articuloId}`;
+      const ya = porArticulo.get(k);
+      if (!ya) {
+        porArticulo.set(k, { ...r });
+        continue;
+      }
+      ya.base += r.base;
+      ya.movimientos += r.movimientos;
+      ya.saldo += r.saldo;
+      if (ya.unitCost === 0 && r.unitCost !== 0) ya.unitCost = r.unitCost;
+      ya.valor += r.valor;
+    }
+  }
+
+  const rows = [...porArticulo.values()].sort((a, b) =>
+    a.articuloNombre.localeCompare(b.articuloNombre, "es"),
+  );
+  return {
+    rows,
+    basisLabel: "Conteo mas reciente de cada almacen",
+    // Basta con que a UN almacen le falte conteo para que el total sea en parte arrastre. Decir
+    // que si hay conteo porque uno de tres lo tiene seria dar por firme un numero que no lo es.
+    sinConteo: partes.some((p) => p.sinConteo),
+    totalValor: rows.reduce((suma, r) => suma + r.valor, 0),
+  };
+}
+
+/** El inventario teorico de UN almacen (o del cajon de los que no dicen de cual). */
+async function corteDeUnAlmacen(
+  organizationId: string,
+  sucursalId: string,
+  fecha: string,
+  almacen: AlmacenDeLectura,
+  opciones: { catalogoCompleto?: boolean },
+  cliente: Cliente,
 ): Promise<InventarioAlCorte> {
   const corte = new Date(`${fecha}T00:00:00.000Z`);
   const { catalogoCompleto = false } = opciones;
 
   const [conteo, productos, subrecetas, graph] = await Promise.all([
-    prisma.inventoryCount.findFirst({
-      where: { sucursalId, date: { lte: corte } },
+    cliente.inventoryCount.findFirst({
+      // El ancla de todo el calculo. Mirando un almacen tiene que ser el conteo DE ESE
+      // ALMACEN: es lo que le da a cada uno su propio punto de partida y lo que hace que un
+      // almacen nuevo arranque de verdad en cero en vez de heredar la existencia de al lado.
+      where: { sucursalId, date: { lte: corte }, AND: [dondeElAlmacen(almacen)] },
       orderBy: { date: "desc" },
       include: { items: true },
     }),
-    prisma.product.findMany({
+    cliente.product.findMany({
       where: {
         organizationId,
         archivedAt: null,
@@ -750,12 +920,12 @@ export async function computeInventarioAlCorte(
     }),
     // Las subrecetas tienen inventario propio y se cuentan igual que un producto. Las que son
     // platillo de menu no: un PLU no se almacena, se arma al momento de servirlo.
-    prisma.recipe.findMany({
+    cliente.recipe.findMany({
       where: { organizationId, archivedAt: null, isMenuItem: false },
       orderBy: { name: "asc" },
       select: { id: true, name: true, yieldUnit: true, yieldQty: true },
     }),
-    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }),
+    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }, cliente),
   ]);
 
   // Las claves llevan prefijo porque un id de producto y uno de subreceta viven en el mismo
@@ -782,7 +952,12 @@ export async function computeInventarioAlCorte(
   const movimientos =
     desde > fecha
       ? []
-      : await loadKardexRows(organizationId, sucursalId, { dateFrom: desde, dateTo: fecha });
+      : await loadKardexRows(
+          organizationId,
+          sucursalId,
+          { dateFrom: desde, dateTo: fecha, almacen },
+          cliente,
+        );
 
   const delta = new Map<string, number>();
   for (const row of movimientos) {
@@ -793,6 +968,8 @@ export async function computeInventarioAlCorte(
   const costos = await getSucursalProductCosts(
     sucursalId,
     productos.map((p) => p.id),
+    null,
+    cliente,
   );
 
   const rows: CorteRow[] = [];

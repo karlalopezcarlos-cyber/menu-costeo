@@ -9,7 +9,14 @@ import {
   type RecipeUsage,
 } from "@/lib/costing";
 import { convertQty, UNIT_LABELS, type UnitValue } from "@/lib/units";
+import {
+  cajonDelConteo,
+  cajonesDeLectura,
+  dondeElAlmacen,
+  dondeElAlmacenDe,
+} from "@/lib/almacenes/lectura";
 import { sumVarianceAmounts } from "@/lib/audit-filters";
+import type { Cliente } from "@/lib/gente/sucursal";
 import { sinIva } from "@/lib/taxes";
 import { formatRequisicionFolio } from "@/lib/requisitions/folio";
 
@@ -106,21 +113,42 @@ export async function computeInventoryAudit(
   initialCountId: string,
   finalCountId: string | null,
   options: { includePreviousVariance?: boolean } = {},
+  /**
+   * El cliente de base de datos. Se recibe de afuera para que una prueba pueda pasar el de su
+   * propia transaccion y cuadrar un conteo que acaba de escribir.
+   */
+  cliente: Cliente = prisma,
 ): Promise<AuditResult> {
   const { includePreviousVariance = true } = options;
   const [initialCount, finalCount] = await Promise.all([
-    prisma.inventoryCount.findFirst({
+    cliente.inventoryCount.findFirst({
       where: { id: initialCountId, sucursalId },
       include: { items: true },
     }),
     finalCountId
-      ? prisma.inventoryCount.findFirst({
+      ? cliente.inventoryCount.findFirst({
           where: { id: finalCountId, sucursalId },
           include: { items: true },
         })
       : Promise.resolve(null),
   ]);
   if (!initialCount) throw new Error("Conteo inicial no encontrado.");
+
+  // Cuadrar un conteo contra los movimientos de OTRO almacen no da una variacion, da basura: la
+  // hoja de la barra contra lo que gasto la cocina. Los dos conteos tienen que ser del mismo
+  // almacen y los movimientos se recortan a ese almacen.
+  if (finalCount && finalCount.warehouseId !== initialCount.warehouseId) {
+    throw new Error(
+      "Los dos conteos son de almacenes distintos. La auditoria compara un almacen contra si mismo: escoge dos conteos del mismo.",
+    );
+  }
+
+  const sucursal = await cliente.sucursal.findUniqueOrThrow({
+    where: { id: sucursalId },
+    select: { defaultWarehouseId: true },
+  });
+  const almacen = cajonDelConteo(sucursal.defaultWarehouseId, initialCount.warehouseId);
+  const deEsteAlmacen = dondeElAlmacen(almacen);
 
   const rangeStart = initialCount.date;
   const rangeEnd = finalCount?.date ?? null;
@@ -140,7 +168,7 @@ export async function computeInventoryAudit(
     comments,
     organization,
   ] = await Promise.all([
-    prisma.product.findMany({
+    cliente.product.findMany({
       // El mismo universo que puede contarse en Conteos (ver app/(app)/inventory/[countId]),
       // porque esta pantalla compara justo contra ese conteo. Un producto de categoria de gasto
       // --nomina, renta, luz, comisiones bancarias-- no es una existencia: su compra se va
@@ -159,40 +187,49 @@ export async function computeInventoryAudit(
       orderBy: { name: "asc" },
       include: { category: { include: { costGroup: true } } },
     }),
-    prisma.recipe.findMany({
+    cliente.recipe.findMany({
       where: { organizationId, archivedAt: null, isMenuItem: false },
       orderBy: { name: "asc" },
       include: { category: { include: { costGroup: true } } },
     }),
-    prisma.purchase.findMany({
-      where: { sucursalId, purchaseDate: dateFilter },
+    cliente.purchase.findMany({
+      where: { sucursalId, purchaseDate: dateFilter, AND: [deEsteAlmacen] },
       select: { productId: true, presentationQty: true, presentationUnit: true },
     }),
-    prisma.wasteEntry.findMany({
-      where: { sucursalId, date: dateFilter },
+    cliente.wasteEntry.findMany({
+      where: { sucursalId, date: dateFilter, AND: [deEsteAlmacen] },
       select: { productId: true, subRecipeId: true, quantity: true, unit: true },
     }),
-    prisma.productionEntry.findMany({
-      where: { sucursalId, date: dateFilter },
+    cliente.productionEntry.findMany({
+      where: { sucursalId, date: dateFilter, AND: [deEsteAlmacen] },
       // La fecha entra al select para descontar con la receta que estaba vigente ESE dia.
       select: { subRecipeId: true, quantity: true, date: true },
     }),
-    prisma.dailySale.findMany({
-      where: { sucursalId, date: dateFilter },
+    cliente.dailySale.findMany({
+      // El almacen viene congelado en la venta y no se le pregunta a la receta: leerlo al vuelo
+      // reescribia el pasado. Ver DailySale.warehouseId.
+      where: { sucursalId, date: dateFilter, AND: [deEsteAlmacen] },
       select: { recipeId: true, quantitySold: true, unitPrice: true, date: true },
     }),
-    prisma.requisicionItem.findMany({
-      where: { requisicion: { fromSucursalId: sucursalId, date: dateFilter } },
+    cliente.requisicionItem.findMany({
+      where: {
+        requisicion: { fromSucursalId: sucursalId, date: dateFilter },
+        AND: [deEsteAlmacen],
+      },
       select: { productId: true, subRecipeId: true, quantity: true, unit: true },
     }),
-    prisma.requisicionItem.findMany({
-      where: { requisicion: { toSucursalId: sucursalId, date: dateFilter } },
+    cliente.requisicionItem.findMany({
+      where: {
+        requisicion: { toSucursalId: sucursalId, date: dateFilter },
+        // El que recibe cuadra contra su almacen de DESTINO.
+        AND: [dondeElAlmacen(almacen, "destWarehouseId")],
+      },
       select: { productId: true, destSubRecipeId: true, quantity: true, unit: true },
     }),
     // Lo que entro a una transformacion sale del inventario, y lo que salio entra. Sin esto,
     // limpiar camaron se veia como un faltante y el limpio como un sobrante salido de la nada.
-    prisma.portioningEntry.findMany({
-      where: { sucursalId, date: dateFilter },
+    cliente.portioningEntry.findMany({
+      where: { sucursalId, date: dateFilter, AND: [deEsteAlmacen] },
       select: {
         productId: true,
         initialQty: true,
@@ -201,11 +238,11 @@ export async function computeInventoryAudit(
         outputs: { select: { productId: true, qty: true } },
       },
     }),
-    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }),
+    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }, cliente),
     finalCountId
-      ? prisma.auditComment.findMany({ where: { sucursalId, finalCountId } })
+      ? cliente.auditComment.findMany({ where: { sucursalId, finalCountId } })
       : Promise.resolve([]),
-    prisma.organization.findUniqueOrThrow({
+    cliente.organization.findUniqueOrThrow({
       where: { id: organizationId },
       select: { salesIvaRate: true },
     }),
@@ -214,6 +251,8 @@ export async function computeInventoryAudit(
   const productCosts = await getSucursalProductCosts(
     sucursalId,
     products.map((p) => p.id),
+    null,
+    cliente,
   );
   const baseUnitByProductId = new Map(products.map((p) => [p.id, p.baseUnit as UnitValue]));
   const baseUnitBySubRecipeId = new Map(subRecipes.map((r) => [r.id, r.yieldUnit as UnitValue]));
@@ -493,8 +532,14 @@ export async function computeInventoryAudit(
   const rows = [...productRows, ...subRecipeRows];
 
   if (includePreviousVariance) {
-    const priorCount = await prisma.inventoryCount.findFirst({
-      where: { sucursalId, date: { lt: initialCount.date } },
+    const priorCount = await cliente.inventoryCount.findFirst({
+      // Del MISMO almacen: el conteo anterior de la panaderia no explica la variacion de la
+      // operacion, y compararlos daria una cifra que no significa nada.
+      where: {
+        sucursalId,
+        date: { lt: initialCount.date },
+        warehouseId: initialCount.warehouseId,
+      },
       orderBy: { date: "desc" },
       select: { id: true },
     });
@@ -505,6 +550,7 @@ export async function computeInventoryAudit(
         priorCount.id,
         initialCountId,
         { includePreviousVariance: false },
+        cliente,
       );
       const priorVarianceByKey = new Map(priorResult.rows.map((r) => [`${r.itemType}:${r.itemId}`, r.varianceQty]));
       for (const row of rows) {
@@ -537,7 +583,12 @@ export async function computeInventoryAudit(
 export type TheoreticalStock = {
   /** false si la sucursal todavia no tiene ningun conteo de inventario (no hay de donde partir). */
   hasBaseline: boolean;
+  /**
+   * El conteo del que cuelga. Con varios almacenes hay uno por almacen y aqui va el del primero,
+   * nada mas para tener a donde ir; la frase de `asOfLabel` es la que dice la verdad.
+   */
   initialCountId: string | null;
+  /** Frase ya armada ("el conteo del 12/12/2026", "el conteo mas reciente de cada almacen"). */
   asOfLabel: string | null;
   /** productId -> cantidad teorica a hoy, en la unidad base del producto. */
   productQty: Map<string, Decimal>;
@@ -558,13 +609,37 @@ export type TheoreticalStock = {
 export async function getTheoreticalStock(
   organizationId: string,
   sucursalId: string,
+  /** Ver computeInventoryAudit. */
+  cliente: Cliente = prisma,
 ): Promise<TheoreticalStock> {
-  const latestCount = await prisma.inventoryCount.findFirst({
-    where: { sucursalId },
-    orderBy: { date: "desc" },
-    select: { id: true },
-  });
-  if (!latestCount) {
+  // "Cuanto tengo ahorita" es de la SUCURSAL, pero el conteo del que cuelga es de un almacen.
+  // Sin repartir, "el conteo mas reciente de la sucursal" era el de la panaderia y el pedido
+  // sugerido salia calculado sobre la hoja de la panaderia para los 643 productos. Se calcula
+  // un pedazo por almacen, cada uno desde su propio conteo, y se suman.
+  const cajones = await cajonesDeLectura(organizationId, sucursalId, null, cliente);
+
+  const pedazos = await Promise.all(
+    cajones.map(async (cajon) => {
+      const ultimo = await cliente.inventoryCount.findFirst({
+        where: { sucursalId, AND: [dondeElAlmacen(cajon)] },
+        orderBy: { date: "desc" },
+        select: { id: true },
+      });
+      if (!ultimo) return null;
+      const resultado = await computeInventoryAudit(
+        organizationId,
+        sucursalId,
+        ultimo.id,
+        null,
+        { includePreviousVariance: false },
+        cliente,
+      );
+      return { countId: ultimo.id, resultado };
+    }),
+  );
+
+  const conConteo = pedazos.filter((p): p is NonNullable<typeof p> => p !== null);
+  if (conConteo.length === 0) {
     return {
       hasBaseline: false,
       initialCountId: null,
@@ -574,21 +649,27 @@ export async function getTheoreticalStock(
     };
   }
 
-  const result = await computeInventoryAudit(organizationId, sucursalId, latestCount.id, null, {
-    includePreviousVariance: false,
-  });
-
   const productQty = new Map<string, Decimal>();
   const subRecipeQty = new Map<string, Decimal>();
-  for (const row of result.rows) {
-    const target = row.itemType === "product" ? productQty : subRecipeQty;
-    target.set(row.itemId, new Decimal(row.theoreticalFinalQty));
+  for (const { resultado } of conConteo) {
+    for (const row of resultado.rows) {
+      const target = row.itemType === "product" ? productQty : subRecipeQty;
+      const ya = target.get(row.itemId) ?? new Decimal(0);
+      target.set(row.itemId, ya.plus(row.theoreticalFinalQty));
+    }
   }
 
   return {
     hasBaseline: true,
-    initialCountId: latestCount.id,
-    asOfLabel: result.initialDateLabel,
+    // Con varios almacenes no hay UN conteo del que cuelgue todo. Se devuelve el del primero
+    // para que quien quiera abrirlo tenga a donde ir, y la etiqueta dice que fueron varios.
+    initialCountId: conConteo[0].countId,
+    // Frase completa, no una fecha suelta: con varios almacenes no hay UNA fecha de la que
+    // cuelgue todo, y poner la mas reciente seria decir que el resto se conto ese dia.
+    asOfLabel:
+      conConteo.length === 1
+        ? `el conteo del ${conConteo[0].resultado.initialDateLabel}`
+        : "el conteo mas reciente de cada almacen",
     productQty,
     subRecipeQty,
   };
@@ -646,17 +727,19 @@ export async function computeItemKardex(
   itemId: string,
   initialCountId: string,
   finalCountId: string | null,
+  /** Ver computeInventoryAudit. */
+  cliente: Cliente = prisma,
 ): Promise<ItemKardex> {
   const [item, initialCount, finalCount] = await Promise.all([
     itemType === "product"
-      ? prisma.product.findFirst({ where: { id: itemId, organizationId }, include: { category: true } })
-      : prisma.recipe.findFirst({ where: { id: itemId, organizationId }, include: { category: true } }),
-    prisma.inventoryCount.findFirst({
+      ? cliente.product.findFirst({ where: { id: itemId, organizationId }, include: { category: true } })
+      : cliente.recipe.findFirst({ where: { id: itemId, organizationId }, include: { category: true } }),
+    cliente.inventoryCount.findFirst({
       where: { id: initialCountId, sucursalId },
       include: { items: true },
     }),
     finalCountId
-      ? prisma.inventoryCount.findFirst({
+      ? cliente.inventoryCount.findFirst({
           where: { id: finalCountId, sucursalId },
           include: { items: true },
         })
@@ -664,6 +747,18 @@ export async function computeItemKardex(
   ]);
   if (!item) throw new Error(itemType === "product" ? "Producto no encontrado." : "Subreceta no encontrada.");
   if (!initialCount) throw new Error("Conteo inicial no encontrado.");
+  if (finalCount && finalCount.warehouseId !== initialCount.warehouseId) {
+    throw new Error("Los dos conteos son de almacenes distintos.");
+  }
+
+  // El mismo recorte que computeInventoryAudit: este es su detalle renglon por renglon, y si
+  // trajera movimientos de otro almacen el detalle no sumaria lo que dice el total de arriba.
+  const sucursal = await cliente.sucursal.findUniqueOrThrow({
+    where: { id: sucursalId },
+    select: { defaultWarehouseId: true },
+  });
+  const almacen = cajonDelConteo(sucursal.defaultWarehouseId, initialCount.warehouseId);
+  const deEsteAlmacen = dondeElAlmacen(almacen);
 
   const unitLabel =
     itemType === "product"
@@ -694,54 +789,80 @@ export async function computeItemKardex(
     graph,
   ] = await Promise.all([
     itemType === "product"
-      ? prisma.purchase.findMany({
-          where: { sucursalId, productId: itemId, purchaseDate: dateFilter },
+      ? cliente.purchase.findMany({
+          where: { sucursalId, productId: itemId, purchaseDate: dateFilter, AND: [deEsteAlmacen] },
           include: { supplier: true },
         })
       : Promise.resolve([]),
     itemType === "product"
-      ? prisma.wasteEntry.findMany({ where: { sucursalId, productId: itemId, date: dateFilter } })
-      : prisma.wasteEntry.findMany({ where: { sucursalId, subRecipeId: itemId, date: dateFilter } }),
+      ? cliente.wasteEntry.findMany({
+          where: { sucursalId, productId: itemId, date: dateFilter, AND: [deEsteAlmacen] },
+        })
+      : cliente.wasteEntry.findMany({
+          where: { sucursalId, subRecipeId: itemId, date: dateFilter, AND: [deEsteAlmacen] },
+        }),
     itemType === "subrecipe"
-      ? prisma.productionEntry.findMany({ where: { sucursalId, subRecipeId: itemId, date: dateFilter } })
+      ? cliente.productionEntry.findMany({
+          where: { sucursalId, subRecipeId: itemId, date: dateFilter, AND: [deEsteAlmacen] },
+        })
       : Promise.resolve([]),
-    prisma.productionEntry.findMany({
-      where: { sucursalId, date: dateFilter },
+    cliente.productionEntry.findMany({
+      where: { sucursalId, date: dateFilter, AND: [deEsteAlmacen] },
       include: { subRecipe: { select: { name: true } } },
     }),
-    prisma.dailySale.findMany({
-      where: { sucursalId, date: dateFilter },
+    cliente.dailySale.findMany({
+      where: { sucursalId, date: dateFilter, AND: [deEsteAlmacen] },
       include: { recipe: { select: { name: true } } },
     }),
     itemType === "product"
-      ? prisma.requisicionItem.findMany({
-          where: { productId: itemId, requisicion: { fromSucursalId: sucursalId, date: dateFilter } },
+      ? cliente.requisicionItem.findMany({
+          where: {
+            productId: itemId,
+            requisicion: { fromSucursalId: sucursalId, date: dateFilter },
+            AND: [deEsteAlmacen],
+          },
           include: { requisicion: { include: { toSucursal: { select: { name: true } } } } },
         })
-      : prisma.requisicionItem.findMany({
-          where: { subRecipeId: itemId, requisicion: { fromSucursalId: sucursalId, date: dateFilter } },
+      : cliente.requisicionItem.findMany({
+          where: {
+            subRecipeId: itemId,
+            requisicion: { fromSucursalId: sucursalId, date: dateFilter },
+            AND: [deEsteAlmacen],
+          },
           include: { requisicion: { include: { toSucursal: { select: { name: true } } } } },
         }),
     itemType === "product"
-      ? prisma.requisicionItem.findMany({
-          where: { productId: itemId, requisicion: { toSucursalId: sucursalId, date: dateFilter } },
+      ? cliente.requisicionItem.findMany({
+          where: {
+            productId: itemId,
+            requisicion: { toSucursalId: sucursalId, date: dateFilter },
+            AND: [dondeElAlmacen(almacen, "destWarehouseId")],
+          },
           include: { requisicion: { include: { fromSucursal: { select: { name: true } } } } },
         })
-      : prisma.requisicionItem.findMany({
-          where: { destSubRecipeId: itemId, requisicion: { toSucursalId: sucursalId, date: dateFilter } },
+      : cliente.requisicionItem.findMany({
+          where: {
+            destSubRecipeId: itemId,
+            requisicion: { toSucursalId: sucursalId, date: dateFilter },
+            AND: [dondeElAlmacen(almacen, "destWarehouseId")],
+          },
           include: { requisicion: { include: { fromSucursal: { select: { name: true } } } } },
         }),
     // Porcionar consume el producto a granel que entro...
     itemType === "product"
-      ? prisma.portioningEntry.findMany({
-          where: { sucursalId, productId: itemId, date: dateFilter },
+      ? cliente.portioningEntry.findMany({
+          where: { sucursalId, productId: itemId, date: dateFilter, AND: [deEsteAlmacen] },
           select: { date: true, initialQty: true, folio: true },
         })
       : Promise.resolve([]),
     // ...y da de alta las porciones que salieron, que son recetas.
     itemType === "subrecipe"
-      ? prisma.portioningOutput.findMany({
-          where: { recipeId: itemId, portioningEntry: { sucursalId, date: dateFilter } },
+      ? cliente.portioningOutput.findMany({
+          where: {
+            recipeId: itemId,
+            portioningEntry: { sucursalId, date: dateFilter },
+            AND: [dondeElAlmacenDe("portioningEntry", almacen)],
+          },
           include: {
             portioningEntry: { select: { date: true, folio: true, product: { select: { name: true } } } },
           },
@@ -750,8 +871,12 @@ export async function computeItemKardex(
     // Lo que salio de transformar otro producto: porciones (CAMARON 20 G) o granel habilitado
     // (CAMARON LIMPIO). Desde que las porciones son productos, las dos cosas viven aqui.
     itemType === "product"
-      ? prisma.portioningOutput.findMany({
-          where: { productId: itemId, portioningEntry: { sucursalId, date: dateFilter } },
+      ? cliente.portioningOutput.findMany({
+          where: {
+            productId: itemId,
+            portioningEntry: { sucursalId, date: dateFilter },
+            AND: [dondeElAlmacenDe("portioningEntry", almacen)],
+          },
           include: {
             portioningEntry: { select: { date: true, folio: true, product: { select: { name: true } } } },
           },
@@ -761,18 +886,19 @@ export async function computeItemKardex(
     // salida vivia en la entrada. Se piden solo las que no tienen renglones, para no contar dos
     // veces las nuevas.
     itemType === "product"
-      ? prisma.portioningEntry.findMany({
+      ? cliente.portioningEntry.findMany({
           where: {
             sucursalId,
             type: "CLEANING",
             outputProductId: itemId,
             date: dateFilter,
             outputs: { none: {} },
+            AND: [deEsteAlmacen],
           },
           select: { date: true, outputQty: true, folio: true, product: { select: { name: true } } },
         })
       : Promise.resolve([]),
-    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }),
+    loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }, cliente),
   ]);
 
   const itemBaseUnit =

@@ -337,6 +337,20 @@ model Warehouse {
   sucursales           WarehouseSucursal[]
   sucursalesPorOmision Sucursal[]          @relation("AlmacenPorOmision")
 
+  /// De donde sale y a donde entra cada cosa. Todas estas columnas son opcionales y nacieron
+  /// nulas: nulo quiere decir "el almacen por omision de la sucursal", que es lo que deja que
+  /// seis meses de historia anterior a los almacenes se lean como del almacen que esa sucursal
+  /// tenia puesto, sin reescribir un solo renglon.
+  compras              Purchase[]
+  mermas               WasteEntry[]
+  producciones         ProductionEntry[]
+  transformaciones     PortioningEntry[]
+  conteos              InventoryCount[]
+  requisicionesDesde   RequisicionItem[]   @relation("RequisicionItemAlmacen")
+  requisicionesHacia   RequisicionItem[]   @relation("RequisicionItemAlmacenDestino")
+  recetas              Recipe[]
+  ventas               DailySale[]
+
   @@unique([organizationId, name])
   @@index([organizationId])
   @@map("warehouses")
@@ -943,6 +957,11 @@ model Purchase {
   organization      Organization @relation(fields: [organizationId], references: [id])
   sucursalId        String
   sucursal          Sucursal     @relation(fields: [sucursalId], references: [id])
+  /// A que almacen entro ESTE renglon. Va en el renglon y no en la compra porque una sola nota
+  /// del proveedor trae la harina de la panaderia y el refresco de la barra, y mandar las dos
+  /// al mismo almacen obligaria a capturar dos compras de un mismo papel.
+  warehouseId       String?
+  warehouse         Warehouse?   @relation(fields: [warehouseId], references: [id])
   /// Folio unico consecutivo por organizacion (ej. COM-0042), para identificar la compra.
   folio             Int
   productId         String
@@ -985,6 +1004,7 @@ model Purchase {
   @@index([organizationId, productId, purchaseDate])
   @@index([organizationId, purchaseDate])
   @@index([sucursalId, purchaseDate])
+  @@index([warehouseId])
   @@map("purchases")
 }
 
@@ -1167,6 +1187,22 @@ model Recipe {
   sourceRecipe     Recipe?         @relation("RecipeSource", fields: [sourceRecipeId], references: [id], onDelete: SetNull)
   copies           Recipe[]        @relation("RecipeSource")
   name             String
+  /// De que almacen se descuenta lo que lleva esta receta. Es un AJUSTE, no un historico: al
+  /// capturar una venta se copia a `DailySale.warehouseId` y ahi se congela, igual que el costo
+  /// y las tasas de impuesto en una compra. Cambiarlo manda sobre lo que se venda de ahi en
+  /// adelante y no toca lo ya vendido; la razon larga esta en DailySale.warehouseId.
+  ///
+  /// Es el almacen del PLATILLO COMPLETO, no de cada ingrediente: si la michelada esta en
+  /// Barra, su cerveza y su limon salen de Barra aunque el limon viva en la cocina. Repartir
+  /// ingrediente por ingrediente seria mas exacto y nadie lo capturaria; asi se captura una vez
+  /// por platillo y queda.
+  ///
+  /// Vive en la receta y no en la sucursal porque una receta es del negocio entero (ver
+  /// `sucursalId` arriba: es rastro, no alcance). Por eso el catalogo de almacenes tambien es
+  /// del negocio: si cada sucursal inventara los suyos, este campo no tendria a cual apuntar.
+  /// Nulo = se vende desde el almacen por omision de la sucursal.
+  warehouseId      String?
+  warehouse        Warehouse?      @relation(fields: [warehouseId], references: [id])
   categoryId       String?
   category         RecipeCategory? @relation(fields: [categoryId], references: [id])
   yieldQty         Decimal         @db.Decimal(14, 4)
@@ -1220,6 +1256,7 @@ model Recipe {
   @@unique([organizationId, name])
   @@index([organizationId])
   @@index([sucursalId])
+  @@index([warehouseId])
   @@map("recipes")
 }
 
@@ -1358,6 +1395,18 @@ model DailySale {
   sucursal        Sucursal     @relation(fields: [sucursalId], references: [id])
   recipeId        String
   recipe          Recipe       @relation(fields: [recipeId], references: [id])
+  /// De que almacen se descuenta lo que llevaba el platillo, COPIADO de la receta el dia que se
+  /// capturo la venta. Mismo patron que `ivaRate` y `unitCost` en Compras, y por la misma razon:
+  /// `Recipe.warehouseId` es un dato de hoy y no tiene historia, asi que leerlo al vuelo
+  /// reescribe el pasado. Mandar un platillo a Panaderia le cargaba de golpe TODAS sus ventas
+  /// viejas a un almacen sin conteo, que arrastra desde el primer movimiento, mientras el
+  /// almacen que las tenia solo soltaba las posteriores a su ultimo conteo. Entre las dos
+  /// ventanas se perdia existencia, y parecia que clasificar un platillo tiraba inventario.
+  ///
+  /// Congelado, cambiar el almacen de un platillo solo manda sobre lo que se venda de ahi en
+  /// adelante, que es lo unico que puede significar sin mentir. Nulo = el almacen por omision.
+  warehouseId     String?
+  warehouse       Warehouse?   @relation(fields: [warehouseId], references: [id])
   date            DateTime     @db.Date
   quantitySold    Decimal      @db.Decimal(12, 2)
   unitPrice       Decimal      @db.Decimal(12, 2)
@@ -1381,6 +1430,7 @@ model DailySale {
   @@index([organizationId, date])
   @@index([sucursalId, date])
   @@index([createdByUserId])
+  @@index([warehouseId])
   @@map("daily_sales")
 }
 
@@ -1612,6 +1662,15 @@ model InventoryCount {
   organization    Organization @relation(fields: [organizationId], references: [id])
   sucursalId      String
   sucursal        Sucursal     @relation(fields: [sucursalId], references: [id])
+  /// De que almacen es este conteo. Va en el conteo y no en cada renglon porque contar es un
+  /// acto fisico de un lugar: alguien se para en la panaderia y cuenta lo que hay ahi. Nulo =
+  /// el almacen por omision de la sucursal, que es como se leen los conteos anteriores a esto.
+  ///
+  /// Es la pieza que de verdad separa las existencias. Todo el calculo del inventario teorico
+  /// arranca del ultimo conteo (ver computeInventarioAlCorte): con un conteo por almacen, cada
+  /// almacen tiene su propio punto de partida y de ahi en adelante su saldo se calcula solo.
+  warehouseId     String?
+  warehouse       Warehouse?   @relation(fields: [warehouseId], references: [id])
   date            DateTime     @db.Date
   createdByUserId String?
   createdBy       User?        @relation("InventoryCountCreatedBy", fields: [createdByUserId], references: [id])
@@ -1624,6 +1683,7 @@ model InventoryCount {
 
   @@index([organizationId, date])
   @@index([sucursalId, date])
+  @@index([sucursalId, warehouseId, date])
   @@map("inventory_counts")
 }
 
@@ -1826,6 +1886,9 @@ model WasteEntry {
   organization    Organization @relation(fields: [organizationId], references: [id])
   sucursalId      String
   sucursal        Sucursal     @relation(fields: [sucursalId], references: [id])
+  /// De que almacen se perdio. Nulo = el almacen por omision de la sucursal.
+  warehouseId     String?
+  warehouse       Warehouse?   @relation(fields: [warehouseId], references: [id])
   productId       String?
   product         Product?     @relation(fields: [productId], references: [id])
   /// Subreceta o PLU (platillo de menu) mermado completo, mutuamente excluyente con productId.
@@ -1850,6 +1913,7 @@ model WasteEntry {
   @@index([subRecipeId])
   @@index([sucursalId, date])
   @@index([sucursalId, concept])
+  @@index([warehouseId])
   @@map("waste_entries")
 }
 
@@ -1940,6 +2004,10 @@ model ProductionEntry {
   organization    Organization @relation(fields: [organizationId], references: [id])
   sucursalId      String
   sucursal        Sucursal     @relation(fields: [sucursalId], references: [id])
+  /// En que almacen se produjo. Vale para los dos lados del movimiento: la subreceta entra ahi
+  /// y sus insumos salen de ahi. Nulo = el almacen por omision de la sucursal.
+  warehouseId     String?
+  warehouse       Warehouse?   @relation(fields: [warehouseId], references: [id])
   /// Folio unico consecutivo por organizacion (ej. PROD-0001): todas las filas capturadas en un
   /// mismo envio del formulario de "Registrar produccion" comparten el mismo folio.
   folio           Int
@@ -1958,6 +2026,7 @@ model ProductionEntry {
   @@index([organizationId, subRecipeId])
   @@index([organizationId, folio])
   @@index([sucursalId, date])
+  @@index([warehouseId])
   @@map("production_entries")
 }
 
@@ -2005,6 +2074,17 @@ model RequisicionItem {
   /// renglon es un producto (el catalogo de productos ya es compartido entre sucursales).
   destSubRecipeId String?
   destSubRecipe   Recipe?     @relation("RequisicionItemDestSubRecipe", fields: [destSubRecipeId], references: [id])
+  /// De que almacen de la sucursal de ORIGEN sale este renglon, y a cual de la sucursal de
+  /// DESTINO entra. Son dos columnas por la misma razon que subRecipeId/destSubRecipeId: los
+  /// dos lados del traspaso son renglones de inventario distintos, y lo que en una sucursal
+  /// salio de la barra en la otra bien puede entrar a la bodega.
+  ///
+  /// Van en el renglon y no en la requisicion para que un mismo envio pueda sacar unas cosas de
+  /// un almacen y otras de otro, igual que una compra.
+  warehouseId     String?
+  warehouse       Warehouse?  @relation("RequisicionItemAlmacen", fields: [warehouseId], references: [id])
+  destWarehouseId String?
+  destWarehouse   Warehouse?  @relation("RequisicionItemAlmacenDestino", fields: [destWarehouseId], references: [id])
   quantity        Decimal     @db.Decimal(14, 4)
   unit            Unit
   /// Costo unitario congelado al momento de enviar (de la sucursal de origen), mismo patron que
@@ -2024,6 +2104,8 @@ model RequisicionItem {
   @@index([productId])
   @@index([subRecipeId])
   @@index([destSubRecipeId])
+  @@index([warehouseId])
+  @@index([destWarehouseId])
   @@map("requisicion_items")
 }
 
@@ -2082,6 +2164,10 @@ model PortioningEntry {
   organization    Organization       @relation(fields: [organizationId], references: [id])
   sucursalId      String
   sucursal        Sucursal           @relation(fields: [sucursalId], references: [id])
+  /// En que almacen se transformo. Vale para los dos lados: el granel sale de ahi y las
+  /// porciones entran ahi. Nulo = el almacen por omision de la sucursal.
+  warehouseId     String?
+  warehouse       Warehouse?         @relation(fields: [warehouseId], references: [id])
   /// Folio consecutivo por organizacion (ej. POR-0001).
   folio           Int
   date            DateTime           @db.Date
@@ -2111,6 +2197,7 @@ model PortioningEntry {
   @@index([sucursalId, date])
   @@index([organizationId, productId])
   @@index([organizationId, outputProductId])
+  @@index([warehouseId])
   @@map("portioning_entries")
 }
 

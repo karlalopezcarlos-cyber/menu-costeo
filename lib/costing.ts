@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
+import type { Cliente } from "@/lib/gente/sucursal";
 import { candadosDeSucursales, caeEnPeriodoCerrado } from "@/lib/cierres";
 import { applyYieldFactor, computeUnitCost, convertQty, type UnitValue } from "@/lib/units";
 
@@ -118,11 +119,17 @@ export async function getSucursalProductCosts(
    * Variacion- de un periodo que ya se leyo y se discutio.
    */
   hasta?: Date | null,
+  /**
+   * El cliente de base de datos. Se recibe de afuera para que una prueba pueda pasar el de su
+   * propia transaccion y ver lo que acaba de escribir; con el `prisma` del modulo, una prueba
+   * que crea una compra y la vuelve a leer no la encuentra y parece que el codigo esta mal.
+   */
+  cliente: Cliente = prisma,
 ): Promise<Map<string, Decimal>> {
   const costByProduct = new Map<string, Decimal>();
   if (productIds.length === 0) return costByProduct;
 
-  const purchases = await prisma.purchase.findMany({
+  const purchases = await cliente.purchase.findMany({
     where: {
       sucursalId,
       productId: { in: productIds },
@@ -137,7 +144,7 @@ export async function getSucursalProductCosts(
 
   const sinCompra = productIds.filter((id) => !costByProduct.has(id));
   if (sinCompra.length > 0) {
-    const capturados = await prisma.sucursalProductCost.findMany({
+    const capturados = await cliente.sucursalProductCost.findMany({
       where: { sucursalId, productId: { in: sinCompra }, unitCost: { gt: 0 } },
       select: { productId: true, unitCost: true },
     });
@@ -154,7 +161,7 @@ export async function getSucursalProductCosts(
   if (hasta) {
     const sinNada = productIds.filter((id) => !costByProduct.has(id));
     if (sinNada.length > 0) {
-      const deLaOrg = await prisma.purchase.findMany({
+      const deLaOrg = await cliente.purchase.findMany({
         // Un producto pertenece a una organizacion y solo se compra en sus sucursales, asi
         // que filtrar por productId ya acota a la organizacion correcta.
         where: { productId: { in: sinNada }, purchaseDate: { lte: hasta } },
@@ -171,7 +178,7 @@ export async function getSucursalProductCosts(
 
   const missingIds = productIds.filter((id) => !costByProduct.has(id));
   if (missingIds.length > 0) {
-    const fallbackProducts = await prisma.product.findMany({
+    const fallbackProducts = await cliente.product.findMany({
       where: { id: { in: missingIds }, currentUnitCost: { gt: 0 } },
       select: { id: true, currentUnitCost: true },
     });
@@ -218,6 +225,8 @@ export async function loadOrgRecipeGraph(
      */
     costosHasta?: Date | null;
   },
+  /** Ver getSucursalProductCosts: se recibe de afuera para poder probar dentro de una transaccion. */
+  cliente: Cliente = prisma,
 ): Promise<RecipeGraph> {
   // El select es a proposito y hay que mantenerlo: esta consulta corre en casi toda la app
   // (Panel, Kardex, Auditoria, Recetas, Inventario, Mermas, Costeador, Ingenieria de menu y cada
@@ -225,7 +234,7 @@ export async function loadOrgRecipeGraph(
   // platillo en bytes, mas las instrucciones y la descripcion de tienda. Nada de eso cuesta
   // dinero ni se usa para costear: se cargaba una foto de 60 KB por receta cada vez que alguien
   // abria el Panel. Pedir solo estos campos es lo que mantiene barata la pantalla mas visitada.
-  const recipes = await prisma.recipe.findMany({
+  const recipes = await cliente.recipe.findMany({
     where: { organizationId, archivedAt: null },
     select: {
       id: true,
@@ -249,7 +258,7 @@ export async function loadOrgRecipeGraph(
 
   const fotosPorReceta = new Map<string, { vigenteHasta: Date; renglones: RenglonDeFoto[] }[]>();
   if (opciones?.conHistorial) {
-    const snapshots = await prisma.recipeSnapshot.findMany({
+    const snapshots = await cliente.recipeSnapshot.findMany({
       where: { organizationId },
       select: { recipeId: true, vigenteHasta: true, items: true },
       // Si el mismo dia se edito dos veces con la misma fecha, para lo anterior a ese dia vale
@@ -274,14 +283,19 @@ export async function loadOrgRecipeGraph(
     .flatMap((f) => f.renglones.map((r) => r.productId).filter((id): id is string => !!id));
 
   const productIds = [...new Set([...productIdsDeHoy, ...productIdsDeFotos])];
-  const productCosts = await getSucursalProductCosts(sucursalId, productIds, opciones?.costosHasta);
+  const productCosts = await getSucursalProductCosts(
+    sucursalId,
+    productIds,
+    opciones?.costosHasta,
+    cliente,
+  );
 
   const soloEnFotos = [...new Set(productIdsDeFotos)].filter(
     (id) => !productIdsDeHoy.includes(id),
   );
   const productosDeFotos = new Map<string, { name: string; baseUnit: UnitValue }>();
   if (soloEnFotos.length > 0) {
-    const extras = await prisma.product.findMany({
+    const extras = await cliente.product.findMany({
       where: { id: { in: soloEnFotos } },
       select: { id: true, name: true, baseUnit: true },
     });
