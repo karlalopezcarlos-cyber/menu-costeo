@@ -34,6 +34,7 @@ import {
   almacenDeLaVenta,
   tamizDeAlmacenesDeLaVenta,
 } from "../lib/almacenes/captura";
+import { recetasDelAlmacen, resolverAlmacenDeLectura } from "../lib/almacenes/lectura";
 
 let ok = 0;
 const fallas: string[] = [];
@@ -266,6 +267,88 @@ async function main() {
       buscadoSinAlmacen === null,
       "buscar el conteo sin almacen trajo uno que si tiene almacen",
     );
+  });
+
+  // --- 8. Que PLUs se descuentan del almacen que se esta mirando ----------------------------
+  // Es la regla que reparte el consumo que el punto de venta lleva HOY, que viene del reporte del
+  // Analytics y no trae almacen. Sin ella, filtrar Existencias por panaderia le restaria el
+  // consumo del dia de TODA la sucursal a la existencia de la panaderia.
+  await sinDejarRastro(async (tx) => {
+    await tx.warehouseSucursal.deleteMany({ where: { sucursalId: suc.id } });
+    const sello = Date.now();
+    const operacion = await tx.warehouse.create({
+      data: { organizationId: org, name: `PRUEBA OPERACION ${sello}` },
+    });
+    const panaderia = await tx.warehouse.create({
+      data: { organizationId: org, name: `PRUEBA PANADERIA ${sello}` },
+    });
+    await tx.warehouseSucursal.createMany({
+      data: [
+        { warehouseId: operacion.id, sucursalId: suc.id },
+        { warehouseId: panaderia.id, sucursalId: suc.id },
+      ],
+    });
+    await tx.sucursal.update({
+      where: { id: suc.id },
+      data: { defaultWarehouseId: operacion.id },
+    });
+
+    // Un PLU en cada lado, y uno sin clasificar.
+    const enPanaderia = await tx.recipe.create({
+      data: {
+        organization: { connect: { id: org } },
+        sucursal: { connect: { id: suc.id } },
+        name: `PRUEBA PAN ${sello}`,
+        isMenuItem: true,
+        yieldQty: "1",
+        yieldUnit: "PIECE",
+        warehouse: { connect: { id: panaderia.id } },
+      },
+    });
+    const enOperacion = await tx.recipe.create({
+      data: {
+        organization: { connect: { id: org } },
+        sucursal: { connect: { id: suc.id } },
+        name: `PRUEBA PLATILLO ${sello}`,
+        isMenuItem: true,
+        yieldQty: "1",
+        yieldUnit: "PIECE",
+        warehouse: { connect: { id: operacion.id } },
+      },
+    });
+    const sinClasificar = await tx.recipe.create({
+      data: {
+        organization: { connect: { id: org } },
+        sucursal: { connect: { id: suc.id } },
+        name: `PRUEBA SIN ALMACEN ${sello}`,
+        isMenuItem: true,
+        yieldQty: "1",
+        yieldUnit: "PIECE",
+      },
+    });
+
+    const todos = await recetasDelAlmacen(org, null, tx);
+    afirmar(todos === null, "mirando todos los almacenes se puso a filtrar recetas de todas formas");
+
+    const dePanaderia = await resolverAlmacenDeLectura(org, suc.id, panaderia.id, tx);
+    const recetasPan = await recetasDelAlmacen(org, dePanaderia, tx);
+    afirmar(!!recetasPan?.has(enPanaderia.id), "el PLU de la panaderia no cuenta en la panaderia");
+    afirmar(!recetasPan?.has(enOperacion.id), "el PLU de la operacion cuenta en la panaderia");
+    afirmar(
+      !recetasPan?.has(sinClasificar.id),
+      "un PLU sin clasificar cuenta en la panaderia, que no es el almacen por omision",
+    );
+
+    // El por omision se lleva ademas los PLU sin clasificar: son los de antes de que esto
+    // existiera y su consumo siempre salio de ahi.
+    const deOperacion = await resolverAlmacenDeLectura(org, suc.id, operacion.id, tx);
+    const recetasOp = await recetasDelAlmacen(org, deOperacion, tx);
+    afirmar(!!recetasOp?.has(enOperacion.id), "el PLU de la operacion no cuenta en la operacion");
+    afirmar(
+      !!recetasOp?.has(sinClasificar.id),
+      "el PLU sin clasificar no cayo en el almacen por omision",
+    );
+    afirmar(!recetasOp?.has(enPanaderia.id), "el PLU de la panaderia cuenta en la operacion");
   });
 
   console.log(`\n${ok} afirmaciones pasaron.`);

@@ -214,3 +214,37 @@ export async function almacenesDeLaSucursal(
     esElPorOmision: sucursal?.defaultWarehouseId === a.id,
   }));
 }
+
+/**
+ * Los PLUs que se descuentan del almacen que se esta mirando.
+ *
+ * Es la misma regla de `dondeElAlmacen` pero aplicada a la receta, y hace falta en un solo lugar:
+ * el consumo que el punto de venta lleva HOY y que todavia no es venta cargada. Esas filas vienen
+ * del reporte del Analytics y no traen almacen, asi que el unico modo de repartirlas es por el
+ * almacen que el PLU tiene hoy.
+ *
+ * Devuelve null cuando se estan mirando todos los almacenes: ahi no hay nada que filtrar y
+ * construir el conjunto seria una consulta de mas.
+ */
+export async function recetasDelAlmacen(
+  organizationId: string,
+  almacen: AlmacenDeLectura | null,
+  cliente: Cliente = prisma,
+): Promise<Set<string> | null> {
+  if (!almacen) return null;
+
+  const recetas = await cliente.recipe.findMany({
+    where: {
+      organizationId,
+      archivedAt: null,
+      isMenuItem: true,
+      ...(almacen.id === SIN_ALMACEN
+        ? { warehouseId: null }
+        : almacen.absorbeLosSinAlmacen
+          ? { OR: [{ warehouseId: almacen.id }, { warehouseId: null }] }
+          : { warehouseId: almacen.id }),
+    },
+    select: { id: true },
+  });
+  return new Set(recetas.map((r) => r.id));
+}

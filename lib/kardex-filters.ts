@@ -12,6 +12,7 @@ export function readKardexFilters(get: (key: string) => string | null | undefine
     type: value("type"),
     dateFrom: value("from"),
     dateTo: value("to"),
+    almacen: value("almacen"),
   };
 }
 
@@ -23,6 +24,7 @@ export function hasAnyKardexFilter(filters: KardexFilters): boolean {
       filters.user ||
       filters.type ||
       filters.dateFrom ||
-      filters.dateTo,
+      filters.dateTo ||
+      filters.almacen,
   );
 }

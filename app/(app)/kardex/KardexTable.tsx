@@ -10,6 +10,7 @@ import {
   type KardexRow,
   type KardexTotals,
 } from "@/lib/kardex-types";
+import type { AlmacenParaCapturar } from "@/lib/almacenes/captura";
 
 const TYPE_STYLES: Record<string, string> = {
   compra: "bg-emerald-100 text-emerald-700",
@@ -72,6 +73,7 @@ export default function KardexTable({
   rows,
   totals,
   filters,
+  almacenes,
   products,
   subrecetas,
   users,
@@ -85,6 +87,8 @@ export default function KardexTable({
   rows: KardexRow[];
   totals: KardexTotals;
   filters: KardexFilters;
+  /** Los almacenes de la sucursal. Menos de dos: el filtro no se pinta. */
+  almacenes: AlmacenParaCapturar[];
   products: { id: string; name: string }[];
   subrecetas: { id: string; name: string }[];
   users: string[];
@@ -103,6 +107,7 @@ export default function KardexTable({
   const [articuloId, setArticuloId] = useState(filters.articuloId);
   const [userFilter, setUserFilter] = useState(filters.user);
   const [typeFilter, setTypeFilter] = useState(filters.type);
+  const [almacenFilter, setAlmacenFilter] = useState(filters.almacen);
   const [dateFrom, setDateFrom] = useState(isDefaultMonth ? defaultFrom : filters.dateFrom);
   const [dateTo, setDateTo] = useState(isDefaultMonth ? defaultTo : filters.dateTo);
   // El orden es nada mas de pantalla: no viaja a la URL ni vuelve a consultar.
@@ -128,6 +133,7 @@ export default function KardexTable({
       type: next.type ?? typeFilter,
       dateFrom: next.dateFrom ?? dateFrom,
       dateTo: next.dateTo ?? dateTo,
+      almacen: next.almacen ?? almacenFilter,
     };
     const params = new URLSearchParams();
     if (merged.articuloId) params.set("articulo", merged.articuloId);
@@ -137,6 +143,7 @@ export default function KardexTable({
     if (merged.type) params.set("type", merged.type);
     if (merged.dateFrom) params.set("from", merged.dateFrom);
     if (merged.dateTo) params.set("to", merged.dateTo);
+    if (merged.almacen) params.set("almacen", merged.almacen);
     return params;
   }
 
@@ -329,6 +336,30 @@ export default function KardexTable({
             ))}
           </select>
         </div>
+        {almacenes.length >= 2 && (
+          <div className="space-y-1">
+            <label htmlFor="kardexAlmacen" className="text-xs font-medium text-neutral-500">
+              Almacen
+            </label>
+            <select
+              id="kardexAlmacen"
+              value={almacenFilter}
+              onChange={(e) => {
+                setAlmacenFilter(e.target.value);
+                navigate({ almacen: e.target.value });
+              }}
+              className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
+            >
+              <option value="">Todos los almacenes</option>
+              {almacenes.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.nombre}
+                  {a.esElPorOmision ? " (por omision)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="space-y-1">
           <label htmlFor="kardexUser" className="text-xs font-medium text-neutral-500">
             Usuario

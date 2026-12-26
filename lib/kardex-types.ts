@@ -77,6 +77,12 @@ export type KardexFilters = {
   type: string;
   dateFrom: string;
   dateTo: string;
+  /**
+   * De que almacen, o "" para todos. A diferencia de los demas, este NO se filtra en memoria:
+   * viaja a `loadKardexRows` y se aplica en la consulta, porque un movimiento de otro almacen no
+   * debe ni traerse.
+   */
+  almacen: string;
 };
 
 export type KardexTotals = {

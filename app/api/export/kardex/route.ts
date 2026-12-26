@@ -20,6 +20,7 @@ export async function GET(request: Request) {
       articuloId: filters.articuloId || undefined,
       dateFrom,
       dateTo,
+      warehouseId: filters.almacen || null,
     }),
     filters,
   );
@@ -31,7 +32,13 @@ export async function GET(request: Request) {
   if (filters.articuloId) {
     // El id puede ser de un producto o de una subreceta; se busca en los dos lados.
     const [opening, product, subreceta] = await Promise.all([
-      computeKardexOpening(user.organizationId, user.sucursalId, filters.articuloId, dateFrom),
+      computeKardexOpening(
+        user.organizationId,
+        user.sucursalId,
+        filters.articuloId,
+        dateFrom,
+        filters.almacen || null,
+      ),
       prisma.product.findFirst({
         where: { id: filters.articuloId, organizationId: user.organizationId },
         select: { name: true },

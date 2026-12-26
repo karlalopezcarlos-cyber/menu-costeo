@@ -7,6 +7,9 @@ import { claveDeArticulo, consumoDeHoy, sinConsumo } from "@/lib/analytics/vendi
 import { formatDateTime } from "@/lib/format";
 import VentasDeHoy from "../_components/VentasDeHoy";
 import ExistenciasTable, { type FilaDeExistencia } from "./ExistenciasTable";
+import FiltroDeAlmacen from "../_components/FiltroDeAlmacen";
+import { almacenesAlCapturar } from "@/lib/almacenes/captura";
+import { recetasDelAlmacen, resolverAlmacenDeLectura } from "@/lib/almacenes/lectura";
 
 /**
  * Existencias: cuanto hay de cada cosa, hoy o a una fecha de corte.
@@ -33,21 +36,38 @@ export default async function ExistenciasPage({
   const hoy = todayDateInputValue();
   const corte = leer("corte") || hoy;
   const esHoy = corte === hoy;
+  // Vacio = todos los almacenes, que es la suma y es el inventario de la sucursal. Un id que no
+  // sea de esta sucursal lo descarta el motor y tambien cae en todos (ver
+  // resolverAlmacenDeLectura): nunca muestra el inventario de otro lado.
+  const almacenPedido = leer("almacen");
 
-  const [inventario, productos] = await Promise.all([
+  const [inventario, productos, { almacenes }] = await Promise.all([
     computeInventarioAlCorte(user.organizationId, user.sucursalId, corte, {
       catalogoCompleto: true,
+      warehouseId: almacenPedido || null,
     }),
     prisma.product.findMany({
       where: { organizationId: user.organizationId, archivedAt: null },
       select: { id: true, category: { select: { id: true, name: true } } },
     }),
+    almacenesAlCapturar(user.organizationId, user.sucursalId),
   ]);
 
   // Lo que lleva vendido el punto de venta hoy y todavia no es venta cargada. Solo aplica
   // mirando hoy: a una fecha pasada el dia ya cerro y su consumo esta en el motor de siempre.
+  //
+  // Mirando UN almacen solo cuenta lo que se descuenta de ahi: restarle a la panaderia el
+  // consumo del dia de toda la sucursal mostraria un faltante inventado.
+  const almacenDeLectura = almacenPedido
+    ? await resolverAlmacenDeLectura(user.organizationId, user.sucursalId, almacenPedido)
+    : null;
   const vendidoHoy = esHoy
-    ? await consumoDeHoy(user.organizationId, user.sucursalId, hoy)
+    ? await consumoDeHoy(
+        user.organizationId,
+        user.sucursalId,
+        hoy,
+        (await recetasDelAlmacen(user.organizationId, almacenDeLectura)) ?? undefined,
+      )
     : sinConsumo();
 
   // El sello se ensenia donde hay de donde traer, aunque hoy todavia no haya nada bajado: que
@@ -115,6 +135,7 @@ export default async function ExistenciasPage({
             className="rounded-md border border-neutral-200 px-3 py-2 text-sm font-normal normal-case tracking-normal text-neutral-900"
           />
         </label>
+        <FiltroDeAlmacen almacenes={almacenes} valor={almacenPedido} />
         <button
           type="submit"
           className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-800"
@@ -123,7 +144,7 @@ export default async function ExistenciasPage({
         </button>
         {!esHoy && (
           <Link
-            href="/existencias"
+            href={almacenPedido ? `/existencias?almacen=${almacenPedido}` : "/existencias"}
             className="rounded-md border border-neutral-200 px-4 py-2 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
           >
             Volver a hoy
@@ -137,9 +158,10 @@ export default async function ExistenciasPage({
 
       {inventario.sinConteo && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <b>Sin conteo base: existencia no confiable.</b> No hay ningun conteo fisico en esta
-          sucursal, asi que el saldo se arrastro desde el primer movimiento registrado. Levanta un
-          conteo y a partir de ahi estos numeros valen.
+          <b>Sin conteo base: existencia no confiable.</b> No hay ningun conteo fisico{" "}
+          {almacenDeLectura ? `en ${almacenDeLectura.nombre}` : "en esta sucursal"}, asi que el
+          saldo se arrastro desde el primer movimiento registrado. Levanta un conteo y a partir de
+          ahi estos numeros valen.
         </p>
       )}
 

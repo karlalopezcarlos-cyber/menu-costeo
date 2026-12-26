@@ -49,6 +49,12 @@ export function explotarFilas(
   recetaPorNombre: Map<string, string>,
   graph: RecipeGraph,
   fecha: Date,
+  /**
+   * Las recetas que cuentan, cuando se esta mirando UN almacen. Sin esto, filtrar Existencias
+   * por panaderia le restaria el consumo del dia de TODA la sucursal a la existencia de la
+   * panaderia, y la pantalla mostraria un faltante que no existe.
+   */
+  soloRecetas?: Set<string>,
 ): Omit<ConsumoDeHoy, "bajadoEn"> {
   const porArticulo = new Map<string, number>();
   const sinReceta: string[] = [];
@@ -61,6 +67,9 @@ export function explotarFilas(
       sinReceta.push(fila.descripcion);
       continue;
     }
+    // Un platillo que se descuenta de otro almacen no es un platillo sin receta: se salta sin
+    // anotarse, porque avisar de el aqui seria avisar de un problema que no hay.
+    if (soloRecetas && !soloRecetas.has(recipeId)) continue;
     // Una receta rota --un ciclo, una subreceta que se borro-- no debe tumbar la pantalla de
     // existencias: ese renglon se reporta como sin receta y los demas siguen contando.
     let usage;
@@ -109,6 +118,7 @@ export async function consumoDeHoy(
   organizationId: string,
   sucursalId: string,
   hoy: string,
+  soloRecetas?: Set<string>,
 ): Promise<ConsumoDeHoy> {
   const fecha = new Date(`${hoy}T00:00:00.000Z`);
 
@@ -133,5 +143,8 @@ export async function consumoDeHoy(
     alias.filter((a) => a.recipeId).map((a) => [a.normalizedName, a.recipeId as string]),
   );
 
-  return { ...explotarFilas(filas, recetaPorNombre, graph, fecha), bajadoEn: descarga.bajadaEn };
+  return {
+    ...explotarFilas(filas, recetaPorNombre, graph, fecha, soloRecetas),
+    bajadoEn: descarga.bajadaEn,
+  };
 }
