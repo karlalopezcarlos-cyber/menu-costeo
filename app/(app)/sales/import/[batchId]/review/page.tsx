@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { createRecipeForRow, ignoreRowAlways, linkRowToExistingRecipe } from "./actions";
 import { formatMoney } from "@/lib/format";
+import { normalize } from "@/lib/normalize";
+import VincularConBuscador from "./VincularConBuscador";
 
 export default async function ImportReviewPage({
   params,
@@ -90,6 +92,32 @@ export default async function ImportReviewPage({
   }
   const pendientes = [...porNombre.values()].sort((a, b) => a.rawName.localeCompare(b.rawName));
 
+  const opcionesDeReceta = recipes.map((r) => ({ id: r.id, label: r.name }));
+
+  /**
+   * La receta que SE LLAMA igual que el nombre del punto de venta, para traerla ya escogida.
+   *
+   * Casi siempre el nombre es identico --Soft manda "MALTEADA CHOCOLATE" y la receta se llama
+   * "MALTEADA CHOCOLATE"-- y aun asi habia que buscarla a mano entre cientos. Se compara con la
+   * misma normalizacion que usa el emparejado automatico, que es conservadora a proposito: no
+   * mete "TRIBU 14" donde dice "TRIBU 14 ALITAS".
+   *
+   * Solo cuando hay UNA receta con ese nombre. Dos recetas que normalizan igual es justo el
+   * caso en el que adivinar se equivoca, y ahi es mejor que escoja una persona.
+   */
+  const recetasPorNombre = new Map<string, string[]>();
+  for (const r of recipes) {
+    const clave = normalize(r.name);
+    const lista = recetasPorNombre.get(clave);
+    if (lista) lista.push(r.id);
+    else recetasPorNombre.set(clave, [r.id]);
+  }
+  const sugerencias = new Map<string, string>();
+  for (const [normalizado, pendiente] of porNombre) {
+    const candidatas = recetasPorNombre.get(normalizado);
+    if (candidatas && candidatas.length === 1) sugerencias.set(pendiente.rowId, candidatas[0]);
+  }
+
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Platillos por reconocer</h1>
@@ -168,32 +196,18 @@ export default async function ImportReviewPage({
                   )}
                 </p>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <form action={linkAction} className="flex items-center gap-2">
-                    <select
-                      name="recipeId"
-                      required
-                      className="rounded-md border border-neutral-200 px-2 py-1 text-sm"
-                    >
-                      <option value="">Vincular a receta existente...</option>
-                      {recipes.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.name}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="submit"
-                      className="rounded-md bg-neutral-900 px-2 py-1 text-xs font-medium text-white hover:bg-neutral-800"
-                    >
-                      Vincular{pendiente.renglones > 1 ? ` las ${pendiente.renglones}` : ""}
-                    </button>
-                  </form>
+                <div className="flex flex-wrap items-start gap-2">
+                  <VincularConBuscador
+                    action={linkAction}
+                    opciones={opcionesDeReceta}
+                    sugerencia={sugerencias.get(pendiente.rowId) ?? null}
+                    cuantas={pendiente.renglones}
+                  />
 
                   <form action={createAction}>
                     <button
                       type="submit"
-                      className="rounded-md border border-neutral-200 px-2 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
+                      className="rounded-md border border-neutral-200 px-3 py-2 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
                     >
                       Crear receta nueva
                     </button>
@@ -202,7 +216,7 @@ export default async function ImportReviewPage({
                   <form action={ignoreAction}>
                     <button
                       type="submit"
-                      className="rounded-md border border-neutral-200 px-2 py-1 text-xs font-medium text-neutral-500 hover:bg-neutral-50"
+                      className="rounded-md border border-neutral-200 px-3 py-2 text-sm font-medium text-neutral-500 transition-colors hover:bg-neutral-50"
                     >
                       Ignorar siempre (no es un platillo)
                     </button>
