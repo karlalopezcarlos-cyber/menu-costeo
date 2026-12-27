@@ -5,6 +5,10 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/tenant";
 import { administraAlmacenes } from "@/lib/permissions";
 import { Prisma } from "@/generated/prisma/client";
+import {
+  puedeCambiarElPorOmision,
+  puedeVaciarseElAlmacen,
+} from "@/lib/almacenes/candados";
 
 /**
  * Crear y quitar almacenes mueve donde vive TODA la existencia del negocio, no la de una
@@ -109,6 +113,11 @@ export async function cambiarSucursal(
         update: {},
       });
     } else {
+      // Quitarselo a una sucursal saca su existencia del "Todos" de esa sucursal, igual que
+      // apagarlo. Se pregunta solo por ESTA sucursal: lo que tenga en las demas no estorba.
+      const vaciar = await puedeVaciarseElAlmacen(user.organizationId, warehouseId, [sucursalId]);
+      if (vaciar.error) throw new Error(`No se le puede quitar a ${sucursal.name}. ${vaciar.error}`);
+
       // Quitarle a una sucursal el almacen que tiene puesto por omision la dejaria apuntando
       // a un almacen que ya no es suyo. Se quita el apuntador en la misma transaccion.
       await prisma.$transaction(async (tx) => {
@@ -142,6 +151,22 @@ export async function ponerAlmacenPorOmision(
       }
     }
 
+    // Moverlo de un almacen a otro se lleva en silencio toda la historia que no dice de que
+    // almacen es. Ver lib/almacenes/candados.ts: ponerlo por primera vez y quitarlo si se
+    // permiten; lo que se niega es cambiarlo de lugar.
+    const actual = await prisma.sucursal.findFirst({
+      where: { id: sucursalId, organizationId: user.organizationId },
+      select: { defaultWarehouseId: true },
+    });
+    if (!actual) throw new Error("Esa sucursal no existe en este negocio.");
+    const mover = await puedeCambiarElPorOmision(
+      user.organizationId,
+      sucursalId,
+      actual.defaultWarehouseId,
+      warehouseId,
+    );
+    if (mover.error) throw new Error(mover.error);
+
     const hechas = await prisma.sucursal.updateMany({
       where: { id: sucursalId, organizationId: user.organizationId },
       data: { defaultWarehouseId: warehouseId },
@@ -159,10 +184,13 @@ export async function ponerAlmacenPorOmision(
  * Desactivar deja de ofrecerlo al capturar y no borra nada: los movimientos viejos siguen
  * diciendo de donde salio cada cosa.
  *
- * Falta el candado del ticket -no se puede desactivar un almacen con existencias-. Todavia no
- * se puede escribir: ningun movimiento guarda almacen, asi que la existencia por almacen es
- * cero por construccion y la comprobacion no comprobaria nada. Se agrega junto con la columna
- * de almacen en los procesos, que es cuando empieza a haber algo que proteger.
+ * Lo que si hace es sacarlo de `almacenesDeLaSucursal`, y con el se va su existencia del
+ * "Todos" de cada sucursal que lo tenga. Por eso no se puede apagar con mercancia adentro: el
+ * saldo de la sucursal bajaria y en ningun lado diria por que. Vaciarlo primero --con un
+ * traspaso, una merma o un conteo en cero-- es la unica forma de que los numeros cuadren antes
+ * y despues.
+ *
+ * Volver a prenderlo no pregunta nada: devolver existencia a la vista nunca es el problema.
  */
 export async function archivarAlmacen(
   warehouseId: string,
@@ -170,6 +198,13 @@ export async function archivarAlmacen(
 ): Promise<{ error?: string }> {
   try {
     const user = await requirePermisoDeAlmacenes();
+    const almacen = await exigirPropio(user.organizationId, warehouseId);
+
+    if (archivar) {
+      const vaciar = await puedeVaciarseElAlmacen(user.organizationId, warehouseId);
+      if (vaciar.error) throw new Error(`No se puede apagar ${almacen.name}. ${vaciar.error}`);
+    }
+
     const hechas = await prisma.warehouse.updateMany({
       where: { id: warehouseId, organizationId: user.organizationId },
       data: { archivedAt: archivar ? new Date() : null },
