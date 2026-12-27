@@ -15,6 +15,7 @@ import {
 } from "@/lib/internal-prices";
 import { UNITS, type UnitValue } from "@/lib/units";
 import { almacenAlGuardar } from "@/lib/almacenes/captura";
+import { puedeTraspasarseEntreAlmacenes } from "@/lib/almacenes/candados";
 import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 type RequisicionRowInput = {
@@ -46,10 +47,21 @@ export async function createRequisicion(
     const rowsRaw = String(formData.get("rows") ?? "[]");
 
     if (!toSucursalId) throw new Error("Selecciona la sucursal destino.");
-    if (toSucursalId === user.sucursalId) {
-      throw new Error("La sucursal destino debe ser distinta a la sucursal de origen.");
-    }
     if (!dateRaw) throw new Error("Indica la fecha de la requisicion.");
+
+    /**
+     * Un traspaso DENTRO de la misma sucursal: de la barra a la cocina.
+     *
+     * Es el mismo evento que un traspaso entre sucursales --mercancia que sale de un cajon de
+     * inventario y entra a otro-- asi que se guarda en el mismo documento en vez de inventar
+     * uno nuevo. Esa decision es lo que hace que el kardex, la auditoria, el cierre de periodo
+     * y el costeo ya lo entiendan sin tocarles nada: las dos consultas del kardex preguntan por
+     * `fromSucursalId` y por `toSucursalId` por separado, asi que una requisicion de la sucursal
+     * a si misma sale como salida de un almacen Y como entrada al otro, que es justo lo que es.
+     *
+     * Lo que NO es: una venta interna. Ver mas abajo.
+     */
+    const esInterno = toSucursalId === user.sucursalId;
 
     const toSucursal = await prisma.sucursal.findFirst({
       where: { id: toSucursalId, organizationId: user.organizationId, isActive: true },
@@ -127,6 +139,17 @@ export async function createRequisicion(
     if (almacenOrigen.error) throw new Error(almacenOrigen.error);
     if (almacenDestino.error) throw new Error(`En la sucursal destino: ${almacenDestino.error}`);
 
+    // Un traspaso a la misma sucursal sin almacenes distintos no mueve nada: seria un documento
+    // que descuenta y abona el mismo cajon. Se niega aqui y no en el formulario porque el
+    // formulario manda lo que le escriban.
+    if (esInterno) {
+      const mueve = puedeTraspasarseEntreAlmacenes(
+        almacenOrigen.warehouseId,
+        almacenDestino.warehouseId,
+      );
+      if (mueve.error) throw new Error(mueve.error);
+    }
+
     const productItems = productRows.map((row, index) => {
       const product = productById.get(row.productId!);
       if (!product) throw new Error(`Selecciona un producto valido (fila ${index + 1}).`);
@@ -138,7 +161,11 @@ export async function createRequisicion(
       const unit = parseUnit(row.unit);
       const unitCost = productCosts.get(product.id) ?? new Decimal(0);
 
-      const precio = productPrices.get(product.id) ?? null;
+      // Un traspaso interno va SIEMPRE a costo. Ponerle el precio de venta interna le
+      // inventaria a la sucursal una venta y una utilidad contra si misma: el Estado de
+      // Resultados leeria ingreso donde solo se cambio de estante. Con el precio en null el
+      // renglon tampoco aparece en Ventas internas, que filtra por precio.
+      const precio = esInterno ? null : (productPrices.get(product.id) ?? null);
 
       return {
         productId: product.id,
@@ -175,7 +202,7 @@ export async function createRequisicion(
       // se queda por los traspasos viejos, de cuando cada sucursal tenia su propia copia.
       const destSubRecipeId = subRecipe.id;
 
-      const precio = recipePrices.get(subRecipe.id) ?? null;
+      const precio = esInterno ? null : (recipePrices.get(subRecipe.id) ?? null);
 
       return {
         subRecipeId: subRecipe.id,
@@ -215,7 +242,12 @@ export async function createRequisicion(
       // Lo que entra a la sucursal destino le queda costando el precio al que se lo vendieron,
       // no lo que le costaba a quien lo mando. Va dentro de la misma transaccion: si el traspaso
       // no se guarda, el costo tampoco se movio.
-      await pegarCostoEnDestino(tx, toSucursalId, items);
+      //
+      // En un traspaso interno no hay a quien pegarle nada: el costo de la sucursal ya es el
+      // que es, y es el mismo de los dos lados. Se salta explicitamente y no se confia en que
+      // los renglones vengan sin precio, para que esto siga siendo cierto si algun dia se le
+      // pone precio a algo.
+      if (!esInterno) await pegarCostoEnDestino(tx, toSucursalId, items);
       return creada;
     });
     requisicionId = requisicion.id;

@@ -74,12 +74,17 @@ export default async function RequisitionsPage() {
     fromSucursalName: r.fromSucursal.name,
     toSucursalId: r.toSucursalId,
     toSucursalName: r.toSucursal.name,
+    // "interna" va primero porque un traspaso de la sucursal a si misma cumple las dos: salio
+    // de aqui y entro aqui. Decirle "enviada" dejaria a quien lee la lista buscando a que otra
+    // sucursal se le mando algo que nunca salio.
     direction:
-      r.fromSucursalId === user.sucursalId
-        ? "enviada"
-        : r.toSucursalId === user.sucursalId
-          ? "recibida"
-          : "ajena",
+      r.fromSucursalId === r.toSucursalId
+        ? "interna"
+        : r.fromSucursalId === user.sucursalId
+          ? "enviada"
+          : r.toSucursalId === user.sucursalId
+            ? "recibida"
+            : "ajena",
     usuario: nombreDe(r.createdBy),
     itemCount: r.items.length,
     total: r.items.reduce((sum, item) => sum + Number(item.quantity) * Number(item.unitCost), 0),

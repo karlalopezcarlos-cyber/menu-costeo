@@ -108,6 +108,33 @@ export async function puedeVaciarseElAlmacen(
 }
 
 /**
+ * Si un traspaso dentro de la misma sucursal mueve algo de verdad.
+ *
+ * Un traspaso de la barra a la barra es un documento que descuenta y abona el mismo cajon: no
+ * mueve nada y ensucia el kardex con dos renglones que se anulan. Y uno sin almacenes es un
+ * traspaso de la sucursal a si misma sin decir de donde a donde, que es todavia peor: tampoco
+ * mueve nada y ademas parece que si.
+ *
+ * Es puro, sin base de datos, para poder probarse: los almacenes ya vienen validados contra la
+ * sucursal y contra la persona desde `almacenAlGuardar`.
+ */
+export function puedeTraspasarseEntreAlmacenes(
+  origen: string | null | undefined,
+  destino: string | null | undefined,
+): { error?: string } {
+  if (!origen || !destino) {
+    return {
+      error:
+        "Un traspaso dentro de la misma sucursal necesita dos almacenes: de cual sale y a cual entra.",
+    };
+  }
+  if (origen === destino) {
+    return { error: "El almacen de origen y el de destino son el mismo: eso no mueve nada." };
+  }
+  return {};
+}
+
+/**
  * Si se puede cambiar el almacen por omision de una sucursal.
  *
  * Ponerlo la PRIMERA vez es justo la migracion que se busca: la sucursal que ya venia operando

@@ -52,12 +52,16 @@ export default function RequisicionForm({
   products,
   subRecipes,
   sucursales,
+  miSucursalId,
   almacenesPropios,
   almacenesPorSucursal,
 }: {
   products: ProductOption[];
   subRecipes: SubRecipeOption[];
+  /** Los destinos posibles. Puede venir esta misma sucursal: ver `esInterno`. */
   sucursales: SucursalOption[];
+  /** Esta sucursal, para reconocerla entre los destinos y etiquetarla distinto. */
+  miSucursalId: string;
   /** Los almacenes de la sucursal que manda: de ahi sale la mercancia. */
   almacenesPropios: AlmacenParaCapturar[];
   /** Los de cada sucursal destino. La lista cambia al cambiar el destino. */
@@ -70,6 +74,16 @@ export default function RequisicionForm({
 
   // Los almacenes del destino solo se pueden listar una vez que se sabe a que sucursal va.
   const almacenesDelDestino = almacenesPorSucursal[toSucursalId] ?? [];
+
+  /**
+   * Traspaso dentro de esta misma sucursal: de la barra a la cocina.
+   *
+   * Cambia una sola cosa en la pantalla, pero importa: el renglon va a COSTO, nunca al precio de
+   * venta interna. Cobrarse a uno mismo le inventaria a la sucursal una venta y una utilidad
+   * contra si misma. El candado de verdad esta en la accion; esto es para que los numeros que se
+   * ven al capturar sean los que se van a guardar.
+   */
+  const esInterno = toSucursalId !== "" && toSucursalId === miSucursalId;
 
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const subRecipeById = useMemo(() => new Map(subRecipes.map((r) => [r.id, r])), [subRecipes]);
@@ -97,6 +111,7 @@ export default function RequisicionForm({
 
   /** El precio de venta interna del renglon. Null = esta sucursal no le puso precio. */
   function rowUnitPrice(row: Row): number | null {
+    if (esInterno) return null;
     if (row.itemType === "product") return productById.get(row.productId)?.unitPrice ?? null;
     return subRecipeById.get(row.subRecipeId)?.unitPrice ?? null;
   }
@@ -192,7 +207,7 @@ export default function RequisicionForm({
               <option value="">Selecciona una sucursal...</option>
               {sucursales.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}
+                  {s.id === miSucursalId ? `${s.name} (entre almacenes)` : s.name}
                 </option>
               ))}
             </select>
@@ -219,6 +234,14 @@ export default function RequisicionForm({
             etiqueta="Entra al almacen"
           />
         </div>
+        {esInterno && (
+          <p className="mt-3 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
+            Traspaso <strong className="font-medium">entre almacenes de esta misma sucursal</strong>
+            : sale de un almacen y entra al otro, y va a costo. No es una venta interna, asi que
+            no suma ingreso ni utilidad y no aparece en Ventas internas. Escoge dos almacenes
+            distintos.
+          </p>
+        )}
         <div className="mt-3 space-y-1">
           <label htmlFor="note" className="block text-sm font-medium text-neutral-700">
             Nota (opcional)

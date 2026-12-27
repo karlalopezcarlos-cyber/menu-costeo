@@ -821,7 +821,10 @@ export async function computeItemKardex(
             requisicion: { fromSucursalId: sucursalId, date: dateFilter },
             AND: [deEsteAlmacen],
           },
-          include: { requisicion: { include: { toSucursal: { select: { name: true } } } } },
+          include: {
+            destWarehouse: { select: { name: true } },
+            requisicion: { include: { toSucursal: { select: { name: true } } } },
+          },
         })
       : cliente.requisicionItem.findMany({
           where: {
@@ -829,7 +832,10 @@ export async function computeItemKardex(
             requisicion: { fromSucursalId: sucursalId, date: dateFilter },
             AND: [deEsteAlmacen],
           },
-          include: { requisicion: { include: { toSucursal: { select: { name: true } } } } },
+          include: {
+            destWarehouse: { select: { name: true } },
+            requisicion: { include: { toSucursal: { select: { name: true } } } },
+          },
         }),
     itemType === "product"
       ? cliente.requisicionItem.findMany({
@@ -838,7 +844,10 @@ export async function computeItemKardex(
             requisicion: { toSucursalId: sucursalId, date: dateFilter },
             AND: [dondeElAlmacen(almacen, "destWarehouseId")],
           },
-          include: { requisicion: { include: { fromSucursal: { select: { name: true } } } } },
+          include: {
+            warehouse: { select: { name: true } },
+            requisicion: { include: { fromSucursal: { select: { name: true } } } },
+          },
         })
       : cliente.requisicionItem.findMany({
           where: {
@@ -846,7 +855,10 @@ export async function computeItemKardex(
             requisicion: { toSucursalId: sucursalId, date: dateFilter },
             AND: [dondeElAlmacen(almacen, "destWarehouseId")],
           },
-          include: { requisicion: { include: { fromSucursal: { select: { name: true } } } } },
+          include: {
+            warehouse: { select: { name: true } },
+            requisicion: { include: { fromSucursal: { select: { name: true } } } },
+          },
         }),
     // Porcionar consume el producto a granel que entro...
     itemType === "product"
@@ -1076,7 +1088,12 @@ export async function computeItemKardex(
       date: reqItem.requisicion.date,
       dateLabel: dateLabel(reqItem.requisicion.date),
       type: "requisicion_salida",
-      label: `Requisicion: ${formatRequisicionFolio(reqItem.requisicion.folio)} (a ${reqItem.requisicion.toSucursal.name})`,
+      // Un traspaso de la sucursal a si misma --barra a cocina-- diria "(a LA MAR)" estando en
+      // LA MAR. Lo que se movio es el almacen, asi que es el almacen el que se nombra.
+      label:
+        reqItem.requisicion.fromSucursalId === reqItem.requisicion.toSucursalId
+          ? `Traspaso ${formatRequisicionFolio(reqItem.requisicion.folio)} (al almacen ${reqItem.destWarehouse?.name ?? "destino"})`
+          : `Requisicion: ${formatRequisicionFolio(reqItem.requisicion.folio)} (a ${reqItem.requisicion.toSucursal.name})`,
       qtyDelta: -qtyInBase.toNumber(),
       runningBalance: 0,
       href: `/requisitions/${reqItem.requisicionId}`,
@@ -1095,7 +1112,10 @@ export async function computeItemKardex(
       date: reqItem.requisicion.date,
       dateLabel: dateLabel(reqItem.requisicion.date),
       type: "requisicion_entrada",
-      label: `Requisicion: ${formatRequisicionFolio(reqItem.requisicion.folio)} (de ${reqItem.requisicion.fromSucursal.name})`,
+      label:
+        reqItem.requisicion.fromSucursalId === reqItem.requisicion.toSucursalId
+          ? `Traspaso ${formatRequisicionFolio(reqItem.requisicion.folio)} (del almacen ${reqItem.warehouse?.name ?? "origen"})`
+          : `Requisicion: ${formatRequisicionFolio(reqItem.requisicion.folio)} (de ${reqItem.requisicion.fromSucursal.name})`,
       qtyDelta: qtyInBase.toNumber(),
       runningBalance: 0,
       href: `/requisitions/${reqItem.requisicionId}`,

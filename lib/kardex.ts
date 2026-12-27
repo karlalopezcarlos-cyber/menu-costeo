@@ -251,6 +251,7 @@ export async function loadKardexRows(
         AND: [porArticulo(), deEsteAlmacen],
       },
       include: {
+        destWarehouse: { select: { name: true } },
         requisicion: {
           include: { toSucursal: { select: { name: true } }, createdBy: USER_SELECT },
         },
@@ -266,6 +267,7 @@ export async function loadKardexRows(
         AND: [porArticulo("destSubRecipeId"), dondeElAlmacen(almacen, "destWarehouseId")],
       },
       include: {
+        warehouse: { select: { name: true } },
         requisicion: {
           include: { fromSucursal: { select: { name: true } }, createdBy: USER_SELECT },
         },
@@ -444,7 +446,12 @@ export async function loadKardexRows(
       createdAtValue: item.requisicion.createdAt.getTime(),
       type: "requisicion_salida" as const,
       reference: formatRequisicionFolio(item.requisicion.folio),
-      detail: `A ${item.requisicion.toSucursal.name}`,
+      // Un traspaso de la sucursal a si misma dice "A LA MAR" estando en LA MAR, que no explica
+      // nada. Lo que se movio es el almacen, asi que es el almacen el que se nombra.
+      detail:
+        item.requisicion.fromSucursalId === item.requisicion.toSucursalId
+          ? `Al almacen ${item.destWarehouse?.name ?? "destino"}`
+          : `A ${item.requisicion.toSucursal.name}`,
       userName: userLabel(item.requisicion.createdBy),
       href: `/requisitions/${item.requisicionId}`,
     };
@@ -474,7 +481,10 @@ export async function loadKardexRows(
       createdAtValue: item.requisicion.createdAt.getTime(),
       type: "requisicion_entrada" as const,
       reference: formatRequisicionFolio(item.requisicion.folio),
-      detail: `De ${item.requisicion.fromSucursal.name}`,
+      detail:
+        item.requisicion.fromSucursalId === item.requisicion.toSucursalId
+          ? `Del almacen ${item.warehouse?.name ?? "origen"}`
+          : `De ${item.requisicion.fromSucursal.name}`,
       userName: userLabel(item.requisicion.createdBy),
       href: `/requisitions/${item.requisicionId}`,
     };

@@ -21,7 +21,7 @@ export type RequisicionRow = {
   fromSucursalName: string;
   toSucursalId: string;
   toSucursalName: string;
-  direction: "enviada" | "recibida" | "ajena";
+  direction: "enviada" | "recibida" | "ajena" | "interna";
   usuario: string;
   itemCount: number;
   total: number;
@@ -33,12 +33,15 @@ const DIRECTION_STYLE: Record<RequisicionRow["direction"], string> = {
   enviada: "bg-amber-100 text-amber-700",
   recibida: "bg-emerald-100 text-emerald-700",
   ajena: "bg-neutral-100 text-neutral-500",
+  // Azul y no ambar ni verde: no salio ni entro a la sucursal, se movio de estante adentro.
+  interna: "bg-sky-100 text-sky-700",
 };
 
 const DIRECTION_LABEL: Record<RequisicionRow["direction"], string> = {
   enviada: "Enviada",
   recibida: "Recibida",
   ajena: "Otra sucursal",
+  interna: "Entre almacenes",
 };
 
 /** Columnas por las que se puede ordenar. El valor que devuelve `valorDe` es el que se compara. */
@@ -291,6 +294,7 @@ export default function RequisicionesTable({
             <option value="enviada">Solo enviadas</option>
             <option value="recibida">Solo recibidas</option>
             <option value="ajena">De otras sucursales</option>
+            <option value="interna">Solo entre almacenes</option>
           </select>
         </div>
 

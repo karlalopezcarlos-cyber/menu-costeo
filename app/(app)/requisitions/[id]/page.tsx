@@ -38,7 +38,12 @@ export default async function RequisicionDetailPage({
       toSucursal: { select: { name: true } },
       createdBy: { select: { name: true, firstName: true, lastName: true, email: true } },
       items: {
-        include: { product: { select: { name: true } }, subRecipe: { select: { name: true } } },
+        include: {
+          product: { select: { name: true } },
+          subRecipe: { select: { name: true } },
+          warehouse: { select: { name: true } },
+          destWarehouse: { select: { name: true } },
+        },
       },
     },
   });
@@ -74,6 +79,15 @@ export default async function RequisicionDetailPage({
   }, 0);
   const hayVentaInterna = requisicion.items.some((item) => item.unitPrice !== null);
 
+  // Un traspaso de la sucursal a si misma es un movimiento entre sus almacenes: la barra a la
+  // cocina. Decir "de LA MAR a LA MAR" seria cierto y no explicaria nada, asi que se nombran los
+  // almacenes, que es lo que de verdad se movio.
+  const esInterno = requisicion.fromSucursalId === requisicion.toSucursalId;
+  const nombresDe = (lado: "warehouse" | "destWarehouse") =>
+    [...new Set(requisicion.items.map((i) => i[lado]?.name).filter((n): n is string => !!n))].join(
+      ", ",
+    );
+
   return (
     <div className="max-w-3xl space-y-6">
       <div>
@@ -84,9 +98,19 @@ export default async function RequisicionDetailPage({
           Requisicion {formatRequisicionFolio(requisicion.folio)}
         </h1>
         <p className="text-sm text-neutral-500">
-          {requisicion.date.toLocaleDateString("es-MX", { timeZone: "UTC" })} - de{" "}
-          <strong>{requisicion.fromSucursal.name}</strong> a{" "}
-          <strong>{requisicion.toSucursal.name}</strong>
+          {requisicion.date.toLocaleDateString("es-MX", { timeZone: "UTC" })} -{" "}
+          {esInterno ? (
+            <>
+              en <strong>{requisicion.fromSucursal.name}</strong>, de{" "}
+              <strong>{nombresDe("warehouse") || "su almacen"}</strong> a{" "}
+              <strong>{nombresDe("destWarehouse") || "otro almacen"}</strong>
+            </>
+          ) : (
+            <>
+              de <strong>{requisicion.fromSucursal.name}</strong> a{" "}
+              <strong>{requisicion.toSucursal.name}</strong>
+            </>
+          )}
         </p>
         {/* La fecha de arriba es el dia de la operacion (un @db.Date, sin hora). La hora real
             sale de createdAt, que es cuando quedo registrada; son dos datos distintos y por eso
@@ -141,7 +165,7 @@ export default async function RequisicionDetailPage({
 
       <div className="space-y-2 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
         <div className="flex items-center justify-between text-sm text-neutral-500">
-          <p>Costo para {requisicion.fromSucursal.name}</p>
+          <p>{esInterno ? "Costo de lo traspasado" : `Costo para ${requisicion.fromSucursal.name}`}</p>
           <p className="tabular-nums">{formatMoney(total)}</p>
         </div>
 
@@ -174,8 +198,9 @@ export default async function RequisicionDetailPage({
           </>
         ) : (
           <p className="border-t border-neutral-100 pt-2 text-xs text-neutral-400">
-            Este traspaso fue a costo: no hay precio de venta interna capturado para estos
-            renglones, asi que no genera ingreso ni traslada IVA.
+            {esInterno
+              ? "Traspaso entre almacenes de la misma sucursal: va a costo siempre. La mercancia cambio de lugar, no de dueno, asi que no genera ingreso ni traslada IVA."
+              : "Este traspaso fue a costo: no hay precio de venta interna capturado para estos renglones, asi que no genera ingreso ni traslada IVA."}
           </p>
         )}
       </div>
@@ -184,8 +209,10 @@ export default async function RequisicionDetailPage({
         <BorrarRequisicion
           requisicionId={requisicion.id}
           folioLabel={formatRequisicionFolio(requisicion.folio)}
-          origen={requisicion.fromSucursal.name}
-          destino={requisicion.toSucursal.name}
+          origen={esInterno ? nombresDe("warehouse") || "su almacen" : requisicion.fromSucursal.name}
+          destino={
+            esInterno ? nombresDe("destWarehouse") || "otro almacen" : requisicion.toSucursal.name
+          }
           renglones={requisicion.items.length}
         />
       )}
