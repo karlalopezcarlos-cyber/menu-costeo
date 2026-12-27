@@ -14,6 +14,7 @@ import { almacenAlGuardar } from "@/lib/almacenes/captura";
 import { anotarEnBitacora, fechaDeTransformacion } from "@/lib/portioning/bitacora";
 import { recalcProductCostsForYield } from "@/lib/costing";
 import type { UnitValue } from "@/lib/units";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 export type TransformationState = { error?: string };
 
@@ -76,6 +77,8 @@ export async function createTransformation(
       user.organizationId,
       user.sucursalId,
       String(formData.get("warehouseId") ?? "") || null,
+      undefined,
+      almacenesVisibles(user),
     );
     if (almacen.error) return { error: almacen.error };
 
@@ -277,6 +280,8 @@ export async function updateTransformation(
       user.organizationId,
       user.sucursalId,
       String(formData.get("warehouseId") ?? "") || null,
+      undefined,
+      almacenesVisibles(user),
     );
     if (almacen.error) return { error: almacen.error };
 

@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/tenant";
 import { administraUsuarios, veTodasLasSucursales } from "@/lib/permissions";
+import { almacenesVisibles, recortarALoSuyo } from "@/lib/almacenes/permiso";
 import SettingsNav from "../SettingsNav";
 import OrgNameForm from "./OrgNameForm";
 import OrgLogoForm from "./OrgLogoForm";
@@ -25,7 +26,19 @@ export default async function UsersPage() {
         })
       ).map((s) => s.sucursalId);
 
-  const [organization, users, sucursales] = await Promise.all([
+  // Los almacenes que esta persona puede repartir, con el mismo criterio que la accion: los
+  // del negocio recortados a los suyos. Y si el recorte le quito algo, porque entonces dejar
+  // las casillas en blanco deja de valer (ver resolveWarehouseIds en actions.ts).
+  const misAlmacenes = esDueno
+    ? []
+    : (
+        await prisma.userWarehouse.findMany({
+          where: { userId: user.id },
+          select: { warehouseId: true },
+        })
+      ).map((a) => a.warehouseId);
+
+  const [organization, users, sucursales, almacenesDelNegocio] = await Promise.all([
     // logoMimeType y no logo: solo hace falta saber si hay uno. Los dos se escriben y se borran
     // juntos (ver updateOrgLogo/removeOrgLogo), asi que uno responde por el otro sin traer los
     // bytes de la imagen nada mas para pintar un boton.
@@ -53,7 +66,10 @@ export default async function UsersPage() {
             }),
       },
       orderBy: [{ role: "asc" }, { email: "asc" }],
-      include: { sucursales: { include: { sucursal: { select: { id: true, name: true } } } } },
+      include: {
+        sucursales: { include: { sucursal: { select: { id: true, name: true } } } },
+        almacenes: { select: { warehouseId: true } },
+      },
     }),
     prisma.sucursal.findMany({
       where: {
@@ -64,7 +80,19 @@ export default async function UsersPage() {
       orderBy: [{ isCentral: "desc" }, { name: "asc" }],
       select: { id: true, name: true },
     }),
+    prisma.warehouse.findMany({
+      where: { organizationId: user.organizationId, archivedAt: null },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true },
+    }),
   ]);
+
+  const almacenes = recortarALoSuyo(
+    almacenesDelNegocio,
+    almacenesVisibles({ role: user.role, warehouseIds: misAlmacenes }),
+  );
+  const yoEstoyRestringida = almacenes.length !== almacenesDelNegocio.length;
+  const nombreDeAlmacen = new Map(almacenesDelNegocio.map((a) => [a.id, a.name]));
 
   if (!organization) return null;
 
@@ -95,13 +123,20 @@ export default async function UsersPage() {
     permissions: u.permissions,
     sucursalIds: u.sucursales.map((s) => s.sucursal.id),
     sucursalNames: u.sucursales.map((s) => s.sucursal.name),
+    warehouseIds: u.almacenes.map((a) => a.warehouseId),
+    // Una marca puede apuntar a un almacen archivado, que ya no esta en la lista: se omite del
+    // texto en vez de ensenar un id. La marca se queda en la base; si lo vuelven a prender,
+    // vuelve a contar.
+    warehouseNames: u.almacenes
+      .map((a) => nombreDeAlmacen.get(a.warehouseId))
+      .filter((n): n is string => !!n),
   }));
 
   return (
     <div className="max-w-6xl space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Configuracion</h1>
-        <SettingsNav active="/settings/users" role={user.role} />
+        <SettingsNav active="/settings/users" role={user.role} permissions={user.permissions} />
         <p className="mt-3 text-sm text-neutral-500">
           {esDueno
             ? "Cambia el nombre de tu negocio y administra quien puede entrar a tu cuenta y que paneles puede ver cada quien."
@@ -139,6 +174,8 @@ export default async function UsersPage() {
             <UsersManager
               users={rows}
               sucursales={sucursales}
+              almacenes={almacenes}
+              yoEstoyRestringida={yoEstoyRestringida}
               puedeNombrarEncargados={esDueno}
               miId={user.id}
             />

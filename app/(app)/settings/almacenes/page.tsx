@@ -1,19 +1,20 @@
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/tenant";
-import { administraElNegocio } from "@/lib/permissions";
+import { administraAlmacenes } from "@/lib/permissions";
 import SettingsNav from "../SettingsNav";
 import AlmacenesManager, { type AlmacenRow, type SucursalRow } from "./AlmacenesManager";
 
 export default async function AlmacenesPage() {
   const user = await requireOrgSession();
 
-  if (!administraElNegocio(user.role)) {
+  if (!administraAlmacenes(user.role, user.permissions)) {
     return (
       <div className="max-w-3xl space-y-6">
         <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Configuracion</h1>
-        <SettingsNav active="/settings/almacenes" role={user.role} />
+        <SettingsNav active="/settings/almacenes" role={user.role} permissions={user.permissions} />
         <p className="rounded-xl border border-neutral-200 bg-white px-4 py-6 text-sm text-neutral-500">
-          Solo el dueno del negocio puede administrar almacenes.
+          No tienes el permiso para administrar almacenes. Pideselo al dueno del negocio: esta
+          en Configuracion &gt; Usuarios, en los permisos adicionales.
         </p>
       </div>
     );
@@ -44,7 +45,7 @@ export default async function AlmacenesPage() {
     <div className="max-w-5xl space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Configuracion</h1>
-        <SettingsNav active="/settings/almacenes" role={user.role} />
+        <SettingsNav active="/settings/almacenes" role={user.role} permissions={user.permissions} />
         <p className="mt-3 max-w-3xl text-sm text-neutral-500">
           Los almacenes separan la existencia dentro de una sucursal: la barra y la cocina
           guardan cosas distintas y se cuentan por separado. La lista es del negocio entero y

@@ -14,6 +14,7 @@ import { type IngredientRow } from "./RecipeIngredientsTable";
 import type { RecipeGraph } from "@/lib/costing";
 import Decimal from "decimal.js";
 import { formatMoney } from "@/lib/format";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 type ItemLike = { productId: string | null; subRecipeId: string | null; quantity: Decimal; unit: string };
 type ProductLike = { baseUnit: string; currentUnitCost: Decimal } | null;
@@ -138,7 +139,7 @@ export default async function RecipeDetailPage({
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),
-    almacenesDelNegocio(user.organizationId),
+    almacenesDelNegocio(user.organizationId, undefined, almacenesVisibles(user)),
   ]);
   const subRecipeOptions = allRecipes.filter((r) => r.id !== recipe.id);
 

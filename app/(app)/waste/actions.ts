@@ -9,6 +9,7 @@ import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import { getSucursalProductCosts, loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
 import { almacenAlGuardar } from "@/lib/almacenes/captura";
 import { convertQty, removeYieldFactor, UNIT_META, UNITS, type UnitValue } from "@/lib/units";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 type WasteRowInput = {
   itemType?: "product" | "subrecipe";
@@ -85,6 +86,8 @@ export async function createWasteEntries(
       user.organizationId,
       user.sucursalId,
       String(formData.get("warehouseId") ?? "") || null,
+      undefined,
+      almacenesVisibles(user),
     );
     if (almacen.error) throw new Error(almacen.error);
 

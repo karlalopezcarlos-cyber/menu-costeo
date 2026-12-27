@@ -12,6 +12,7 @@ import {
   hasPermission,
   veTodasLasSucursales,
 } from "@/lib/permissions";
+import { almacenesVisibles, recortarALoSuyo } from "@/lib/almacenes/permiso";
 import { normalizarUsuario } from "@/lib/usuario-de-acceso";
 import { revisarContrasenaNueva } from "@/lib/contrasena";
 import type { Panel, UserPermission } from "@/generated/prisma/client";
@@ -57,7 +58,71 @@ async function requireAdminDeUsuarios() {
         })
       ).map((s) => s.sucursalId);
 
-  return { ...user, puedeRepartir: new Set(puedeRepartir) };
+  return {
+    ...user,
+    puedeRepartir: new Set(puedeRepartir),
+    ...(await almacenesQuePuedeRepartir(user)),
+  };
+}
+
+/**
+ * Los almacenes que quien administra puede repartir, y si el mismo esta restringido.
+ *
+ * Lo segundo es lo importante y no es simetrico con las sucursales. Como una lista de almacenes
+ * vacia quiere decir TODOS, dejar las casillas en blanco no es "no le doy ninguno" sino "se los
+ * doy todos". Un encargado que solo ve la barra podria entonces dar de alta a alguien sin marcar
+ * nada y ese alguien veria la panaderia: su propio limite se brincaria por interposita persona.
+ * Por eso, cuando quien administra esta restringida, marcar al menos uno es obligatorio (ver
+ * resolveWarehouseIds).
+ *
+ * Se leen de la BASE y no de la sesion, por la misma razon que las sucursales: el token se
+ * firmo cuando entro y puede traer marcas que ya le cambiaron. Para operar su dia da igual;
+ * para repartir accesos, no.
+ */
+async function almacenesQuePuedeRepartir(user: { id: string; role: string; organizationId: string }) {
+  const delNegocio = await prisma.warehouse.findMany({
+    where: { organizationId: user.organizationId, archivedAt: null },
+    orderBy: { name: "asc" },
+    select: { id: true, name: true },
+  });
+
+  const mios = await prisma.userWarehouse.findMany({
+    where: { userId: user.id },
+    select: { warehouseId: true },
+  });
+  const suyos = recortarALoSuyo(
+    delNegocio,
+    almacenesVisibles({ role: user.role, warehouseIds: mios.map((m) => m.warehouseId) }),
+  );
+
+  return {
+    almacenesRepartibles: new Set(suyos.map((a) => a.id)),
+    yoEstoyRestringida: suyos.length !== delNegocio.length,
+  };
+}
+
+/**
+ * Los almacenes que se le marcan, validados contra los que quien administra puede repartir.
+ *
+ * Dejarlo vacio es legitimo y es lo normal: quiere decir que ve todos los de su sucursal, que
+ * es como funcionaban las 15 sucursales antes de que esto existiera. Lo unico que no se vale es
+ * dejarlo vacio cuando quien administra esta restringida; ver almacenesQuePuedeRepartir.
+ */
+function resolveWarehouseIds(
+  repartibles: Set<string>,
+  yoEstoyRestringida: boolean,
+  formData: FormData,
+): string[] {
+  const ids = [...new Set(formData.getAll("warehouseIds").map((v) => String(v)))];
+  if (ids.some((id) => !repartibles.has(id))) {
+    throw new Error("Solo puedes asignar almacenes que tu mismo puedes ver.");
+  }
+  if (ids.length === 0 && yoEstoyRestringida) {
+    throw new Error(
+      "Marcale al menos un almacen. Sin marcar ninguno veria todos, y tu no los ves todos.",
+    );
+  }
+  return ids;
 }
 
 type AdminDeUsuarios = Awaited<ReturnType<typeof requireAdminDeUsuarios>>;
@@ -308,6 +373,11 @@ export async function createUser(
     const permissions = parsePermissions(formData);
     exigirQuePuedaOtorgar(user, permissions);
     const sucursalIds = resolveSucursalIds(user.puedeRepartir, formData);
+    const warehouseIds = resolveWarehouseIds(
+      user.almacenesRepartibles,
+      user.yoEstoyRestringida,
+      formData,
+    );
 
     if (!email) throw new Error("El correo es obligatorio.");
 
@@ -345,6 +415,9 @@ export async function createUser(
         allowedPanels,
         permissions,
         sucursales: { create: sucursalIds.map((sucursalId) => ({ sucursalId })) },
+        // Vacio es el caso normal y quiere decir TODOS los almacenes de sus sucursales. Ver
+        // lib/almacenes/permiso.ts: la lista solo existe para restringir.
+        almacenes: { create: warehouseIds.map((warehouseId) => ({ warehouseId })) },
         // La membresia es lo que de verdad da el acceso; organizationId de arriba ya no se lee.
         // Se da de alta en el negocio de quien lo esta creando y en ninguno mas.
         organizaciones: { create: { organizationId: user.organizationId } },
@@ -374,6 +447,11 @@ export async function updateUser(
     const permissions = parsePermissions(formData);
     exigirQuePuedaOtorgar(user, permissions);
     const sucursalIds = resolveSucursalIds(user.puedeRepartir, formData);
+    const warehouseIds = resolveWarehouseIds(
+      user.almacenesRepartibles,
+      user.yoEstoyRestringida,
+      formData,
+    );
 
     if (!email) throw new Error("El correo es obligatorio.");
 
@@ -404,6 +482,13 @@ export async function updateUser(
       prisma.userSucursal.deleteMany({ where: { userId: target.id } }),
       prisma.userSucursal.createMany({
         data: sucursalIds.map((sucursalId) => ({ userId: target.id, sucursalId })),
+      }),
+      // Se borra y se vuelve a escribir, igual que las sucursales. Quien administra solo pudo
+      // marcar lo que el mismo ve, asi que guardar lo que mando nunca le da a esa persona mas
+      // de lo que quien la edito tiene.
+      prisma.userWarehouse.deleteMany({ where: { userId: target.id } }),
+      prisma.userWarehouse.createMany({
+        data: warehouseIds.map((warehouseId) => ({ userId: target.id, warehouseId })),
       }),
     ]);
   } catch (error) {

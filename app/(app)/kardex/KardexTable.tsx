@@ -74,6 +74,7 @@ export default function KardexTable({
   totals,
   filters,
   almacenes,
+  almacenesRecortados = false,
   products,
   subrecetas,
   users,
@@ -89,6 +90,11 @@ export default function KardexTable({
   filters: KardexFilters;
   /** Los almacenes de la sucursal. Menos de dos: el filtro no se pinta. */
   almacenes: AlmacenParaCapturar[];
+  /**
+   * Si la lista quedo recortada a los almacenes de esta persona. Con uno solo el filtro no se
+   * pinta, asi que en su lugar va el nombre: ver FiltroDeAlmacen, misma razon.
+   */
+  almacenesRecortados?: boolean;
   products: { id: string; name: string }[];
   subrecetas: { id: string; name: string }[];
   users: string[];
@@ -336,6 +342,14 @@ export default function KardexTable({
             ))}
           </select>
         </div>
+        {almacenes.length === 1 && almacenesRecortados && (
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-neutral-500">Almacen</p>
+            <p className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-700">
+              {almacenes[0].nombre}
+            </p>
+          </div>
+        )}
         {almacenes.length >= 2 && (
           <div className="space-y-1">
             <label htmlFor="kardexAlmacen" className="text-xs font-medium text-neutral-500">

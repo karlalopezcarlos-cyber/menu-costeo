@@ -3,17 +3,23 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/tenant";
-import { administraElNegocio } from "@/lib/permissions";
+import { administraAlmacenes } from "@/lib/permissions";
 import { Prisma } from "@/generated/prisma/client";
 
 /**
  * Crear y quitar almacenes mueve donde vive TODA la existencia del negocio, no la de una
- * sucursal. Mismo candado que Sucursales.
+ * sucursal, asi que hasta hoy era cosa del dueno y nada mas.
+ *
+ * Ahora tambien lo puede quien traiga el permiso MANAGE_WAREHOUSES, que se otorga uno por uno
+ * desde Configuracion > Usuarios: quien lleva el inventario sabe que la barra y la cocina son
+ * dos cosas, y no tiene por que recibir ademas los datos fiscales y la tienda en linea para
+ * poder darlas de alta. El permiso esta marcado `soloExplicito`, asi que un encargado tampoco
+ * lo hereda por ser encargado.
  */
-async function requireDueno() {
+async function requirePermisoDeAlmacenes() {
   const user = await requireOrgSession();
-  if (!administraElNegocio(user.role)) {
-    throw new Error("Solo el dueno del negocio puede administrar almacenes.");
+  if (!administraAlmacenes(user.role, user.permissions)) {
+    throw new Error("No tienes el permiso para administrar almacenes.");
   }
   return user;
 }
@@ -43,7 +49,7 @@ export async function crearAlmacen(
   formData: FormData,
 ): Promise<{ error?: string }> {
   try {
-    const user = await requireDueno();
+    const user = await requirePermisoDeAlmacenes();
     await prisma.warehouse.create({
       data: { organizationId: user.organizationId, name: leerNombre(formData) },
     });
@@ -62,7 +68,7 @@ export async function renombrarAlmacen(
   nombre: string,
 ): Promise<{ error?: string }> {
   try {
-    const user = await requireDueno();
+    const user = await requirePermisoDeAlmacenes();
     const name = nombre.trim();
     if (!name) throw new Error("El nombre del almacen es obligatorio.");
     const hechas = await prisma.warehouse.updateMany({
@@ -87,7 +93,7 @@ export async function cambiarSucursal(
   tenerlo: boolean,
 ): Promise<{ error?: string }> {
   try {
-    const user = await requireDueno();
+    const user = await requirePermisoDeAlmacenes();
     await exigirPropio(user.organizationId, warehouseId);
 
     const sucursal = await prisma.sucursal.findFirst({
@@ -126,7 +132,7 @@ export async function ponerAlmacenPorOmision(
   warehouseId: string | null,
 ): Promise<{ error?: string }> {
   try {
-    const user = await requireDueno();
+    const user = await requirePermisoDeAlmacenes();
 
     if (warehouseId) {
       await exigirPropio(user.organizationId, warehouseId);
@@ -163,7 +169,7 @@ export async function archivarAlmacen(
   archivar: boolean,
 ): Promise<{ error?: string }> {
   try {
-    const user = await requireDueno();
+    const user = await requirePermisoDeAlmacenes();
     const hechas = await prisma.warehouse.updateMany({
       where: { id: warehouseId, organizationId: user.organizationId },
       data: { archivedAt: archivar ? new Date() : null },

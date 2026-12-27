@@ -5,9 +5,11 @@ import { monthStartDateInputValue, todayDateInputValue } from "@/lib/date-inputs
 import { computeKardexOpening, filterKardexRows, loadKardexRows } from "@/lib/kardex";
 import { readKardexFilters } from "@/lib/kardex-filters";
 import { buildKardexWorkbook } from "@/lib/excel/export-kardex";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 export async function GET(request: Request) {
   const user = await requireSucursalContext();
+  const visibles = almacenesVisibles(user);
   const { searchParams } = new URL(request.url);
   const filters = readKardexFilters((key) => searchParams.get(key));
 
@@ -21,6 +23,7 @@ export async function GET(request: Request) {
       dateFrom,
       dateTo,
       warehouseId: filters.almacen || null,
+      visibles,
     }),
     filters,
   );
@@ -37,7 +40,7 @@ export async function GET(request: Request) {
         user.sucursalId,
         filters.articuloId,
         dateFrom,
-        filters.almacen || null,
+        { warehouseId: filters.almacen || null, visibles },
       ),
       prisma.product.findFirst({
         where: { id: filters.articuloId, organizationId: user.organizationId },

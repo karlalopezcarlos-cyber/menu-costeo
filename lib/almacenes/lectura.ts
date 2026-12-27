@@ -16,6 +16,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import type { Cliente } from "@/lib/gente/sucursal";
+import { recortarALoSuyo, type AlmacenesVisibles } from "@/lib/almacenes/permiso";
 
 /**
  * El cajon de los movimientos que no dicen de que almacen son, cuando no hay ningun almacen por
@@ -42,14 +43,30 @@ export type AlmacenDeLectura = {
  * Devuelve null tambien cuando el almacen pedido no es de esa sucursal, y eso es a proposito:
  * un id tecleado a mano en la barra de direcciones no puede acabar mostrando el inventario de
  * otro negocio. Cae a "todos", que es lo que esa persona ya podia ver.
+ *
+ * Lo mismo con un almacen que esa persona no tiene marcado: cae a "todos", y su "todos" ya
+ * viene recortado a los suyos (ver cajonesDeLectura). Teclear el id de la panaderia no es
+ * manera de asomarse a la panaderia.
  */
 export async function resolverAlmacenDeLectura(
   organizationId: string,
   sucursalId: string,
   warehouseId: string | null | undefined,
   cliente: Cliente = prisma,
+  visibles: AlmacenesVisibles = null,
 ): Promise<AlmacenDeLectura | null> {
   if (!warehouseId) return null;
+
+  // El recorte se hace contra la lista de la sucursal, no contra el conjunto crudo, porque la
+  // regla es por interseccion: quien no tiene marcado ningun almacen DE ESTA sucursal no esta
+  // restringida aqui. Ver lib/almacenes/permiso.ts.
+  if (visibles) {
+    const suyos = recortarALoSuyo(
+      await almacenesDeLaSucursal(organizationId, sucursalId, cliente),
+      visibles,
+    );
+    if (!suyos.some((a) => a.id === warehouseId)) return null;
+  }
 
   const [almacen, sucursal] = await Promise.all([
     cliente.warehouse.findFirst({
@@ -140,25 +157,71 @@ export async function cajonesDeLectura(
   sucursalId: string,
   warehouseId: string | null | undefined,
   cliente: Cliente = prisma,
+  visibles: AlmacenesVisibles = null,
 ): Promise<AlmacenDeLectura[]> {
   if (warehouseId) {
-    const uno = await resolverAlmacenDeLectura(organizationId, sucursalId, warehouseId, cliente);
+    const uno = await resolverAlmacenDeLectura(
+      organizationId,
+      sucursalId,
+      warehouseId,
+      cliente,
+      visibles,
+    );
     // Un almacen pedido que no es de esta sucursal cae a "todos", igual que en el resolver: es
     // lo que esa persona ya podia ver, no una fuga.
     if (uno) return [uno];
   }
 
-  const almacenes = await almacenesDeLaSucursal(organizationId, sucursalId, cliente);
+  const todos = await almacenesDeLaSucursal(organizationId, sucursalId, cliente);
+  const almacenes = recortarALoSuyo(todos, visibles);
   const cajones: AlmacenDeLectura[] = almacenes.map((a) => ({
     id: a.id,
     nombre: a.nombre,
     absorbeLosSinAlmacen: a.esElPorOmision,
   }));
 
-  if (!cajones.some((c) => c.absorbeLosSinAlmacen)) {
+  // El cajon de los movimientos sin almacen es la historia de antes de que esto existiera, o
+  // sea de la sucursal entera. A quien esta restringida a un almacen concreto no le toca: ese
+  // cajon se agrega solo cuando esta viendo la sucursal completa. Si su almacen es el de por
+  // omision, igual se lo lleva, porque lo absorbe.
+  const estaRecortada = almacenes.length !== todos.length;
+  if (!estaRecortada && !cajones.some((c) => c.absorbeLosSinAlmacen)) {
     cajones.push({ id: SIN_ALMACEN, nombre: "Sin almacen", absorbeLosSinAlmacen: false });
   }
   return cajones;
+}
+
+/**
+ * El filtro de base de datos para los documentos que esta persona puede ver, sin pedir ninguno
+ * en concreto.
+ *
+ * Es para las LISTAS: los conteos de Inventario, los que ofrece Auditoria. Devuelve `{}` cuando
+ * no esta restringida, que es el camino de siempre y no cuesta ninguna consulta. Restringida,
+ * arma el `OR` de sus cajones, con la misma regla de siempre --el almacen por omision se lleva
+ * ademas los movimientos que no dicen de cual-- para que un conteo viejo no se le esconda a
+ * quien si le toca.
+ *
+ * Igual que `dondeElAlmacen`, va dentro de un `AND: [...]` y nunca esparcido con `...`.
+ */
+export async function dondeLosAlmacenesVisibles(
+  organizationId: string,
+  sucursalId: string,
+  visibles: AlmacenesVisibles,
+  cliente: Cliente = prisma,
+  campo: "warehouseId" | "destWarehouseId" = "warehouseId",
+): Promise<Record<string, unknown>> {
+  if (!visibles) return {};
+
+  const cajones = await cajonesDeLectura(organizationId, sucursalId, null, cliente, visibles);
+  return {
+    OR: cajones.flatMap((c) =>
+      c.id === SIN_ALMACEN
+        ? [{ [campo]: null }]
+        : c.absorbeLosSinAlmacen
+          ? [{ [campo]: c.id }, { [campo]: null }]
+          : [{ [campo]: c.id }],
+    ),
+  };
 }
 
 /**
@@ -186,7 +249,12 @@ export function cajonDelConteo(
   };
 }
 
-/** Los almacenes que esta sucursal tiene prendidos, para llenar un selector o un filtro. */
+/**
+ * Los almacenes que esta sucursal tiene prendidos, para llenar un selector o un filtro.
+ *
+ * Sin recortar por persona: quien recorta es quien la llama, porque esta misma lista hace
+ * falta COMPLETA para decidir el recorte (la regla es por interseccion, ver permiso.ts).
+ */
 export async function almacenesDeLaSucursal(
   organizationId: string,
   sucursalId: string,

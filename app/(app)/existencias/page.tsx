@@ -10,6 +10,7 @@ import ExistenciasTable, { type FilaDeExistencia } from "./ExistenciasTable";
 import FiltroDeAlmacen from "../_components/FiltroDeAlmacen";
 import { almacenesAlCapturar } from "@/lib/almacenes/captura";
 import { recetasDelAlmacen, resolverAlmacenDeLectura } from "@/lib/almacenes/lectura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 /**
  * Existencias: cuanto hay de cada cosa, hoy o a una fecha de corte.
@@ -27,6 +28,7 @@ export default async function ExistenciasPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const user = await requireSucursalContext();
+  const visibles = almacenesVisibles(user);
   const raw = await searchParams;
   const leer = (key: string) => {
     const value = raw[key];
@@ -41,17 +43,22 @@ export default async function ExistenciasPage({
   // resolverAlmacenDeLectura): nunca muestra el inventario de otro lado.
   const almacenPedido = leer("almacen");
 
-  const [inventario, productos, { almacenes }] = await Promise.all([
+  const [inventario, productos, recorte] = await Promise.all([
     computeInventarioAlCorte(user.organizationId, user.sucursalId, corte, {
       catalogoCompleto: true,
       warehouseId: almacenPedido || null,
+      visibles,
     }),
     prisma.product.findMany({
       where: { organizationId: user.organizationId, archivedAt: null },
       select: { id: true, category: { select: { id: true, name: true } } },
     }),
-    almacenesAlCapturar(user.organizationId, user.sucursalId),
+    almacenesAlCapturar(user.organizationId, user.sucursalId, undefined, visibles),
   ]);
+
+  // Ver FiltroDeAlmacen: con un solo almacen el filtro no se pinta, y si ese uno es porque
+  // asi se lo marcaron, hay que decirle de que almacen son los numeros que esta viendo.
+  const { almacenes, recortada } = recorte;
 
   // Lo que lleva vendido el punto de venta hoy y todavia no es venta cargada. Solo aplica
   // mirando hoy: a una fecha pasada el dia ya cerro y su consumo esta en el motor de siempre.
@@ -59,7 +66,13 @@ export default async function ExistenciasPage({
   // Mirando UN almacen solo cuenta lo que se descuenta de ahi: restarle a la panaderia el
   // consumo del dia de toda la sucursal mostraria un faltante inventado.
   const almacenDeLectura = almacenPedido
-    ? await resolverAlmacenDeLectura(user.organizationId, user.sucursalId, almacenPedido)
+    ? await resolverAlmacenDeLectura(
+        user.organizationId,
+        user.sucursalId,
+        almacenPedido,
+        undefined,
+        visibles,
+      )
     : null;
   const vendidoHoy = esHoy
     ? await consumoDeHoy(
@@ -135,7 +148,7 @@ export default async function ExistenciasPage({
             className="rounded-md border border-neutral-200 px-3 py-2 text-sm font-normal normal-case tracking-normal text-neutral-900"
           />
         </label>
-        <FiltroDeAlmacen almacenes={almacenes} valor={almacenPedido} />
+        <FiltroDeAlmacen almacenes={almacenes} valor={almacenPedido} recortada={recortada} />
         <button
           type="submit"
           className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-800"

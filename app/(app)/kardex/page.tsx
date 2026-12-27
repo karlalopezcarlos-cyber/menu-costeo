@@ -14,6 +14,7 @@ import InventarioAlCorteTable from "./InventarioAlCorteTable";
 import VistaTabs from "./VistaTabs";
 import FiltroDeAlmacen from "../_components/FiltroDeAlmacen";
 import { almacenesAlCapturar } from "@/lib/almacenes/captura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 // Tope de renglones en pantalla. El Excel no lo trae: ahi si se baja todo lo filtrado.
 const ROW_LIMIT = 2000;
@@ -24,6 +25,7 @@ export default async function KardexPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const user = await requireSucursalContext();
+  const visibles = almacenesVisibles(user);
   const raw = await searchParams;
   const readParam = (key: string) => {
     const value = raw[key];
@@ -44,11 +46,12 @@ export default async function KardexPage({
   // haber hoy". Nada del periodo aplica, asi que se corta aqui y se consulta aparte.
   if (vista === "corte") {
     const corteFecha = readParam("corte") || today;
-    const [corte, { almacenes }] = await Promise.all([
+    const [corte, { almacenes, recortada }] = await Promise.all([
       computeInventarioAlCorte(user.organizationId, user.sucursalId, corteFecha, {
         warehouseId: filters.almacen || null,
+        visibles,
       }),
-      almacenesAlCapturar(user.organizationId, user.sucursalId),
+      almacenesAlCapturar(user.organizationId, user.sucursalId, undefined, visibles),
     ]);
     return (
       <div className="space-y-6">
@@ -66,7 +69,7 @@ export default async function KardexPage({
               className="rounded-md border border-neutral-200 px-3 py-2 text-sm font-normal normal-case tracking-normal text-neutral-900"
             />
           </label>
-          <FiltroDeAlmacen almacenes={almacenes} valor={filters.almacen} />
+          <FiltroDeAlmacen almacenes={almacenes} valor={filters.almacen} recortada={recortada} />
           <button
             type="submit"
             className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-800"
@@ -90,12 +93,13 @@ export default async function KardexPage({
     );
   }
 
-  const [allRows, products, subrecetas, usuarios, { almacenes }] = await Promise.all([
+  const [allRows, products, subrecetas, usuarios, { almacenes, recortada }] = await Promise.all([
     loadKardexRows(user.organizationId, user.sucursalId, {
       articuloId: filters.articuloId || undefined,
       dateFrom,
       dateTo,
       warehouseId: filters.almacen || null,
+      visibles,
     }),
     prisma.product.findMany({
       where: { organizationId: user.organizationId, archivedAt: null },
@@ -114,7 +118,7 @@ export default async function KardexPage({
       orderBy: { name: "asc" },
       select: { name: true, firstName: true, lastName: true, email: true },
     }),
-    almacenesAlCapturar(user.organizationId, user.sucursalId),
+    almacenesAlCapturar(user.organizationId, user.sucursalId, undefined, visibles),
   ]);
 
   const filtered = filterKardexRows(allRows, filters);
@@ -128,7 +132,7 @@ export default async function KardexPage({
         user.sucursalId,
         filters.articuloId,
         dateFrom,
-        filters.almacen || null,
+        { warehouseId: filters.almacen || null, visibles },
       )
     : null;
   const productName = filters.articuloId
@@ -155,6 +159,7 @@ export default async function KardexPage({
         totals={totals}
         filters={filters}
         almacenes={almacenes}
+        almacenesRecortados={recortada}
         products={products}
         subrecetas={subrecetas}
         users={userNames}

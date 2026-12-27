@@ -18,6 +18,8 @@ export type EditableUser = {
   allowedPanels: Panel[];
   permissions: UserPermission[];
   sucursalIds: string[];
+  /** Vacio quiere decir TODOS los almacenes de sus sucursales, no ninguno. */
+  warehouseIds: string[];
 };
 
 const initialState: { error?: string } = {};
@@ -29,11 +31,19 @@ const TOGGLEABLE_PANELS = PANEL_DEFS;
 export default function UserForm({
   editing,
   sucursales,
+  almacenes,
+  yoEstoyRestringida,
   puedeNombrarEncargados,
   onCancelEdit,
 }: {
   editing: EditableUser | null;
   sucursales: { id: string; name: string }[];
+  /// Los almacenes que quien administra puede repartir. Con menos de dos no hay nada que
+  /// separar y el bloque entero desaparece, igual que el selector de la captura.
+  almacenes: { id: string; name: string }[];
+  /// Si quien administra solo ve algunos almacenes. Entonces dejarlo en blanco deja de valer:
+  /// en blanco quiere decir "todos", y nadie reparte mas de lo que tiene.
+  yoEstoyRestringida: boolean;
   /// Solo la duena nombra encargados. Para un encargado el selector ni aparece y el formulario
   /// manda STAFF fijo; el candado de verdad esta en la accion, esto solo evita ofrecerlo.
   puedeNombrarEncargados: boolean;
@@ -47,6 +57,9 @@ export default function UserForm({
   );
   const [selectedSucursales, setSelectedSucursales] = useState<Set<string>>(
     new Set(editing?.sucursalIds ?? []),
+  );
+  const [selectedAlmacenes, setSelectedAlmacenes] = useState<Set<string>>(
+    new Set(editing?.warehouseIds ?? []),
   );
   const [rol, setRol] = useState<RolAsignable>(editing?.role ?? "STAFF");
   // Un encargado tiene todos los paneles por definicion: marcarselos uno por uno no significaria
@@ -75,6 +88,15 @@ export default function UserForm({
       const next = new Set(prev);
       if (next.has(panel)) next.delete(panel);
       else next.add(panel);
+      return next;
+    });
+  }
+
+  function toggleAlmacen(warehouseId: string) {
+    setSelectedAlmacenes((prev) => {
+      const next = new Set(prev);
+      if (next.has(warehouseId)) next.delete(warehouseId);
+      else next.add(warehouseId);
       return next;
     });
   }
@@ -279,6 +301,42 @@ export default function UserForm({
           Puede marcar mas de una; el usuario podra cambiar entre ellas con un selector.
         </p>
       </div>
+
+      {almacenes.length >= 2 && (
+        <div className="space-y-2">
+          <p className="text-xs font-medium text-neutral-700">Almacenes que puede ver</p>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+            {almacenes.map((a) => (
+              <label key={a.id} className="flex items-center gap-1.5 text-sm text-neutral-700">
+                <input
+                  type="checkbox"
+                  name="warehouseIds"
+                  value={a.id}
+                  checked={selectedAlmacenes.has(a.id)}
+                  onChange={() => toggleAlmacen(a.id)}
+                  className="h-4 w-4 rounded border-neutral-300"
+                />
+                {a.name}
+              </label>
+            ))}
+          </div>
+          <p className="text-xs text-neutral-400">
+            {yoEstoyRestringida ? (
+              <>
+                Marcale al menos uno. Tu solo ves algunos almacenes, y dejarlo en blanco le daria
+                todos.
+              </>
+            ) : (
+              <>
+                <strong className="font-medium">Sin marcar ninguno ve todos</strong> los de sus
+                sucursales, que es como funcionaba antes de que existieran los almacenes. Marcar
+                es para limitar: a quien solo marques <i>Barra</i> captura y cuadra nada mas la
+                barra, y la panaderia ni la ve.
+              </>
+            )}
+          </p>
+        </div>
+      )}
 
       {esEncargado ? (
         <p className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-500">

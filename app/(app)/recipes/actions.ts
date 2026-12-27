@@ -10,6 +10,8 @@ import { UNITS, UNIT_LABELS, UNIT_META, type UnitValue } from "@/lib/units";
 import { loadOrgRecipeGraph } from "@/lib/costing";
 import { logRecipeActivity, describeQuantity } from "@/lib/recipe-activity";
 import { formatMoney } from "@/lib/format";
+import { almacenesDelNegocio } from "@/lib/almacenes/captura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 function parseUnit(value: FormDataEntryValue | null): UnitValue {
   if (typeof value === "string" && (UNITS as readonly string[]).includes(value)) {
@@ -160,15 +162,19 @@ export async function updateRecipeDetails(
     });
     if (duplicate) throw new Error(`Ya existe otra receta llamada "${duplicate.name}".`);
 
-    // El almacen del PLU es del negocio, no de una sucursal: la receta tampoco lo es.
+    // El almacen del PLU es del negocio, no de una sucursal: la receta tampoco lo es. Se
+    // valida contra los que esta persona tiene marcados, no contra todos los del negocio:
+    // mandar un PLU a la panaderia decide de donde se descuenta cada vez que se vende.
     let warehouseName: string | null = null;
     if (warehouseId) {
-      const warehouse = await prisma.warehouse.findFirst({
-        where: { id: warehouseId, organizationId: user.organizationId, archivedAt: null },
-        select: { name: true },
-      });
-      if (!warehouse) throw new Error("Ese almacen no existe o esta inactivo.");
-      warehouseName = warehouse.name;
+      const permitidos = await almacenesDelNegocio(
+        user.organizationId,
+        undefined,
+        almacenesVisibles(user),
+      );
+      const warehouse = permitidos.find((a) => a.id === warehouseId);
+      if (!warehouse) throw new Error("Ese almacen no existe, esta inactivo o no lo tienes asignado.");
+      warehouseName = warehouse.nombre;
     }
 
     const changes: string[] = [];

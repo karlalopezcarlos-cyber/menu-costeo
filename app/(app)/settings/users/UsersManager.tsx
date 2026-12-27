@@ -20,6 +20,9 @@ export type UserRow = {
   permissions: UserPermission[];
   sucursalIds: string[];
   sucursalNames: string[];
+  /** Vacio quiere decir TODOS los almacenes de sus sucursales, no ninguno. */
+  warehouseIds: string[];
+  warehouseNames: string[];
 };
 
 const PANEL_LABELS = new Map(PANEL_DEFS.map((p) => [p.key, p.label]));
@@ -43,22 +46,29 @@ const ROL_LABEL: Record<UserRow["role"], string> = {
   STAFF: "Personal",
 };
 
-/** Columnas de la tabla, para el renglon que se abre abajo de una persona. */
-const COLUMNAS = 8;
-
 export default function UsersManager({
   users,
   sucursales,
+  almacenes,
+  yoEstoyRestringida,
   puedeNombrarEncargados,
   miId,
 }: {
   users: UserRow[];
   sucursales: { id: string; name: string }[];
+  /// Los almacenes repartibles. Con menos de dos, la columna y las casillas no aparecen: en un
+  /// negocio que no separa almacenes serian una pregunta sin respuesta posible.
+  almacenes: { id: string; name: string }[];
+  /// Si quien esta mirando solo ve algunos almacenes (ver UserForm).
+  yoEstoyRestringida: boolean;
   /// Cierto solo para la duena. Un encargado administra personal pero no nombra a otro encargado.
   puedeNombrarEncargados: boolean;
   /// Quien esta viendo la tabla, para no ofrecerle botones sobre su propio renglon.
   miId: string;
 }) {
+  const hayAlmacenes = almacenes.length >= 2;
+  /** Columnas de la tabla, para el renglon que se abre abajo de una persona. */
+  const COLUMNAS = hayAlmacenes ? 9 : 8;
   const [editing, setEditing] = useState<EditableUser | null>(null);
   const [cambiandoClave, setCambiandoClave] = useState<string | null>(null);
   const formulario = useRef<HTMLDivElement>(null);
@@ -94,6 +104,7 @@ export default function UsersManager({
       allowedPanels: u.allowedPanels,
       permissions: u.permissions,
       sucursalIds: u.sucursalIds,
+      warehouseIds: u.warehouseIds,
     });
     formulario.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -105,6 +116,8 @@ export default function UsersManager({
           key={editing?.id ?? "new"}
           editing={editing}
           sucursales={sucursales}
+          almacenes={almacenes}
+          yoEstoyRestringida={yoEstoyRestringida}
           puedeNombrarEncargados={puedeNombrarEncargados}
           onCancelEdit={() => setEditing(null)}
         />
@@ -121,6 +134,11 @@ export default function UsersManager({
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Usuario</th>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Rol</th>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Sucursal</th>
+              {hayAlmacenes && (
+                <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">
+                  Almacenes
+                </th>
+              )}
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Paneles</th>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]">Estado</th>
               <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em]"></th>
@@ -141,6 +159,13 @@ export default function UsersManager({
                         ? u.sucursalNames.join(", ")
                         : "-"}
                   </td>
+                  {hayAlmacenes && (
+                    <td className="px-4 py-3 text-neutral-500">
+                      {u.role === "OWNER" || u.warehouseNames.length === 0
+                        ? "Todos"
+                        : u.warehouseNames.join(", ")}
+                    </td>
+                  )}
                   <td className="whitespace-nowrap px-4 py-3 text-neutral-500">
                     {u.role !== "STAFF" ? (
                       "Todos"

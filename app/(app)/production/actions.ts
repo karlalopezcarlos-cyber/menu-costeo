@@ -8,6 +8,7 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import { loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
 import { almacenAlGuardar } from "@/lib/almacenes/captura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 type ProductionRowInput = {
   subRecipeId: string;
@@ -53,6 +54,8 @@ export async function createProductionEntries(
       user.organizationId,
       user.sucursalId,
       String(formData.get("warehouseId") ?? "") || null,
+      undefined,
+      almacenesVisibles(user),
     );
     if (almacen.error) throw new Error(almacen.error);
     const costMemo = new Map<string, Decimal>();

@@ -14,6 +14,7 @@ import { anotarEnBitacora } from "@/lib/purchases/bitacora";
 import { problemaDeCuadre } from "@/lib/compras/cuadre";
 import { formatMoney } from "@/lib/format";
 import { almacenesAlGuardarRenglones } from "@/lib/almacenes/captura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 import {
   guardarAsociaciones,
   leerAsociaciones,
@@ -128,6 +129,8 @@ export async function createPurchase(
       user.organizationId,
       user.sucursalId,
       rows.map((r) => r.warehouseId ?? null),
+      undefined,
+      almacenesVisibles(user),
     );
     if (almacenes.error) throw new Error(almacenes.error);
     const warehouseIds = almacenes.warehouseIds ?? rows.map(() => null);

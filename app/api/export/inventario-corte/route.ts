@@ -4,9 +4,11 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { todayDateInputValue } from "@/lib/date-inputs";
 import { computeInventarioAlCorte } from "@/lib/kardex";
 import { buildInventarioCorteWorkbook } from "@/lib/excel/export-inventario-corte";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 export async function GET(request: Request) {
   const user = await requireSucursalContext();
+  const visibles = almacenesVisibles(user);
   const { searchParams } = new URL(request.url);
   const fecha = searchParams.get("corte") || todayDateInputValue();
   // El Excel tiene que bajar lo mismo que la pantalla muestra; si el filtro de almacen no
@@ -16,6 +18,7 @@ export async function GET(request: Request) {
   const [corte, sucursal] = await Promise.all([
     computeInventarioAlCorte(user.organizationId, user.sucursalId, fecha, {
       warehouseId: almacen,
+      visibles,
     }),
     prisma.sucursal.findFirst({
       where: { id: user.sucursalId, organizationId: user.organizationId },

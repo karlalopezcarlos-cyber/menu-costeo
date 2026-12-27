@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { revisarPeriodoAbierto } from "@/lib/cierres";
 import { almacenAlGuardar } from "@/lib/almacenes/captura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 export type ConteoState = { error?: string };
 
@@ -32,6 +33,8 @@ export async function createInventoryCount(
     user.organizationId,
     user.sucursalId,
     String(formData.get("warehouseId") ?? "") || null,
+    undefined,
+    almacenesVisibles(user),
   );
   if (almacen.error) return { error: almacen.error };
 

@@ -22,6 +22,9 @@ declare module "next-auth" {
       /// Sucursales a las que este STAFF tiene acceso (puede cambiar entre ellas). Ignorado para
       /// OWNER/SUPERADMIN, que siempre ven todas las de su organizacion sin importar esta lista.
       sucursalIds: string[];
+      /// Almacenes marcados a esta persona. VACIO QUIERE DECIR TODOS, no ninguno: ver
+      /// lib/almacenes/permiso.ts, que es el unico lugar donde se interpreta esta lista.
+      warehouseIds: string[];
     };
   }
 }
@@ -34,6 +37,7 @@ declare module "@auth/core/jwt" {
     allowedPanels: Panel[];
     permissions: UserPermission[];
     sucursalIds: string[];
+    warehouseIds: string[];
     /// Cuando se releyeron estos permisos de la base (ver el callback jwt).
     refrescado?: number;
   }
@@ -54,6 +58,10 @@ const CADA_CUANTO_SE_RELEEN_PERMISOS = 60_000;
 
 const CON_ACCESOS = {
   sucursales: { select: { sucursalId: true } },
+  // Los almacenes marcados viajan en el token igual que las sucursales, y por la misma razon:
+  // se consultan en cada pantalla que captura o filtra, y una consulta por pantalla para una
+  // lista que casi siempre esta vacia no se paga sola.
+  almacenes: { select: { warehouseId: true } },
   organizaciones: {
     select: { organizationId: true, organization: { select: { isActive: true } } },
     // Por antiguedad para que el orden no baile entre una sesion y otra: el primero de la lista
@@ -144,6 +152,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           allowedPanels: user.allowedPanels,
           permissions: user.permissions,
           sucursalIds: user.sucursales.map((s) => s.sucursalId),
+          warehouseIds: user.almacenes.map((a) => a.warehouseId),
         };
       },
     }),
@@ -157,6 +166,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.allowedPanels = (user as { allowedPanels: Panel[] }).allowedPanels;
         token.permissions = (user as { permissions: UserPermission[] }).permissions;
         token.sucursalIds = (user as { sucursalIds: string[] }).sucursalIds;
+        token.warehouseIds = (user as { warehouseIds: string[] }).warehouseIds;
         token.refrescado = Date.now();
         return token;
       }
@@ -186,6 +196,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.allowedPanels = [];
         token.permissions = [];
         token.sucursalIds = [];
+        // Este NO se vacia, y es la unica excepcion de la lista: vacio quiere decir TODOS los
+        // almacenes. Dejarlo en cero aqui seria ampliarle el alcance a una cuenta apagada. Lo
+        // que de verdad la deja fuera son los negocios vacios de arriba.
         return token;
       }
 
@@ -194,6 +207,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       token.allowedPanels = vigente.allowedPanels;
       token.permissions = vigente.permissions;
       token.sucursalIds = vigente.sucursales.map((s) => s.sucursalId);
+      token.warehouseIds = vigente.almacenes.map((a) => a.warehouseId);
       return token;
     },
     async session({ session, token }) {
@@ -203,6 +217,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       session.user.allowedPanels = token.allowedPanels ?? [];
       session.user.permissions = token.permissions ?? [];
       session.user.sucursalIds = token.sucursalIds ?? [];
+      session.user.warehouseIds = token.warehouseIds ?? [];
       return session;
     },
   },

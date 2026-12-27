@@ -9,6 +9,7 @@ import {
   type RecipeUsage,
 } from "@/lib/costing";
 import { convertQty, UNIT_LABELS, type UnitValue } from "@/lib/units";
+import type { AlmacenesVisibles } from "@/lib/almacenes/permiso";
 import {
   cajonesDeLectura,
   dondeElAlmacen,
@@ -138,6 +139,11 @@ export async function loadKardexRows(
      */
     almacen?: AlmacenDeLectura | null;
     warehouseId?: string | null;
+    /**
+     * Los almacenes que esta persona puede ver, o null cuando no esta restringida. Ver
+     * lib/almacenes/permiso.ts.
+     */
+    visibles?: AlmacenesVisibles;
   },
   /**
    * El cliente de base de datos. Se recibe de afuera para que una prueba pueda pasar el de su
@@ -151,10 +157,36 @@ export async function loadKardexRows(
   if (!dateFrom && !dateTo) return [];
   const rango = dateRange(dateFrom, dateTo);
 
+  // Alguien restringido a un almacen mirando "Todos": su "todos" no es "sin filtro", es la
+  // suma de los suyos. Se resuelve igual que el corte --un pedazo por cajon-- en vez de armar
+  // un filtro que combine varios almacenes, que habria que escribir en las treinta consultas
+  // de abajo y volver a escribir en la auditoria.
+  if (options.almacen === undefined && !options.warehouseId && options.visibles) {
+    const cajones = await cajonesDeLectura(
+      organizationId,
+      sucursalId,
+      null,
+      cliente,
+      options.visibles,
+    );
+    const partes = await Promise.all(
+      cajones.map((cajon) =>
+        loadKardexRows(organizationId, sucursalId, { ...options, almacen: cajon }, cliente),
+      ),
+    );
+    return ordenarKardex(partes.flat());
+  }
+
   const almacen =
     options.almacen !== undefined
       ? options.almacen
-      : await resolverAlmacenDeLectura(organizationId, sucursalId, options.warehouseId, cliente);
+      : await resolverAlmacenDeLectura(
+          organizationId,
+          sucursalId,
+          options.warehouseId,
+          cliente,
+          options.visibles,
+        );
 
   // Sale de un `AND` y no de un `...` a proposito: puede producir un OR, y varias de las
   // consultas de abajo ya traen el suyo. Ver dondeElAlmacen.
@@ -637,13 +669,23 @@ export async function loadKardexRows(
     else pushSubreceta(fila);
   }
 
-  rows.sort(
+  return ordenarKardex(rows);
+}
+
+/**
+ * El orden del kardex: por fecha, y dentro del dia por cuando se capturo.
+ *
+ * Es una funcion aparte porque hay dos caminos que lo necesitan: el normal y el de quien esta
+ * restringida a unos almacenes, donde los renglones llegan en pedazos --uno por almacen-- y
+ * pegarlos nada mas dejaria el kardex ordenado por almacen y luego por fecha.
+ */
+function ordenarKardex(rows: KardexRow[]): KardexRow[] {
+  return rows.sort(
     (a, b) =>
       a.dateValue - b.dateValue ||
       a.createdAtValue - b.createdAtValue ||
       a.articuloNombre.localeCompare(b.articuloNombre),
   );
-  return rows;
 }
 
 export function filterKardexRows(
@@ -704,7 +746,12 @@ export async function computeKardexOpening(
   sucursalId: string,
   articuloId: string,
   dateFrom: string,
-  warehouseId?: string | null,
+  opciones: {
+    /** Un solo almacen. Sin esto se suman todos los que esa persona puede ver. */
+    warehouseId?: string | null;
+    /** Ver lib/almacenes/permiso.ts. */
+    visibles?: AlmacenesVisibles;
+  } = {},
   /** Ver loadKardexRows: se recibe de afuera para poder probar dentro de una transaccion. */
   cliente: Cliente = prisma,
 ): Promise<KardexOpening> {
@@ -713,7 +760,13 @@ export async function computeKardexOpening(
   // Por la misma razon que en computeInventarioAlCorte: el saldo inicial cuelga del ultimo
   // conteo, y un conteo es de un almacen. Sin repartir, contar la panaderia le cambiaria el
   // saldo inicial a la operacion.
-  const cajones = await cajonesDeLectura(organizationId, sucursalId, warehouseId, cliente);
+  const cajones = await cajonesDeLectura(
+    organizationId,
+    sucursalId,
+    opciones.warehouseId,
+    cliente,
+    opciones.visibles,
+  );
   if (cajones.length === 1) {
     return aperturaDeUnAlmacen(organizationId, sucursalId, articuloId, dateFrom, cajones[0], cliente);
   }
@@ -817,8 +870,10 @@ export async function computeInventarioAlCorte(
    */
   opciones: {
     catalogoCompleto?: boolean;
-    /** Un solo almacen. Sin esto se suman todos los de la sucursal. */
+    /** Un solo almacen. Sin esto se suman todos los que esa persona puede ver. */
     warehouseId?: string | null;
+    /** Ver lib/almacenes/permiso.ts. */
+    visibles?: AlmacenesVisibles;
   } = {},
   /** Ver loadKardexRows: se recibe de afuera para poder probar dentro de una transaccion. */
   cliente: Cliente = prisma,
@@ -828,6 +883,7 @@ export async function computeInventarioAlCorte(
     sucursalId,
     opciones.warehouseId,
     cliente,
+    opciones.visibles,
   );
 
   // Un solo cajon es el camino de siempre, sin costo extra ni suma: es el caso de una sucursal

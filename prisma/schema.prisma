@@ -68,6 +68,11 @@ enum UserPermission {
   /// Publicar avisos en el tablero de su sucursal. Leerlos no necesita permiso: un tablero que
   /// no todos pueden abrir no sirve de tablero. Esto es poder escribir en el.
   PUBLISH_ANNOUNCEMENTS
+  /// Administrar el catalogo de almacenes: crearlos, renombrarlos, prenderlos y apagarlos, y
+  /// decir cuales usa cada sucursal. Es del negocio entero, no de una sucursal, y mueve donde
+  /// vive TODA la existencia: hasta ahora solo lo podia el dueno. Esto es para poder delegarlo
+  /// sin regalar lo demas que el dueno puede.
+  MANAGE_WAREHOUSES
 }
 
 /// Agrupador usado en el Estado de Resultados para desglosar ventas/costos en 3 columnas.
@@ -351,6 +356,10 @@ model Warehouse {
   recetas              Recipe[]
   ventas               DailySale[]
 
+  /// Quien lo tiene marcado. Ver UserWarehouse: la lista vacia de una persona quiere decir
+  /// "todos", no "ninguno".
+  usuarios             UserWarehouse[]
+
   @@unique([organizationId, name])
   @@index([organizationId])
   @@map("warehouses")
@@ -565,6 +574,8 @@ model User {
   /// Negocios a los que esta persona entra. Esta es la lista que manda; organizationId se dejo
   /// de leer (ver UserOrganization).
   organizaciones            UserOrganization[]
+  /// Almacenes que esta persona puede ver y usar. VACIA QUIERE DECIR TODOS (ver UserWarehouse).
+  almacenes                 UserWarehouse[]
   expensesCreated           Expense[]                  @relation("ExpenseCreatedBy")
   costeadores               Costeador[]                @relation("CosteadorCreatedBy")
   asociacionesProveedor     SupplierItemMapping[]      @relation("SupplierItemMappingCreatedBy")
@@ -797,6 +808,34 @@ model UserSucursal {
   @@index([userId])
   @@index([sucursalId])
   @@map("user_sucursales")
+}
+
+/// Que almacenes de su sucursal puede ver y usar una persona.
+///
+/// LA LISTA VACIA QUIERE DECIR TODOS, no ninguno, y esa es la decision que hace que prender
+/// esto no apague a nadie: hoy nadie tiene filas aqui, asi que las 15 sucursales siguen viendo
+/// lo mismo que ayer. Al reves --vacio igual a nada-- el dia del despliegue se quedaba ciego
+/// todo el mundo hasta que alguien fuera marcando persona por persona.
+///
+/// La restriccion se aplica POR SUCURSAL y por interseccion: de los almacenes de la sucursal
+/// donde esta parada, ve los que tenga marcados. Si no tiene marcado ninguno de ESA sucursal,
+/// ahi no esta restringida. Marcarle Barra en Jardines no tiene por que dejarla ciega en
+/// Villasur, que es otra sucursal con otros almacenes.
+///
+/// El dueno y el superadmin no se filtran: ven todas las sucursales del negocio, asi que
+/// tambien todos sus almacenes. A ellos ni se les ofrece la lista.
+model UserWarehouse {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  warehouseId String
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+
+  @@unique([userId, warehouseId])
+  @@index([userId])
+  @@index([warehouseId])
+  @@map("user_warehouses")
 }
 
 /// Acceso de una persona a un negocio.

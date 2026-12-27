@@ -5,9 +5,11 @@ import { getSucursalProductCosts, loadOrgRecipeGraph, getRecipeCost } from "@/li
 import type { UnitValue } from "@/lib/units";
 import WasteForm from "./WasteForm";
 import { almacenesAlCapturar } from "@/lib/almacenes/captura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 export default async function NewWastePage() {
   const user = await requireSucursalContext();
+  const visibles = almacenesVisibles(user);
 
   const [products, recipes, graph, { almacenes }] = await Promise.all([
     prisma.product.findMany({
@@ -21,7 +23,7 @@ export default async function NewWastePage() {
       select: { id: true, name: true, yieldQty: true, yieldUnit: true, isMenuItem: true },
     }),
     loadOrgRecipeGraph(user.organizationId, user.sucursalId),
-    almacenesAlCapturar(user.organizationId, user.sucursalId),
+    almacenesAlCapturar(user.organizationId, user.sucursalId, undefined, visibles),
   ]);
   const productCosts = await getSucursalProductCosts(
     user.sucursalId,

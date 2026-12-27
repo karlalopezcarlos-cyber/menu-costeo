@@ -15,10 +15,16 @@
  * El id que llega del formulario SIEMPRE se valida contra los almacenes de esa sucursal. Es un
  * dato que quien captura puede escribir a mano, igual que la cookie de sucursal, y tomarlo tal
  * cual dejaria meter una compra al almacen de otro negocio.
+ *
+ * Y contra los que esa PERSONA tiene marcados, que es la misma validacion una vuelta mas
+ * adentro: la lista con la que se contesta "hay que elegir" y "ese almacen vale" ya viene
+ * recortada, asi que quien solo ve la barra no puede meterle una compra a la panaderia ni
+ * escribiendo el id a mano. Ver lib/almacenes/permiso.ts.
  */
 import { prisma } from "@/lib/prisma";
 import type { Cliente } from "@/lib/gente/sucursal";
 import { almacenesDeLaSucursal } from "@/lib/almacenes/lectura";
+import { recortarALoSuyo, type AlmacenesVisibles } from "@/lib/almacenes/permiso";
 
 export type AlmacenParaCapturar = { id: string; nombre: string; esElPorOmision: boolean };
 
@@ -28,6 +34,15 @@ export type AlmacenesAlCapturar = {
   hayQueElegir: boolean;
   /** Cual viene marcado de entrada, y el unico que hay cuando no hay que elegir. */
   porOmisionId: string | null;
+  /**
+   * Si la lista se recorto por los almacenes que esta persona tiene marcados.
+   *
+   * No cambia ninguna regla: existe para poder DECIRLO en pantalla. Quien queda restringida a
+   * un solo almacen deja de ver el filtro -con uno no hay nada que filtrar- y sus numeros son
+   * los de ese almacen, no los de la sucursal. Sin un letrero, la pregunta que llega es "por
+   * que a Anali le sale otro numero que a mi".
+   */
+  recortada: boolean;
 };
 
 /** Lo que necesita una pantalla de captura para pintar (o no pintar) el selector. */
@@ -35,13 +50,16 @@ export async function almacenesAlCapturar(
   organizationId: string,
   sucursalId: string,
   cliente: Cliente = prisma,
+  visibles: AlmacenesVisibles = null,
 ): Promise<AlmacenesAlCapturar> {
-  const almacenes = await almacenesDeLaSucursal(organizationId, sucursalId, cliente);
+  const todos = await almacenesDeLaSucursal(organizationId, sucursalId, cliente);
+  const almacenes = recortarALoSuyo(todos, visibles);
   const porOmision = almacenes.find((a) => a.esElPorOmision) ?? almacenes[0];
   return {
     almacenes,
     hayQueElegir: almacenes.length >= 2,
     porOmisionId: porOmision?.id ?? null,
+    recortada: almacenes.length !== todos.length,
   };
 }
 
@@ -57,11 +75,13 @@ export async function almacenAlGuardar(
   sucursalId: string,
   elegido: string | null | undefined,
   cliente: Cliente = prisma,
+  visibles: AlmacenesVisibles = null,
 ): Promise<{ error?: string; warehouseId?: string | null }> {
   const { almacenes, hayQueElegir, porOmisionId } = await almacenesAlCapturar(
     organizationId,
     sucursalId,
     cliente,
+    visibles,
   );
 
   if (almacenes.length === 0) return { warehouseId: null };
@@ -74,7 +94,7 @@ export async function almacenAlGuardar(
   }
 
   if (!almacenes.some((a) => a.id === elegido)) {
-    return { error: "Ese almacen no es de esta sucursal." };
+    return { error: "Ese almacen no es de esta sucursal, o no lo tienes asignado." };
   }
   return { warehouseId: elegido };
 }
@@ -89,11 +109,13 @@ export async function almacenesAlGuardarRenglones(
   sucursalId: string,
   elegidos: (string | null | undefined)[],
   cliente: Cliente = prisma,
+  visibles: AlmacenesVisibles = null,
 ): Promise<{ error?: string; warehouseIds?: (string | null)[] }> {
   const { almacenes, hayQueElegir, porOmisionId } = await almacenesAlCapturar(
     organizationId,
     sucursalId,
     cliente,
+    visibles,
   );
 
   if (almacenes.length === 0) return { warehouseIds: elegidos.map(() => null) };
@@ -106,7 +128,9 @@ export async function almacenesAlGuardarRenglones(
       warehouseIds.push(porOmisionId);
       continue;
     }
-    if (!validos.has(elegido)) return { error: "Uno de los almacenes no es de esta sucursal." };
+    if (!validos.has(elegido)) {
+      return { error: "Uno de los almacenes no es de esta sucursal, o no lo tienes asignado." };
+    }
     warehouseIds.push(elegido);
   }
   return { warehouseIds };
@@ -118,17 +142,26 @@ export async function almacenesAlGuardarRenglones(
  * La receta es del negocio y no de una sucursal (`Recipe.organizationId`), asi que el almacen
  * del PLU se escoge de la lista completa. No hay "por omision" aqui: el por omision es un dato
  * de cada sucursal.
+ *
+ * Se recorta igual a lo que esa persona tiene marcado: mandar un PLU a la panaderia decide de
+ * donde se descuenta cada vez que se vende, y quien no ve la panaderia no tiene por que poder
+ * hacerlo. Aqui el recorte es contra la lista del negocio y no contra la de una sucursal, que
+ * es la unica diferencia con la captura.
  */
 export async function almacenesDelNegocio(
   organizationId: string,
   cliente: Cliente = prisma,
+  visibles: AlmacenesVisibles = null,
 ): Promise<AlmacenParaCapturar[]> {
   const almacenes = await cliente.warehouse.findMany({
     where: { organizationId, archivedAt: null },
     orderBy: { name: "asc" },
     select: { id: true, name: true },
   });
-  return almacenes.map((a) => ({ id: a.id, nombre: a.name, esElPorOmision: false }));
+  return recortarALoSuyo(
+    almacenes.map((a) => ({ id: a.id, nombre: a.name, esElPorOmision: false })),
+    visibles,
+  );
 }
 
 /**

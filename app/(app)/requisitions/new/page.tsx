@@ -5,9 +5,11 @@ import type { UnitValue } from "@/lib/units";
 import { getInternalProductPrices, getInternalRecipePrices } from "@/lib/internal-prices";
 import RequisicionForm from "./RequisicionForm";
 import { almacenesAlCapturar } from "@/lib/almacenes/captura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 export default async function NewRequisicionPage() {
   const user = await requireSucursalContext();
+  const visibles = almacenesVisibles(user);
 
   const [products, subRecipes, sucursales, graph] = await Promise.all([
     prisma.product.findMany({
@@ -31,8 +33,8 @@ export default async function NewRequisicionPage() {
   // Los almacenes de cada sucursal destino se traen de una vez: la lista del formulario cambia
   // al cambiar el destino y no hay por que ir al servidor otra vez para pintarla.
   const [{ almacenes: almacenesPropios }, ...almacenesDeCadaDestino] = await Promise.all([
-    almacenesAlCapturar(user.organizationId, user.sucursalId),
-    ...sucursales.map((s) => almacenesAlCapturar(user.organizationId, s.id)),
+    almacenesAlCapturar(user.organizationId, user.sucursalId, undefined, visibles),
+    ...sucursales.map((s) => almacenesAlCapturar(user.organizationId, s.id, undefined, visibles)),
   ]);
   const almacenesPorSucursal = Object.fromEntries(
     sucursales.map((s, i) => [s.id, almacenesDeCadaDestino[i].almacenes]),

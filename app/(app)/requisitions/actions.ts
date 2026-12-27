@@ -15,6 +15,7 @@ import {
 } from "@/lib/internal-prices";
 import { UNITS, type UnitValue } from "@/lib/units";
 import { almacenAlGuardar } from "@/lib/almacenes/captura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 type RequisicionRowInput = {
   itemType?: "product" | "subrecipe";
@@ -112,11 +113,15 @@ export async function createRequisicion(
         user.organizationId,
         user.sucursalId,
         String(formData.get("warehouseId") ?? "") || null,
+        undefined,
+        almacenesVisibles(user),
       ),
       almacenAlGuardar(
         user.organizationId,
         toSucursalId,
         String(formData.get("destWarehouseId") ?? "") || null,
+        undefined,
+        almacenesVisibles(user),
       ),
     ]);
     if (almacenOrigen.error) throw new Error(almacenOrigen.error);

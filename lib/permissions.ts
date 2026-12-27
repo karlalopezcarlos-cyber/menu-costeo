@@ -85,6 +85,24 @@ export function administraElNegocio(role: string): boolean {
 }
 
 /**
+ * Quien administra el catalogo de almacenes.
+ *
+ * Separado de `administraElNegocio` para poder delegarlo. Lo demas de Configuracion --datos
+ * fiscales, sucursales, tienda en linea-- sigue siendo solo del dueno; esto se puede soltar,
+ * porque quien lleva el inventario es quien sabe que la barra y la cocina son dos cosas.
+ *
+ * El dueno y el superadmin lo tienen siempre (lo resuelve `hasPermission`). El encargado NO lo
+ * hereda: el permiso esta marcado `soloExplicito` porque apagar un almacen mueve donde vive la
+ * existencia de TODAS las sucursales, no solo de la suya.
+ */
+export function administraAlmacenes(
+  role: string,
+  permissions: UserPermission[] | undefined,
+): boolean {
+  return hasPermission(role, permissions, "MANAGE_WAREHOUSES");
+}
+
+/**
  * Quien da de alta usuarios. El encargado si puede, pero solo gente de SU sucursal y solo como
  * STAFF: las dos restricciones se aplican en app/(app)/settings/users/actions.ts, no aqui.
  */
@@ -149,6 +167,12 @@ export const PERMISSION_DEFS: {
     key: "PUBLISH_ANNOUNCEMENTS",
     label: "Publicar avisos en el tablero",
     hint: "Escribir avisos que le aparecen a toda la gente de su sucursal, con su visto y su enterado. Leer el tablero no necesita permiso: esto es poder escribir en el.",
+    soloExplicito: true,
+  },
+  {
+    key: "MANAGE_WAREHOUSES",
+    label: "Administrar almacenes",
+    hint: "Crear almacenes, renombrarlos, prenderlos y apagarlos, y decir cuales usa cada sucursal. Es el catalogo del negocio entero: un almacen nuevo aparece en todas las sucursales a las que se lo marques.",
     soloExplicito: true,
   },
 ];

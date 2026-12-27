@@ -7,6 +7,7 @@ import { formatOrderFolio } from "@/lib/orders/folio";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { listSuppliersForCapture } from "@/lib/suppliers";
 import PurchaseForm, { type PendingOrderOption } from "./PurchaseForm";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 export default async function NewPurchasePage({
   searchParams,
@@ -15,6 +16,7 @@ export default async function NewPurchasePage({
 }) {
   const { pedido } = await searchParams;
   const user = await requireSucursalContext();
+  const visibles = almacenesVisibles(user);
 
   const [organization, products, suppliers, recentPurchases, openOrders, { almacenes }] =
     await Promise.all([
@@ -71,7 +73,7 @@ export default async function NewPurchasePage({
         supplier: { select: { name: true } },
       },
     }),
-    almacenesAlCapturar(user.organizationId, user.sucursalId),
+    almacenesAlCapturar(user.organizationId, user.sucursalId, undefined, visibles),
   ]);
 
   const pendingOrders: PendingOrderOption[] = openOrders

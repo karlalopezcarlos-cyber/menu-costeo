@@ -5,9 +5,11 @@ import { loadOrgRecipeGraph, getRecipeCost } from "@/lib/costing";
 import type { UnitValue } from "@/lib/units";
 import ProductionForm from "./ProductionForm";
 import { almacenesAlCapturar } from "@/lib/almacenes/captura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 export default async function NewProductionPage() {
   const user = await requireSucursalContext();
+  const visibles = almacenesVisibles(user);
 
   const [subRecipes, graph, { almacenes }] = await Promise.all([
     prisma.recipe.findMany({
@@ -16,7 +18,7 @@ export default async function NewProductionPage() {
       select: { id: true, name: true, yieldUnit: true },
     }),
     loadOrgRecipeGraph(user.organizationId, user.sucursalId),
-    almacenesAlCapturar(user.organizationId, user.sucursalId),
+    almacenesAlCapturar(user.organizationId, user.sucursalId, undefined, visibles),
   ]);
 
   const memo = new Map<string, Decimal>();

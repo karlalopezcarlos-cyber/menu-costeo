@@ -8,6 +8,7 @@ import { cargarBitacora, momento } from "@/lib/portioning/bitacora";
 import { revisarPeriodoAbierto } from "@/lib/cierres";
 import TransformationForm from "../new/TransformationForm";
 import { almacenesAlCapturar } from "@/lib/almacenes/captura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 const ETIQUETAS: Record<string, string> = {
   REGISTRADA: "Registro",
@@ -23,6 +24,7 @@ export default async function TransformationDetailPage({
 }) {
   const { folio: folioParam } = await params;
   const user = await requireSucursalContext();
+  const visibles = almacenesVisibles(user);
 
   const folio = parsePortioningFolio(folioParam);
   if (!folio) notFound();
@@ -45,7 +47,7 @@ export default async function TransformationDetailPage({
     }),
     cargarBitacora(user.organizationId, folio, entry),
     revisarPeriodoAbierto(user.sucursalId, entry.date, "Esta transformacion"),
-    almacenesAlCapturar(user.organizationId, user.sucursalId),
+    almacenesAlCapturar(user.organizationId, user.sucursalId, undefined, visibles),
   ]);
 
   const folioLabel = formatPortioningFolio(entry.folio);

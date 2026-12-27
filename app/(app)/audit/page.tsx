@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { computeInventoryAudit } from "@/lib/audit";
+import { dondeLosAlmacenesVisibles } from "@/lib/almacenes/lectura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 import AuditTable from "./AuditTable";
 
 function formatDate(d: Date): string {
@@ -15,8 +17,19 @@ export default async function AuditPage({
   const params = await searchParams;
   const user = await requireSucursalContext();
 
+  // Una auditoria cuelga de un conteo, y un conteo es de un almacen: quien solo ve la barra
+  // no debe poder escoger la hoja de la panaderia y leer sus numeros.
   const counts = await prisma.inventoryCount.findMany({
-    where: { sucursalId: user.sucursalId },
+    where: {
+      sucursalId: user.sucursalId,
+      AND: [
+        await dondeLosAlmacenesVisibles(
+          user.organizationId,
+          user.sucursalId,
+          almacenesVisibles(user),
+        ),
+      ],
+    },
     orderBy: { date: "asc" },
     select: { id: true, date: true },
   });

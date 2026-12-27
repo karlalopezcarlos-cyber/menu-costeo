@@ -6,17 +6,28 @@ import DeleteCountButton from "./DeleteCountButton";
 import InventoryTabs from "./InventoryTabs";
 import NuevoConteoForm from "./NuevoConteoForm";
 import { almacenesAlCapturar } from "@/lib/almacenes/captura";
+import { dondeLosAlmacenesVisibles } from "@/lib/almacenes/lectura";
+import { almacenesVisibles } from "@/lib/almacenes/permiso";
 
 export default async function InventoryPage() {
   const user = await requireSucursalContext();
+  const visibles = almacenesVisibles(user);
+
+  // Quien solo ve la barra solo ve las hojas de la barra. Sin esto podria abrir el conteo de
+  // la panaderia desde la lista aunque el filtro de Existencias ya no se lo ensene.
+  const deSusAlmacenes = await dondeLosAlmacenesVisibles(
+    user.organizationId,
+    user.sucursalId,
+    visibles,
+  );
 
   const [counts, { almacenes }] = await Promise.all([
     prisma.inventoryCount.findMany({
-      where: { sucursalId: user.sucursalId },
+      where: { sucursalId: user.sucursalId, AND: [deSusAlmacenes] },
       orderBy: { date: "desc" },
       include: { items: true, warehouse: { select: { name: true } } },
     }),
-    almacenesAlCapturar(user.organizationId, user.sucursalId),
+    almacenesAlCapturar(user.organizationId, user.sucursalId, undefined, visibles),
   ]);
 
   const rows = counts.map((count) => {
