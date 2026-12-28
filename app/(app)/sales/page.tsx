@@ -15,6 +15,7 @@ import { loadSalesIvaRate, type IvaMode } from "@/lib/menu-engineering";
 import { puedeVerCuentas } from "@/lib/cuentas/acceso";
 import { cargarCuentasConSaldo } from "@/lib/cuentas/cuentas";
 import { cargarDepositos } from "@/lib/cuentas/deposito";
+import { contarNombresPendientes } from "@/lib/ventas/pendientes";
 import type { CuentaParaDeposito, DepositoDelDia, TipoDeGasto } from "./DepositoDeDia";
 
 function toDateInputValue(d: Date): string {
@@ -349,6 +350,11 @@ export default async function SalesPage({
 
   const periodoQuery = `from=${toDateInputValue(from)}&to=${toDateInputValue(to)}`;
 
+  // Nombres de archivos importados que nunca se reconocieron. Se pregunta aqui, y no solo en
+  // Vinculaciones, porque esta es la pantalla donde alguien nota que le falta dinero: el aviso
+  // tiene que estar donde surge la pregunta, no donde esta la respuesta.
+  const pendientesDeVincular = await contarNombresPendientes(user.sucursalId);
+
   // El sello solo aparece donde hay de donde traer: una sucursal sin su empresa de Analytics
   // asignada no tiene nada que refrescar, y un boton que nunca funciona ensucia la pantalla.
   const hayAnalytics =
@@ -369,6 +375,21 @@ export default async function SalesPage({
 
   return (
     <div className="space-y-6">
+      {pendientesDeVincular > 0 && (
+        <Link
+          href="/sales/pendientes"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 transition-colors hover:bg-amber-100"
+        >
+          <strong className="font-semibold">
+            {pendientesDeVincular} {pendientesDeVincular === 1 ? "nombre" : "nombres"} sin
+            vincular
+          </strong>
+          <span>
+            de archivos ya importados: esas ventas no se estan contando en ningun lado.
+          </span>
+          <span className="font-medium underline">Ver que falta →</span>
+        </Link>
+      )}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-neutral-900">Ventas</h1>
@@ -403,6 +424,17 @@ export default async function SalesPage({
           </Link>
           <Link href="/sales/aliases" className="text-sm text-neutral-500 hover:underline">
             Vinculaciones
+          </Link>
+          <Link
+            href="/sales/pendientes"
+            className={
+              pendientesDeVincular > 0
+                ? "text-sm font-medium text-amber-700 hover:underline"
+                : "text-sm text-neutral-500 hover:underline"
+            }
+          >
+            Pendientes de vincular
+            {pendientesDeVincular > 0 ? ` (${pendientesDeVincular})` : ""}
           </Link>
           <a
             href="/api/export/sales-template"

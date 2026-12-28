@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
+import { contarNombresPendientes } from "@/lib/ventas/pendientes";
 import AliasTable, { type AliasRow } from "./AliasTable";
 import RecomputeSalesButton from "./RecomputeSalesButton";
 
 export default async function SalesAliasesPage() {
   const user = await requireSucursalContext();
 
-  const [aliases, recipes, conteos] = await Promise.all([
+  const [aliases, recipes, conteos, pendientes] = await Promise.all([
     prisma.dishAlias.findMany({
       where: { sucursalId: user.sucursalId },
       orderBy: { externalName: "asc" },
@@ -24,6 +25,9 @@ export default async function SalesAliasesPage() {
       where: { status: "MATCHED", importBatch: { sucursalId: user.sucursalId } },
       _count: { _all: true },
     }),
+    // Lo que todavia no tiene ni vinculacion: vive en los archivos importados, no aqui, asi que
+    // esta pantalla no se enteraba de ello aunque sea exactamente lo que viene a resolver.
+    contarNombresPendientes(user.sucursalId),
   ]);
 
   const conteoPorNombre = new Map(conteos.map((c) => [c.normalizedName, c._count._all]));
@@ -55,6 +59,21 @@ export default async function SalesAliasesPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
+          <Link
+            href="/sales/pendientes"
+            className={
+              pendientes > 0
+                ? "rounded-md border border-amber-300 bg-amber-50 px-3.5 py-2 text-sm font-medium text-amber-800 shadow-xs transition-colors hover:bg-amber-100"
+                : "rounded-md border border-neutral-200 bg-white px-3.5 py-2 text-sm font-medium text-neutral-700 shadow-xs transition-colors hover:border-neutral-300 hover:bg-neutral-50"
+            }
+          >
+            Pendientes de vincular
+            {pendientes > 0 && (
+              <span className="ml-2 rounded-full bg-amber-600 px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                {pendientes}
+              </span>
+            )}
+          </Link>
           <RecomputeSalesButton />
           <Link href="/sales" className="text-sm font-medium text-neutral-500 transition-colors hover:text-brand-600">
             Volver a ventas
