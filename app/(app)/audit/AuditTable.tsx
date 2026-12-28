@@ -20,6 +20,7 @@ type SortKey =
   | "transformedOut"
   | "initial"
   | "purchases"
+  | "bonificaciones"
   | "produced"
   | "requisicionesIn"
   | "requisicionesOut"
@@ -70,6 +71,12 @@ const COLUMNS: { key: SortKey; label: string; width: number; hint?: string }[] =
   { key: "unit", label: "Unidad", width: 3 },
   { key: "initial", label: "Inicial", width: 4, hint: "Lo que habia en el conteo inicial" },
   { key: "purchases", label: "+ Compras", width: 5, hint: "Lo que entro por compras en el periodo" },
+  {
+    key: "bonificaciones",
+    label: "+ Bonific.",
+    width: 4,
+    hint: "Lo que el proveedor regalo en el periodo. Suma al teorico igual que una compra, pero no se pago: por eso va en su propia columna y no dentro de Compras",
+  },
   { key: "produced", label: "+ Produccion", width: 4, hint: "Lo que se produjo de esta subreceta" },
   { key: "requisicionesIn", label: "+ Requis.", width: 4, hint: "Lo que llego por requisicion de otra sucursal" },
   { key: "transformedIn", label: "+ Transform.", width: 4, hint: "Lo que entro por salir de una transformacion" },
@@ -172,6 +179,8 @@ export default function AuditTable({
         return row.initialQty;
       case "purchases":
         return row.purchasesQty;
+      case "bonificaciones":
+        return row.bonificacionesQty;
       case "produced":
         return row.producedQty;
       case "requisicionesIn":
@@ -474,6 +483,9 @@ export default function AuditTable({
                   {row.purchasesQty !== 0
                     ? `+${fmt(row.purchasesQty)}`
                     : "-"}
+                </td>
+                <td className="px-2 py-2 wrap-anywhere text-right tabular-nums text-lime-700">
+                  {row.bonificacionesQty !== 0 ? `+${fmt(row.bonificacionesQty)}` : "-"}
                 </td>
                 <td className="px-2 py-2 wrap-anywhere text-right tabular-nums text-emerald-700">
                   {row.producedQty !== 0

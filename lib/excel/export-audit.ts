@@ -31,6 +31,7 @@ export async function buildAuditWorkbook(
     { header: "Costo unitario", key: "unitCost", width: 14 },
     { header: "Inicial", key: "initial", width: 12 },
     { header: "+ Compras", key: "purchases", width: 12 },
+    { header: "+ Bonificaciones", key: "bonificaciones", width: 15 },
     { header: "+ Produccion", key: "produced", width: 13 },
     { header: "+ Requisiciones", key: "requisicionesIn", width: 15 },
     { header: "+ Transformacion", key: "transformedIn", width: 15 },
@@ -53,7 +54,7 @@ export async function buildAuditWorkbook(
 
   for (const row of rows) {
     // Las salidas se guardan en negativo para que la fila se pueda sumar de corrido:
-    // inicial + compras + produccion + requisiciones recibidas + transformacion que entra
+    // inicial + compras + bonificaciones + produccion + requisiciones recibidas + transformacion que entra
     // - mermas - produccion consumida - requisiciones enviadas - transformacion que sale
     // - ventas = teorico.
     sheet.addRow({
@@ -65,6 +66,7 @@ export async function buildAuditWorkbook(
       unitCost: row.unitCost,
       initial: row.initialQty,
       purchases: row.purchasesQty || null,
+      bonificaciones: row.bonificacionesQty || null,
       produced: row.producedQty || null,
       requisicionesIn: row.requisicionesInQty || null,
       transformedIn: row.transformedInQty || null,
@@ -88,6 +90,7 @@ export async function buildAuditWorkbook(
   for (const key of [
     "initial",
     "purchases",
+    "bonificaciones",
     "produced",
     "requisicionesIn",
     "requisicionesOut",

@@ -48,6 +48,10 @@ const CLASIFICACION: Record<KardexType, "consumo" | "merma" | "traspaso" | "entr
   requisicion_entrada: "traspaso",
   // Entradas. Nunca consumo.
   compra: "entrada",
+  // Lo bonificado es entrada igual que una compra: llego mercancia. Que no se haya pagado es
+  // asunto del dinero, no de la rotacion, y la rotacion mide movimiento de producto. Clasificarla
+  // como consumo la pondria a restar de lo que hay, que es justo al reves de lo que paso.
+  bonificacion: "entrada",
   produccion_entrada: "entrada",
   transformacion_entrada: "entrada",
 };

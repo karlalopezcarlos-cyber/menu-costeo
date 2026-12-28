@@ -38,6 +38,14 @@ export type AuditRow = {
   presentationUnitQty: number | null;
   initialQty: number;
   purchasesQty: number;
+  /**
+   * Lo que entro regalado por el proveedor.
+   *
+   * Columna propia y no sumada a `purchasesQty`: el teorico seria el mismo, pero la pantalla
+   * diria "Compras" de mercancia que nadie compro, y la primera pregunta de quien cuadra el
+   * inventario seria "yo no compre esto". Ver el modelo Bonificacion.
+   */
+  bonificacionesQty: number;
   producedQty: number;
   wasteQty: number;
   productionConsumedQty: number;
@@ -158,6 +166,7 @@ export async function computeInventoryAudit(
     products,
     subRecipes,
     purchases,
+    bonificaciones,
     wasteEntries,
     productionEntries,
     sales,
@@ -194,6 +203,13 @@ export async function computeInventoryAudit(
     }),
     cliente.purchase.findMany({
       where: { sucursalId, purchaseDate: dateFilter, AND: [deEsteAlmacen] },
+      select: { productId: true, presentationQty: true, presentationUnit: true },
+    }),
+    // Lo bonificado entro al almacen igual que una compra, asi que el teorico tiene que
+    // contarlo: sin esto, la mercancia regalada aparece en el conteo final como un sobrante
+    // que nadie puede explicar y se lee como un error de captura.
+    cliente.bonificacion.findMany({
+      where: { sucursalId, date: dateFilter, AND: [deEsteAlmacen] },
       select: { productId: true, presentationQty: true, presentationUnit: true },
     }),
     cliente.wasteEntry.findMany({
@@ -315,6 +331,21 @@ export async function computeInventoryAudit(
       (purchasesByProductId.get(purchase.productId) ?? new Decimal(0)).plus(qtyInBase),
     );
   }
+  const bonificacionesByProductId = new Map<string, Decimal>();
+  for (const bono of bonificaciones) {
+    const baseUnit = baseUnitByProductId.get(bono.productId);
+    if (!baseUnit) continue;
+    let qtyInBase: Decimal;
+    try {
+      qtyInBase = convertQty(bono.presentationQty, bono.presentationUnit as UnitValue, baseUnit);
+    } catch {
+      continue;
+    }
+    bonificacionesByProductId.set(
+      bono.productId,
+      (bonificacionesByProductId.get(bono.productId) ?? new Decimal(0)).plus(qtyInBase),
+    );
+  }
   const wasteByProductId = new Map<string, Decimal>();
   const wasteBySubRecipeId = new Map<string, Decimal>();
   for (const entry of wasteEntries) {
@@ -411,6 +442,7 @@ export async function computeInventoryAudit(
   const productRows: AuditRow[] = products.map((product) => {
     const initialQty = initialByKey.get(product.id) ?? new Decimal(0);
     const purchasesQty = purchasesByProductId.get(product.id) ?? new Decimal(0);
+    const bonificacionesQty = bonificacionesByProductId.get(product.id) ?? new Decimal(0);
     const wasteQty = wasteByProductId.get(product.id) ?? new Decimal(0);
     const productionConsumedQty = productionConsumedByProductId.get(product.id) ?? new Decimal(0);
     const salesQty = salesConsumedByProductId.get(product.id) ?? new Decimal(0);
@@ -420,6 +452,7 @@ export async function computeInventoryAudit(
     const transformedOutQty = transformadoEntraPorProductId.get(product.id) ?? new Decimal(0);
     const theoreticalFinalQty = initialQty
       .plus(purchasesQty)
+      .plus(bonificacionesQty)
       .plus(requisicionesInQty)
       .plus(transformedInQty)
       .minus(wasteQty)
@@ -448,6 +481,7 @@ export async function computeInventoryAudit(
       presentationUnitQty: product.presentationUnitQty ? Number(product.presentationUnitQty) : null,
       initialQty: initialQty.toNumber(),
       purchasesQty: purchasesQty.toNumber(),
+      bonificacionesQty: bonificacionesQty.toNumber(),
       producedQty: 0,
       wasteQty: wasteQty.toNumber(),
       productionConsumedQty: productionConsumedQty.toNumber(),
@@ -510,6 +544,8 @@ export async function computeInventoryAudit(
       presentationUnitQty: null,
       initialQty: initialQty.toNumber(),
       purchasesQty: 0,
+      // Una subreceta no se bonifica porque no se compra: se produce aqui adentro.
+      bonificacionesQty: 0,
       producedQty: producedQty.toNumber(),
       wasteQty: wasteQty.toNumber(),
       productionConsumedQty: productionConsumedQty.toNumber(),
@@ -680,6 +716,7 @@ export type KardexMovement = {
   dateLabel: string;
   type:
     | "compra"
+    | "bonificacion"
     | "merma"
     | "venta"
     | "produccion_entrada"
@@ -776,6 +813,7 @@ export async function computeItemKardex(
 
   const [
     purchases,
+    bonificaciones,
     wasteEntries,
     ownProduction,
     allProduction,
@@ -791,6 +829,14 @@ export async function computeItemKardex(
     itemType === "product"
       ? cliente.purchase.findMany({
           where: { sucursalId, productId: itemId, purchaseDate: dateFilter, AND: [deEsteAlmacen] },
+          include: { supplier: true },
+        })
+      : Promise.resolve([]),
+    // Lo bonificado, que entro igual que una compra. Una subreceta no se bonifica porque no se
+    // compra: se produce aqui adentro.
+    itemType === "product"
+      ? cliente.bonificacion.findMany({
+          where: { sucursalId, productId: itemId, date: dateFilter, AND: [deEsteAlmacen] },
           include: { supplier: true },
         })
       : Promise.resolve([]),
@@ -939,6 +985,29 @@ export async function computeItemKardex(
       qtyDelta: qtyInBase.toNumber(),
       runningBalance: 0,
       href: "/purchases",
+      sortIndex: index,
+    });
+  });
+
+  bonificaciones.forEach((bono, index) => {
+    let qtyInBase: Decimal;
+    try {
+      qtyInBase = convertQty(
+        bono.presentationQty,
+        bono.presentationUnit as UnitValue,
+        (item as { baseUnit: UnitValue }).baseUnit,
+      );
+    } catch {
+      return;
+    }
+    movements.push({
+      date: bono.date,
+      dateLabel: dateLabel(bono.date),
+      type: "bonificacion",
+      label: `Bonificacion${bono.supplier ? ` - ${bono.supplier.name}` : ""} (${bono.presentationLabel})`,
+      qtyDelta: qtyInBase.toNumber(),
+      runningBalance: 0,
+      href: `/bonificaciones/${bono.folio}`,
       sortIndex: index,
     });
   });

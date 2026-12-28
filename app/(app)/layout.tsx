@@ -39,12 +39,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Avisos va en el menu de TODOS y no sale de PANEL_DEFS: el tablero de la sucursal lo lee
   // cualquiera que entre a ella. Lo que lleva permiso es escribir en el, y eso se revisa
   // dentro de la pantalla. Un tablero que no todos pueden abrir no sirve de tablero.
+  //
+  // Bonificaciones tampoco tiene panel propio: cuelga del de Compras (ver SECCIONES_PRESTADAS) y
+  // por eso se inserta a mano, pegada a Compras en el menu. Quien no puede ver Compras no la ve.
   const navItems = [
     { href: "/avisos", label: "Avisos" },
-    ...PANEL_DEFS.filter((p) => hasPanelAccess(user.role, user.allowedPanels, p.key)).map((p) => ({
-      href: p.href,
-      label: p.label,
-    })),
+    ...PANEL_DEFS.filter((p) => hasPanelAccess(user.role, user.allowedPanels, p.key)).flatMap((p) =>
+      p.key === "PURCHASES"
+        ? [
+            { href: p.href, label: p.label },
+            { href: "/bonificaciones", label: "Bonificaciones" },
+          ]
+        : [{ href: p.href, label: p.label }],
+    ),
   ];
 
   // El selector de sucursal aparece si hay mas de una opcion para elegir: para OWNER/SUPERADMIN

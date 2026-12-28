@@ -152,6 +152,10 @@ model Organization {
   nextOrderFolio       Int      @default(1)
   /// Siguiente folio a asignar a una compra nueva (contador consecutivo por organizacion).
   nextPurchaseFolio    Int      @default(1)
+  /// Siguiente folio a asignar a una bonificacion nueva (ej. BON-0001). Serie propia y no la de
+  /// compras: una bonificacion no es una compra y compartir folio haria que la serie de compras
+  /// saltara numeros sin que nada los explique.
+  nextBonificacionFolio Int     @default(1)
   /// Siguiente folio a asignar a una requisicion nueva (contador consecutivo por organizacion).
   nextRequisicionFolio Int      @default(1)
   /// Siguiente folio a asignar a una produccion nueva (contador consecutivo por organizacion).
@@ -209,6 +213,9 @@ model Organization {
   asociacionesProveedor     SupplierItemMapping[]
   documentosDeCompra        PurchaseDocument[]
   bitacoraDeCompras         PurchaseActivity[]
+  bonificaciones            Bonificacion[]
+  documentosDeBonificacion  BonificacionDocument[]
+  bitacoraDeBonificaciones  BonificacionActivity[]
   bitacoraDeTablajeria      PortioningActivity[]
   conexionesDePos          PosConexion[]
   enviosDePos              PosEnvio[]
@@ -347,6 +354,7 @@ model Warehouse {
   /// seis meses de historia anterior a los almacenes se lean como del almacen que esa sucursal
   /// tenia puesto, sin reescribir un solo renglon.
   compras              Purchase[]
+  bonificaciones       Bonificacion[]
   mermas               WasteEntry[]
   producciones         ProductionEntry[]
   transformaciones     PortioningEntry[]
@@ -495,6 +503,9 @@ model Sucursal {
   costeadores               Costeador[]
   documentosDeCompra        PurchaseDocument[]
   bitacoraDeCompras         PurchaseActivity[]
+  bonificaciones            Bonificacion[]
+  documentosDeBonificacion  BonificacionDocument[]
+  bitacoraDeBonificaciones  BonificacionActivity[]
   bitacoraDeTablajeria      PortioningActivity[]
   conexionDePos            PosConexion?
   enviosDePos              PosEnvio[]
@@ -581,6 +592,9 @@ model User {
   asociacionesProveedor     SupplierItemMapping[]      @relation("SupplierItemMappingCreatedBy")
   documentosDeCompra        PurchaseDocument[]         @relation("PurchaseDocumentCreatedBy")
   bitacoraDeCompras         PurchaseActivity[]         @relation("PurchaseActivityCreatedBy")
+  bonificacionesCreated     Bonificacion[]             @relation("BonificacionCreatedBy")
+  documentosDeBonificacion  BonificacionDocument[]     @relation("BonificacionDocumentCreatedBy")
+  bitacoraDeBonificaciones  BonificacionActivity[]     @relation("BonificacionActivityCreatedBy")
   bitacoraDeTablajeria      PortioningActivity[]       @relation("PortioningActivityCreatedBy")
   conexionesDePos          PosConexion[]              @relation("PosConexionCreatedBy")
   conexionesAnalytics      AnalyticsConexion[]        @relation("AnalyticsConexionCreatedBy")
@@ -941,6 +955,7 @@ model Product {
   updatedAt                DateTime         @updatedAt
 
   purchases                       Purchase[]
+  bonificaciones                  Bonificacion[]
   sucursalCosts                   SucursalProductCost[]
   recipeItems                     RecipeItem[]
   inventoryCountItems             InventoryCountItem[]
@@ -1077,6 +1092,7 @@ model Supplier {
   createdAt      DateTime     @default(now())
 
   purchases          Purchase[]
+  bonificaciones     Bonificacion[]
   purchaseOrders     PurchaseOrder[]
   supplierPayments   SupplierPayment[]
   phones             SupplierPhone[]
@@ -2529,6 +2545,133 @@ enum PurchaseActivityType {
   RENGLON_EDITADO
   RENGLON_BORRADO
   DATOS_EDITADOS
+}
+
+/// Mercancia que el proveedor regalo: una bonificacion. Entra al inventario y no se paga.
+///
+/// Es una TABLA APARTE de `Purchase` y no una bandera dentro de ella, y esa es la decision que
+/// sostiene todo lo demas. Una compra se lee desde una veintena de lugares --el costo del
+/// producto, la cuenta por pagar del proveedor, las compras del Estado de Resultados, la alerta
+/// de precios, el catalogo de precios por proveedor, el cuadre contra la factura-- y en todos
+/// ellos una bonificacion estaria mal. Con una bandera habria que acordarse de excluirla en los
+/// veinte, y el dia que a uno se le olvidara, el regalo se volveria deuda con el proveedor o le
+/// bajaria el costo al producto sin que nadie lo note. Una tabla aparte no se cuela a ningun
+/// lado: a donde tiene que entrar, hay que ir a invitarla.
+///
+/// A donde si se le invita es al inventario (kardex, existencias, auditoria, y los candados de
+/// almacen que cuelgan de ellos), que es justo lo que se pidio: la mercancia esta fisicamente en
+/// el almacen y el teorico tiene que decirlo, o el conteo siguiente marcaria un sobrante que
+/// nadie puede explicar.
+///
+/// Un renglon por producto, igual que `Purchase`: todos los capturados en un mismo envio del
+/// formulario comparten folio.
+model Bonificacion {
+  id                String       @id @default(cuid())
+  organizationId    String
+  organization      Organization @relation(fields: [organizationId], references: [id])
+  sucursalId        String
+  sucursal          Sucursal     @relation(fields: [sucursalId], references: [id])
+  /// A que almacen entro ESTE renglon, por la misma razon que en las compras: un mismo papel
+  /// puede traer el refresco de la barra y la harina de la panaderia. Nulo = el almacen por
+  /// omision de la sucursal.
+  warehouseId       String?
+  warehouse         Warehouse?   @relation(fields: [warehouseId], references: [id])
+  /// Folio consecutivo por organizacion (ej. 7 -> "BON-0007"), compartido por los renglones de
+  /// una misma captura. Serie propia, no la de compras.
+  folio             Int
+  productId         String
+  product           Product      @relation(fields: [productId], references: [id])
+  date              DateTime     @db.Date
+  presentationLabel String
+  presentationQty   Decimal      @db.Decimal(14, 4)
+  presentationUnit  Unit
+  /// Cuanto valia lo regalado, SIN IVA. No es un costo ni una deuda: es para poder contestar
+  /// "cuanto me bonificaron este mes". Puede ser cero a proposito --un producto que nunca se ha
+  /// comprado no tiene ultimo costo del cual partir-- y entonces la bonificacion simplemente no
+  /// tiene valor asignado. Sin tasas de impuesto: no genera cuenta por pagar, asi que no hay
+  /// IVA que acreditar ni IEPS que trasladar.
+  totalPrice        Decimal      @default(0) @db.Decimal(14, 6)
+  /// El valor por unidad base, congelado al capturar, igual que en una compra. Es informativo y
+  /// NO entra a `getSucursalProductCosts`: el costo del producto lo siguen fijando las compras.
+  /// Si una bonificacion moviera el costo, regalar mercancia abarataria el platillo.
+  computedUnitCost  Decimal      @default(0) @db.Decimal(14, 6)
+  supplierId        String?
+  supplier          Supplier?    @relation(fields: [supplierId], references: [id])
+  /// Folio del papel del proveedor, tal cual viene. Si no se captura se guarda el folio interno
+  /// (BON-0007), para que el campo nunca quede vacio al buscar.
+  invoiceFolio      String?
+  /// Comentario libre del renglon (ej. "por la merma de la semana pasada").
+  comment           String?
+  createdByUserId   String?
+  createdBy         User?        @relation("BonificacionCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt         DateTime     @default(now())
+
+  @@index([organizationId, folio])
+  @@index([organizationId, invoiceFolio])
+  @@index([organizationId, date])
+  @@index([sucursalId, date])
+  @@index([productId])
+  @@index([supplierId])
+  @@index([warehouseId])
+  @@map("bonificaciones")
+}
+
+/// La evidencia de una bonificacion: el PDF (o la foto) del papel con que llego.
+///
+/// Va por folio y no por renglon, igual que el documento de una compra: el papel es de la
+/// bonificacion entera, no de cada producto. Se permiten varios porque una evidencia puede ser
+/// mas de una hoja.
+model BonificacionDocument {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id])
+  sucursalId      String
+  sucursal        Sucursal     @relation(fields: [sucursalId], references: [id])
+  folio           Int
+  mimeType        String
+  /// Nombre del archivo como venia, cuando lo traia.
+  nombre          String?
+  contenido       Bytes
+  createdByUserId String?
+  createdBy       User?        @relation("BonificacionDocumentCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime     @default(now())
+
+  @@index([organizationId, folio])
+  @@map("bonificacion_documents")
+}
+
+/// Bitacora de una bonificacion: quien la registro, quien le movio algo despues y a que hora.
+///
+/// Misma razon que en las compras: esto mueve existencia de verdad, y una entrada de mercancia
+/// que nadie pago es justo la que hay que poder explicar despues. Va por folio porque un
+/// renglon --y la bonificacion entera-- se pueden borrar, y ese es el movimiento que mas
+/// importa conservar.
+model BonificacionActivity {
+  id              String                   @id @default(cuid())
+  organizationId  String
+  organization    Organization             @relation(fields: [organizationId], references: [id])
+  sucursalId      String
+  sucursal        Sucursal                 @relation(fields: [sucursalId], references: [id])
+  folio           Int
+  type            BonificacionActivityType
+  /// Ya redactado y en espanol, con lo que cambio y de que a que. Se guarda hecho texto para que
+  /// siga diciendo lo mismo dentro de un anio, aunque el producto se haya renombrado.
+  message         String
+  createdByUserId String?
+  createdBy       User?                    @relation("BonificacionActivityCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime                 @default(now())
+
+  @@index([organizationId, folio, createdAt])
+  @@map("bonificacion_activities")
+}
+
+enum BonificacionActivityType {
+  REGISTRADA
+  RENGLON_AGREGADO
+  RENGLON_EDITADO
+  RENGLON_BORRADO
+  DATOS_EDITADOS
+  BORRADA
 }
 
 /// Bitacora de una tablajeria: quien la registro, quien la corrigio despues y que cambio.

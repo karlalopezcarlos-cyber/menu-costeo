@@ -175,8 +175,8 @@ export async function puedeCambiarElPorOmision(
  *
  * Se pregunta tabla por tabla y se corta en la primera que conteste, porque la respuesta util es
  * "si, y son compras": un numero exacto no cambiaria la decision y costaria contar millones de
- * renglones. Estan las siete tablas que mueven inventario, no una muestra: basta con que a una
- * se le mueva la historia para que el saldo mienta.
+ * renglones. Estan TODAS las tablas que mueven inventario, no una muestra: basta con que a una
+ * se le mueva la historia para que el saldo mienta. Si algun dia nace otra, va aqui tambien.
  */
 async function hayHistoriaSinAlmacen(
   sucursalId: string,
@@ -188,6 +188,9 @@ async function hayHistoriaSinAlmacen(
     return "conteos de inventario";
   }
   if (await cliente.purchase.findFirst({ where: donde, select: { id: true } })) return "compras";
+  if (await cliente.bonificacion.findFirst({ where: donde, select: { id: true } })) {
+    return "bonificaciones";
+  }
   if (await cliente.wasteEntry.findFirst({ where: donde, select: { id: true } })) {
     return "consumos y mermas";
   }

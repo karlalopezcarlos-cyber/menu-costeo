@@ -61,6 +61,20 @@ export type IncomeStatementResult = {
   inventarioInicial: GroupAmounts;
   entradasDesdeOtraSucursal: GroupAmounts;
   compras: GroupAmounts;
+  /**
+   * Lo que el proveedor regalo en el periodo, valuado a lo que valia.
+   *
+   * ES INFORMATIVO Y NO SE SUMA A NADA. No entra a `existencia` ni al costo de ventas, y esa
+   * omision es deliberada: la mercancia regalada si esta en el conteo final (ahi esta
+   * fisicamente), y como no hay compra que la pague, el costo de ventas --inicial + entradas +
+   * compras - final-- baja solo por su valor. Eso es exactamente lo que paso: te regalaron
+   * mercancia y te costo menos vender. Meterla como entrada dejaria el costo igual que si la
+   * hubieras comprado y esconderia el beneficio.
+   *
+   * El renglon existe para que esa baja tenga explicacion a la vista. Sin el, el costo cae tres
+   * puntos un mes y nadie sabe por que.
+   */
+  bonificaciones: GroupAmounts;
   existencia: GroupAmounts;
   inventarioFinal: GroupAmounts;
   /// Salidas que no son venta: cortesias, consumo de personal y pruebas de cocina. Salieron del
@@ -299,6 +313,15 @@ export function buildIncomeStatementRows(result: IncomeStatementResult): IncomeS
       ? [buildRow("IVA de ventas internas", result.ivaVentasInternas, "none", con())]
       : [];
 
+  // Lo bonificado va pegado debajo de "Compras directas" y SOLO cuando hay: un cero ahi seria un
+  // renglon que seis de siete negocios no necesitan. No se suma a nada --ver
+  // IncomeStatementResult.bonificaciones-- y esta para explicar por que bajo el costo: la
+  // mercancia regalada entro al conteo final sin una compra que la pague.
+  const bonificadas =
+    result.bonificaciones.consolidado !== 0
+      ? [buildRow("Bonificaciones del proveedor", result.bonificaciones, "none", con())]
+      : [];
+
   // Periodo abierto: hay conteo inicial, compras, traspasos y ventas, pero no hay conteo final.
   // Todo eso se puede leer tal cual; lo que no se puede es el costo de ventas, que sale de
   // restar un inventario final que todavia no existe, ni la variacion, que lo compara contra el
@@ -313,6 +336,7 @@ export function buildIncomeStatementRows(result: IncomeStatementResult): IncomeS
       buildRow("Inventario inicial", result.inventarioInicial, "none", con()),
       buildRow("Otras compras", result.entradasDesdeOtraSucursal, "none", con()),
       buildRow("Compras directas", result.compras, "costPct", con({ ventaTotal: result.ventaTotal })),
+      ...bonificadas,
       buildRow("Creditos al costo", result.creditosYMermas, "costPct", con({
         ventaTotal: result.ventaTotal,
       })),
@@ -354,6 +378,7 @@ export function buildIncomeStatementRows(result: IncomeStatementResult): IncomeS
     buildRow("Inventario inicial", result.inventarioInicial, "none", con()),
     buildRow("Otras compras", result.entradasDesdeOtraSucursal, "none", con()),
     buildRow("Compras directas", result.compras, "costPct", con({ ventaTotal: result.ventaTotal })),
+    ...bonificadas,
     // "Existencia" (inicial + entradas + compras) se sigue calculando porque el costo de ventas
     // sale de ahi, pero no se muestra: es un subtotal intermedio que nadie lee y que solo hace
     // mas larga la tabla.
@@ -489,6 +514,8 @@ export const INCOME_STATEMENT_ROW_DESCRIPTIONS: Record<string, string> = {
     "Impuesto trasladado a las otras sucursales. Desglose: en la vista con IVA ya esta dentro de Otras ventas, y en la vista sin IVA no entra a ninguna suma.",
   "Compras directas":
     "Compras de producto del periodo (el % es respecto a la Venta total), que aqui va del dia siguiente al conteo inicial hasta el dia del conteo final: no es el mes de calendario. Lo comprado el dia del conteo inicial ya esta dentro de ese conteo y cuenta en el periodo anterior. NO incluye las compras de categorias marcadas como gasto en Configuracion > Categorias (agua, gas, desechables, limpieza): esas se van completas al bloque de gastos. Por eso este renglon suele ser menor que el total del modulo de Compras para las mismas fechas, y la diferencia entre los dos es exactamente lo que se compro en categorias de gasto.",
+  "Bonificaciones del proveedor":
+    "Lo que el proveedor regalo en el periodo, valuado a lo que valia. ES INFORMATIVO: no se suma a ningun renglon de este reporte. La mercancia regalada si esta en el conteo final, porque fisicamente esta en el almacen, y como no hay compra que la pague, el costo de ventas baja solo por este mismo valor. Eso es lo que de verdad paso: te regalaron mercancia y te costo menos vender. Este renglon existe para que esa baja tenga explicacion y nadie tenga que adivinar por que cayo el costo. No genera cuenta por pagar y no cambia el costo del producto.",
   "Inventario final": "Valor de los productos contados en el conteo de inventario final del periodo.",
   "Costo de ventas":
     "Lo que salio del almacen en el periodo: inventario inicial + otras compras + compras directas - inventario final. Es todo lo que salio, se haya vendido o no: la merma y las cortesias todavia estan aqui adentro, y se leen en el renglon de abajo. El % es respecto a la Venta total.",
@@ -715,6 +742,7 @@ export async function computeIncomeStatement(
     requisicionesOut,
     requisicionesIn,
     purchases,
+    bonificacionesDelPeriodo,
     gastos,
     payments,
     ingresosManuales,
@@ -743,6 +771,12 @@ export async function computeIncomeStatement(
     }),
     prisma.purchase.findMany({
       where: { sucursalId, purchaseDate: dateFilter },
+      include: { product: { include: { category: true } } },
+    }),
+    // Lo bonificado del periodo. Solo para el renglon informativo: no se suma a la existencia ni
+    // al costo de ventas (ver IncomeStatementResult.bonificaciones).
+    prisma.bonificacion.findMany({
+      where: { sucursalId, date: dateFilter },
       include: { product: { include: { category: true } } },
     }),
     prisma.expense.findMany({
@@ -917,6 +951,14 @@ export async function computeIncomeStatement(
     }
     addTo(compras, purchase.product.category?.costGroupId ?? null, new Decimal(purchase.totalPrice));
   }
+
+  // Lo regalado, por grupo, y nada mas: no se le suma a `compras` ni a `existencia`. Sin IVA
+  // aunque la vista sea conIva, porque una bonificacion no genera cuenta por pagar y por lo
+  // tanto no hay impuesto que trasladar: lo que se reporta es lo que valia la mercancia.
+  const bonificaciones = zeroAmounts();
+  for (const bono of bonificacionesDelPeriodo) {
+    addTo(bonificaciones, bono.product.category?.costGroupId ?? null, new Decimal(bono.totalPrice));
+  }
   // El gasto se captura sin impuesto, igual que una compra, asi que aqui se le suma. Cada uno
   // trae su propia tasa congelada porque no todos lo causan: la renta si, la nomina no.
   for (const gasto of gastos) {
@@ -1053,6 +1095,7 @@ export async function computeIncomeStatement(
     inventarioInicial,
     entradasDesdeOtraSucursal,
     compras,
+    bonificaciones,
     inventarioFinal,
     creditosAlCosto,
     mermas,
@@ -1108,6 +1151,7 @@ export async function computeIncomeStatement(
     inventarioInicial,
     entradasDesdeOtraSucursal,
     compras,
+    bonificaciones,
     existencia,
     inventarioFinal,
     creditosAlCosto,

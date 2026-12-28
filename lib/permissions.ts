@@ -35,8 +35,16 @@ export const PANEL_DEFS: { key: Panel; section: string; href: string; label: str
  * sobrestock y que falta contar-- sale de Inventario, asi que quien no puede ver Inventario
  * tampoco debe verlo resumido aqui. Un panel nuevo seria ademas un valor nuevo en el enum, o
  * sea una migracion, para no decidir nada distinto.
+ *
+ * Bonificaciones cuelga de Compras por decision del cliente: quien captura compras captura
+ * bonificaciones. Se puede separar despues --seria un valor nuevo en el enum Panel y una
+ * migracion-- sin tocar ninguna pantalla, porque el unico lugar que decide quien entra es esta
+ * lista.
  */
-const SECCIONES_PRESTADAS: [string, Panel][] = [["alertas", "INVENTORY"]];
+const SECCIONES_PRESTADAS: [string, Panel][] = [
+  ["alertas", "INVENTORY"],
+  ["bonificaciones", "PURCHASES"],
+];
 
 const SECTION_TO_PANEL = new Map<string, Panel>([
   ...PANEL_DEFS.map((p) => [p.section, p.key] as [string, Panel]),

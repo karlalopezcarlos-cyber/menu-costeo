@@ -5,6 +5,7 @@ import { computeItemKardex, type ItemType } from "@/lib/audit";
 
 const TYPE_LABELS: Record<string, string> = {
   compra: "Compra",
+  bonificacion: "Bonificacion",
   merma: "Merma",
   venta: "Venta",
   produccion_entrada: "Produccion",
@@ -18,6 +19,9 @@ const TYPE_LABELS: Record<string, string> = {
 
 const TYPE_STYLES: Record<string, string> = {
   compra: "bg-emerald-100 text-emerald-700",
+  // Verde como la compra porque es una entrada, pero mas claro: entro mercancia, nada mas que
+  // sin pagarla.
+  bonificacion: "bg-lime-100 text-lime-700",
   merma: "bg-red-100 text-red-700",
   venta: "bg-blue-100 text-blue-700",
   produccion_entrada: "bg-purple-100 text-purple-700",

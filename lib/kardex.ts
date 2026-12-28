@@ -20,6 +20,7 @@ import {
 import type { Cliente } from "@/lib/gente/sucursal";
 import { ZONA_HORARIA } from "@/lib/format";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
+import { formatBonificacionFolio } from "@/lib/bonificaciones/folio";
 import { formatPortioningFolio } from "@/lib/portioning/query";
 import { formatRequisicionFolio } from "@/lib/requisitions/folio";
 import {
@@ -212,6 +213,7 @@ export async function loadKardexRows(
     products,
     recipes,
     purchases,
+    bonificaciones,
     wasteEntries,
     requisicionesOut,
     requisicionesIn,
@@ -236,6 +238,21 @@ export async function loadKardexRows(
           where: {
             sucursalId,
             purchaseDate: rango,
+            ...(filtroProducto ? { productId: filtroProducto } : {}),
+            AND: [deEsteAlmacen],
+          },
+          include: { supplier: { select: { name: true } }, createdBy: USER_SELECT },
+        }),
+    // La mercancia que el proveedor regalo. Esta aqui y no en la consulta de arriba porque es
+    // otra tabla a proposito (ver el modelo Bonificacion), pero para el inventario es lo mismo
+    // que una compra: entro al almacen y el teorico tiene que decirlo, o el conteo siguiente
+    // marcaria un sobrante que nadie puede explicar. Solo los productos se bonifican.
+    filtroSubreceta
+      ? []
+      : cliente.bonificacion.findMany({
+          where: {
+            sucursalId,
+            date: rango,
             ...(filtroProducto ? { productId: filtroProducto } : {}),
             AND: [deEsteAlmacen],
           },
@@ -392,6 +409,37 @@ export async function loadKardexRows(
       qtyDelta: qtyInBase.toNumber(),
       userName: userLabel(purchase.createdBy),
       href: `/purchases/${purchase.folio}`,
+    });
+  }
+
+  for (const bono of bonificaciones) {
+    const product = productById.get(bono.productId);
+    if (!product) continue;
+    let qtyInBase: Decimal;
+    try {
+      qtyInBase = convertQty(
+        bono.presentationQty,
+        bono.presentationUnit as UnitValue,
+        product.baseUnit as UnitValue,
+      );
+    } catch {
+      continue;
+    }
+    pushProducto({
+      id: `bonificacion-${bono.id}`,
+      dateValue: bono.date.getTime(),
+      dateLabel: dateLabelOf(bono.date),
+      timeLabel: timeLabelOf(bono.createdAt),
+      createdAtValue: bono.createdAt.getTime(),
+      articuloId: bono.productId,
+      type: "bonificacion",
+      reference: bono.invoiceFolio || formatBonificacionFolio(bono.folio),
+      detail: [bono.supplier?.name, bono.presentationLabel, bono.comment]
+        .filter(Boolean)
+        .join(" · "),
+      qtyDelta: qtyInBase.toNumber(),
+      userName: userLabel(bono.createdBy),
+      href: `/bonificaciones/${bono.folio}`,
     });
   }
 

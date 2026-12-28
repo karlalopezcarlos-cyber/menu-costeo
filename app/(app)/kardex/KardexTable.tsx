@@ -14,6 +14,9 @@ import type { AlmacenParaCapturar } from "@/lib/almacenes/captura";
 
 const TYPE_STYLES: Record<string, string> = {
   compra: "bg-emerald-100 text-emerald-700",
+  // Verde como la compra porque es una entrada, pero mas claro: entro mercancia, nada mas que
+  // sin pagarla.
+  bonificacion: "bg-lime-100 text-lime-700",
   requisicion_entrada: "bg-teal-100 text-teal-700",
   transformacion_entrada: "bg-indigo-100 text-indigo-700",
   transformacion_salida: "bg-indigo-100 text-indigo-700",
