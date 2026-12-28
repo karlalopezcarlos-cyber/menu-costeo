@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { requireSucursalContext } from "@/lib/tenant";
-import { cargarPendientesDeVincular } from "@/lib/ventas/pendientes";
+import {
+  cargarPendientesDeVincular,
+  contarNombresPendientes,
+} from "@/lib/ventas/pendientes";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import DescartarArchivo from "./DescartarArchivo";
 
@@ -10,10 +13,20 @@ function dia(d: Date): string {
 
 export default async function PendientesDeVincularPage() {
   const user = await requireSucursalContext();
-  const archivos = await cargarPendientesDeVincular(user.sucursalId);
+  const [archivos, totalNombres] = await Promise.all([
+    cargarPendientesDeVincular(user.sucursalId),
+    // El total NO es la suma de los archivos: un mismo nombre puede estar pendiente en dos, y
+    // resolverlo una vez lo arregla en los dos --`linkRowToRecipe` alcanza a todos los renglones
+    // de ese nombre en la sucursal, no solo a los del archivo que se esta mirando--. Sumando
+    // saldria 2 decisiones donde hay 1, y el numero de arriba dejaria de cuadrar con el del
+    // boton, que siempre conto nombres distintos. Se pregunta de la misma fuente que el boton
+    // para que nunca puedan decir cosas distintas.
+    contarNombresPendientes(user.sucursalId),
+  ]);
 
-  const totalNombres = archivos.reduce((suma, a) => suma + a.nombres, 0);
   const totalImporte = archivos.reduce((suma, a) => suma + a.importe, 0);
+  const sumaPorArchivo = archivos.reduce((suma, a) => suma + a.nombres, 0);
+  const hayRepetidos = sumaPorArchivo > totalNombres;
 
   return (
     <div className="max-w-4xl space-y-6">
@@ -60,6 +73,16 @@ export default async function PendientesDeVincularPage() {
             </strong>{" "}
             en {archivos.length} {archivos.length === 1 ? "archivo" : "archivos"} ·{" "}
             <strong className="font-semibold">{formatMoney(totalImporte)}</strong> sin contar.
+            {hayRepetidos && (
+              <>
+                {" "}
+                {sumaPorArchivo - totalNombres}{" "}
+                {sumaPorArchivo - totalNombres === 1
+                  ? "de ellos esta repetido"
+                  : "de ellos estan repetidos"}{" "}
+                en mas de un archivo: resolverlos una vez los arregla en todos.
+              </>
+            )}
           </p>
 
           <ul className="space-y-3">

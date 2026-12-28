@@ -20,6 +20,9 @@
  *  5. `ventasCargadas` distingue el archivo que no debio subirse --cero ventas, se puede
  *     descartar-- del que ya cargo ventas y nada mas le faltan nombres. Es lo que decide si el
  *     boton de descartar se pinta, y pintarlo de mas seria ofrecer borrar ventas buenas.
+ *  6. Un nombre pendiente en DOS archivos cuenta UNA vez en el total. Vincularlo alcanza a todos
+ *     los renglones de ese nombre en la sucursal, asi que es una sola decision; sumando archivo
+ *     por archivo diria dos, y el total de la pantalla dejaria de cuadrar con el del boton.
  */
 import { prisma } from "../lib/prisma";
 import {
@@ -114,6 +117,12 @@ async function main() {
     const b = await nuevo("PRUEBA pendientes B.xlsx");
     await renglon(b.id, "OTRA COSA PRUEBA", 5, 40, "MATCHED");
 
+    // Archivo C: trae un nombre NUEVO y uno que ya estaba pendiente en el archivo A. Entre los
+    // dos archivos hay 3 decisiones distintas que tomar, no 4.
+    const c = await nuevo("PRUEBA pendientes C.xlsx");
+    await renglon(c.id, "ALITAS PRUEBA", 2, 150, "PENDING");
+    await renglon(c.id, "SOLO EN EL C PRUEBA", 1, 80, "PENDING");
+
     const lista = await cargarPendientesDeVincular(suc.id, tx);
     const ahora = await contarNombresPendientes(suc.id, tx);
 
@@ -127,8 +136,8 @@ async function main() {
       "un archivo sin un solo pendiente se colo a la lista de pendientes",
     );
     afirmar(
-      lista.length === archivosAntes.length + 1,
-      `la lista deberia traer un archivo mas que al empezar: ${archivosAntes.length} -> ${lista.length}`,
+      lista.length === archivosAntes.length + 2,
+      `la lista deberia traer dos archivos mas que al empezar: ${archivosAntes.length} -> ${lista.length}`,
     );
 
     if (archivoA) {
@@ -157,10 +166,28 @@ async function main() {
       );
     }
 
-    // El numerito del boton suma nombres distintos de TODA la sucursal.
+    // --- 6. El repetido cuenta una sola vez --------------------------------------------------
+    const archivoC = lista.find((l) => l.batchId === c.id);
+    afirmar(!!archivoC, "el tercer archivo con pendientes no salio en la lista");
     afirmar(
-      ahora === antes + 2,
-      `el contador del boton dio ${ahora} y deberia ser ${antes + 2}`,
+      archivoC?.nombres === 2,
+      `el archivo C deberia traer 2 nombres y trajo ${archivoC?.nombres}`,
+    );
+
+    // Nombres distintos nuevos: COCA COLA, ALITAS y SOLO EN EL C. Tres, no cuatro: ALITAS esta
+    // pendiente en el A y en el C, y se resuelve de una sola vez.
+    afirmar(
+      ahora === antes + 3,
+      `el contador del boton dio ${ahora} y deberia ser ${antes + 3}: ALITAS esta en dos archivos y es UNA decision`,
+    );
+
+    // Y que de verdad el repetido sea el que hace la diferencia: sumando archivo por archivo
+    // saldria uno mas. Es justo el numero que la pantalla ya no usa.
+    const sumaPorArchivo = lista.reduce((suma, a) => suma + a.nombres, 0);
+    const sumaAntes = archivosAntes.reduce((suma, a) => suma + a.nombres, 0);
+    afirmar(
+      sumaPorArchivo === sumaAntes + 4,
+      `sumando archivo por archivo deberian salir ${sumaAntes + 4} y salieron ${sumaPorArchivo}`,
     );
   });
 
