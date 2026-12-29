@@ -216,7 +216,13 @@ async function contraLaBase() {
       },
     });
 
-    const despues = await computeInventarioAlCorte(org, suc.id, hoy, {}, tx);
+    const despues = await computeInventarioAlCorte(
+      org,
+      suc.id,
+      hoy,
+      { catalogoCompleto: true },
+      tx,
+    );
     const filaMezcla = despues.rows.find(
       (r) => r.articuloTipo === "subreceta" && r.articuloId === mezcla.id,
     );
@@ -271,16 +277,42 @@ async function contraLaBase() {
     casi(planMixto.aProducir, 3, "y los otros 3 se producen");
 
     // --- 6. Borrar la transformacion deshace su produccion --------------------------------
+    // Se mide el ANTES y el DESPUES, no el absoluto: para este punto la prueba ya metio una
+    // produccion de 5 kg aparte --que gasta 4 kg de molida y NO debe deshacerse-- y afirmar un
+    // cero aqui estaria exigiendo que borrar la transformacion se llevara tambien lo ajeno.
+    const antesDeBorrar = await computeInventarioAlCorte(
+      org,
+      suc.id,
+      hoy,
+      { catalogoCompleto: true },
+      tx,
+    );
+    const molidaAntes = antesDeBorrar.rows.find((r) => r.articuloId === molida)?.saldo ?? 0;
+
     await tx.portioningEntry.delete({ where: { id: entry.id } });
     const colgadas = await tx.productionEntry.count({ where: { portioningEntryId: entry.id } });
     afirmar(colgadas === 0, `quedaron ${colgadas} producciones huerfanas tras borrar`);
 
-    const alBorrar = await computeInventarioAlCorte(org, suc.id, hoy, {}, tx);
-    const molidaDespues = alBorrar.rows.find((r) => r.articuloId === molida);
+    const alBorrar = await computeInventarioAlCorte(
+      org,
+      suc.id,
+      hoy,
+      { catalogoCompleto: true },
+      tx,
+    );
+    const molidaDespues = alBorrar.rows.find((r) => r.articuloId === molida)?.saldo ?? 0;
     casi(
-      molidaDespues?.saldo ?? 999,
-      0,
-      "borrada la transformacion, la molida que su produccion gasto volvio",
+      molidaDespues - molidaAntes,
+      0.8,
+      "borrada la transformacion, volvio la molida que gasto su produccion (0.8) y nada mas",
+    );
+    const mezclaAlBorrar = alBorrar.rows.find(
+      (r) => r.articuloTipo === "subreceta" && r.articuloId === mezcla.id,
+    );
+    casi(
+      mezclaAlBorrar?.saldo ?? -999,
+      5,
+      "y la mezcla se queda con los 5 kg que se produjeron aparte, sin tocar",
     );
 
     // --- 7. Mezcla ANIDADA ------------------------------------------------------------------
