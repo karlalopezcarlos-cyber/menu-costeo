@@ -1,6 +1,7 @@
 "use client";
 
 import { leerOrigen, valorDeOrigen } from "@/lib/transformaciones/origen";
+import SearchableSelect, { type ComboOption } from "@/app/(app)/_components/SearchableSelect";
 import type { MezclaDeTransformacion } from "@/lib/transformation-options";
 import { useActionState, useMemo, useState } from "react";
 import Link from "next/link";
@@ -69,6 +70,52 @@ export default function TemplateForm({
 
   const porId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
 
+  /**
+   * Lo que se puede elegir, para el buscador.
+   *
+   * Las mezclas van primero y marcadas: son pocas y son lo nuevo, y con el catalogo entero
+   * debajo se perderian. La linea chica lleva la categoria, y el buscador tambien busca ahi,
+   * asi que teclear "pollo" o "abarrotes" filtra aunque el nombre no lo diga.
+   *
+   * No hay filtro previo que valga: ninguna organizacion ha marcado una sola categoria como
+   * transformable --0 de 28 en THUNDER WINGS-- asi que el recorte por categoria nunca entra y
+   * la lista eran los 352 productos completos, cuentas de gasto incluidas. Lo que lo arregla
+   * es poder teclear.
+   */
+  const opcionesDeEntrada = useMemo<ComboOption[]>(
+    () => [
+      ...mezclas.map((m) => ({
+        id: valorDeOrigen("mezcla", m.id),
+        label: m.name,
+        hint: m.costeable ? "Mezcla (subreceta)" : "Mezcla · sin costo, revisa su receta",
+      })),
+      ...elegibles.map((p) => ({
+        id: valorDeOrigen("producto", p.id),
+        label: p.name,
+        hint: [p.categoryName, p.isProcessed ? "de proceso" : null].filter(Boolean).join(" · "),
+      })),
+    ],
+    [mezclas, elegibles],
+  );
+
+  /** Lo que puede salir: productos nada mas, y nunca el mismo que entro. */
+  const opcionesDeSalida = useMemo<ComboOption[]>(() => {
+    const entra = sourceId ? leerOrigen(sourceId) : null;
+    const fuera = entra?.tipo === "producto" ? entra.id : null;
+    return elegibles
+      .filter((p) => p.id !== fuera)
+      .map((p) => ({
+        id: p.id,
+        label: p.name,
+        hint: [
+          p.categoryName,
+          p.portionQty ? `${p.portionQty} ${p.portionUnit ?? ""}`.trim() : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      }));
+  }, [elegibles, sourceId]);
+
   /** Lo que entra, venga de un producto o de una mezcla: aqui solo se usa para el nombre. */
   const source = useMemo(() => {
     const elegido = sourceId ? leerOrigen(sourceId) : null;
@@ -100,34 +147,14 @@ export default function TemplateForm({
         <label htmlFor="sourceProductId" className="text-sm font-medium text-neutral-700">
           Que entra
         </label>
-        <select
+        <SearchableSelect
           id="sourceProductId"
           name="sourceProductId"
-          required
+          options={opcionesDeEntrada}
           value={sourceId}
-          onChange={(e) => setSourceId(e.target.value)}
-          className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-        >
-          <option value="">Elige que entra</option>
-          <optgroup label="Productos">
-            {elegibles.map((p) => (
-              <option key={p.id} value={valorDeOrigen("producto", p.id)}>
-                {p.name}
-                {p.isProcessed ? " (de proceso)" : ""}
-              </option>
-            ))}
-          </optgroup>
-          {mezclas.length > 0 && (
-            <optgroup label="Mezclas (subrecetas)">
-              {mezclas.map((m) => (
-                <option key={m.id} value={valorDeOrigen("mezcla", m.id)}>
-                  {m.name}
-                  {m.costeable ? "" : " (sin costo: revisa su receta)"}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
+          onChange={setSourceId}
+          placeholder="Teclea el producto o la mezcla..."
+        />
       </div>
 
       <div className="space-y-2">
@@ -182,26 +209,19 @@ export default function TemplateForm({
             source && output ? resolveRefQtyPerUnit(source.baseUnit, output) : null;
           return (
             <div key={row.key} className="flex items-center gap-2">
-              <select
-                name="outputProductId"
-                value={row.productId}
-                onChange={(e) =>
-                  setRows((prev) =>
-                    prev.map((r) => (r.key === row.key ? { ...r, productId: e.target.value } : r)),
-                  )
-                }
-                className="flex-1 rounded-md border border-neutral-200 px-2 py-2 text-sm"
-              >
-                <option value="">Elige el producto</option>
-                {elegibles
-                  .filter((p) => p.id !== sourceId)
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                      {p.portionQty ? ` · ${p.portionQty} ${p.portionUnit ?? ""}` : ""}
-                    </option>
-                  ))}
-              </select>
+              <div className="flex-1">
+                <SearchableSelect
+                  name="outputProductId"
+                  options={opcionesDeSalida}
+                  value={row.productId}
+                  onChange={(id) =>
+                    setRows((prev) =>
+                      prev.map((r) => (r.key === row.key ? { ...r, productId: id } : r)),
+                    )
+                  }
+                  placeholder="Teclea el producto que sale..."
+                />
+              </div>
               <div className="flex items-center gap-1">
                 <input
                   name="outputRefQty"

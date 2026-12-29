@@ -26,7 +26,7 @@ export async function loadTransformationProducts(
     orderBy: { name: "asc" },
     include: {
       extrasRecipe: { select: { id: true, name: true } },
-      category: { select: { isTransformable: true } },
+      category: { select: { name: true, isTransformable: true } },
     },
   });
 
@@ -53,6 +53,7 @@ export async function loadTransformationProducts(
     baseUnitLabel: UNIT_LABELS[product.baseUnit as UnitValue],
     isProcessed: product.isProcessed,
     isTransformable: product.category?.isTransformable ?? false,
+    categoryName: product.category?.name ?? null,
     currentUnitCost: product.currentUnitCost.toString(),
     grossUnitCost: removeYieldFactor(
       product.currentUnitCost.toString(),

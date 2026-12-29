@@ -10,12 +10,19 @@ export type ComboOption = {
 };
 
 export default function SearchableSelect({
+  id,
   name,
   options,
   value,
   onChange,
   placeholder = "Buscar...",
 }: {
+  /**
+   * Para que un <label htmlFor> siga apuntando a algo cuando este componente reemplaza a un
+   * <select>. Cae en el campo que se ve y se teclea, no en el oculto que viaja: el oculto no
+   * recibe foco y hacer clic en la etiqueta no haria nada.
+   */
+  id?: string;
   name: string;
   options: ComboOption[];
   value: string;
@@ -98,6 +105,7 @@ export default function SearchableSelect({
     <div ref={containerRef} className="relative">
       <input type="hidden" name={name} value={value} />
       <input
+        id={id}
         type="text"
         value={open ? query : (selected?.label ?? "")}
         onChange={(e) => {

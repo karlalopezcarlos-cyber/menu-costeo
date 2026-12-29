@@ -68,6 +68,7 @@ function ficha(
     baseUnitLabel: "KG",
     isProcessed: false,
     isTransformable: true,
+    categoryName: null,
     currentUnitCost: "0",
     grossUnitCost: "20",
     yieldPercentage: "100",

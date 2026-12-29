@@ -4,6 +4,7 @@ import { useActionState, useMemo, useState } from "react";
 import Link from "next/link";
 import Decimal from "decimal.js";
 import { leerOrigen, valorDeOrigen } from "@/lib/transformaciones/origen";
+import SearchableSelect, { type ComboOption } from "@/app/(app)/_components/SearchableSelect";
 import type { MezclaDeTransformacion } from "@/lib/transformation-options";
 import { formatMoney } from "@/lib/format";
 import { blockEnterSubmit } from "@/lib/ui/block-enter-submit";
@@ -206,6 +207,30 @@ export default function TransformationForm({
     return mezclas.filter((m) => ids.has(m.id));
   }, [mezclas, templates, soloPlantillas, elegido]);
 
+  /**
+   * Lo que puede entrar, para el buscador: las mezclas primero y marcadas, luego los productos
+   * con su categoria en la linea chica (el buscador tambien busca ahi).
+   *
+   * Hace falta de verdad: ninguna organizacion ha marcado una sola categoria como
+   * transformable --0 de 28 en THUNDER WINGS-- asi que el recorte por categoria nunca entra y
+   * la lista eran los 352 productos completos, con cuentas de gasto adentro.
+   */
+  const opcionesDeEntrada = useMemo<ComboOption[]>(
+    () => [
+      ...mezclasOfrecidas.map((m) => ({
+        id: valorDeOrigen("mezcla", m.id),
+        label: m.name,
+        hint: m.costeable ? "Mezcla (subreceta)" : "Mezcla · sin costo, revisa su receta",
+      })),
+      ...origenes.map((p) => ({
+        id: valorDeOrigen("producto", p.id),
+        label: p.name,
+        hint: [p.categoryName, p.isProcessed ? "de proceso" : null].filter(Boolean).join(" · "),
+      })),
+    ],
+    [mezclasOfrecidas, origenes],
+  );
+
   /** Productos que pueden salir: los de las plantillas que parten de lo que entro. */
   const salidasPermitidas = useMemo(() => {
     if (!soloPlantillas) return null;
@@ -236,6 +261,28 @@ export default function TransformationForm({
       resto: candidatos.filter((p) => p.defaultSourceProductId !== productoElegidoId),
     };
   }, [products, productoElegidoId, salidasPermitidas, rows]);
+
+  /**
+   * Lo que puede salir, para el buscador.
+   *
+   * Los "sugeridos" --lo que normalmente sale de lo que entro-- siguen arriba y ahora lo dicen
+   * en la linea chica. Antes eran un optgroup, y un buscador plano los habria perdido: son el
+   * 90% de las capturas y merecen seguir primero.
+   */
+  const opcionesDeSalida = useMemo<ComboOption[]>(() => {
+    const pista = (p: TransformationProduct, cabecera: string | null) =>
+      [cabecera, p.categoryName, p.portionQty ? `porcion de ${p.portionQty} ${p.portionUnit ?? ""}`.trim() : null]
+        .filter(Boolean)
+        .join(" · ");
+    return [
+      ...sugeridos.map((p) => ({
+        id: p.id,
+        label: p.name,
+        hint: pista(p, source ? `Sale normalmente de ${source.name}` : null),
+      })),
+      ...resto.map((p) => ({ id: p.id, label: p.name, hint: pista(p, null) })),
+    ];
+  }, [sugeridos, resto, source]);
 
   /**
    * Cuanto del producto que entra lleva cada unidad que sale. Manda el tecleado, luego la
@@ -501,46 +548,17 @@ export default function TransformationForm({
           <label htmlFor="sourceProductId" className="text-sm font-medium text-neutral-700">
             Que entro
           </label>
-          <select
+          <SearchableSelect
             id="sourceProductId"
             name="sourceProductId"
-            required
+            options={opcionesDeEntrada}
             value={sourceId}
-            onChange={(e) => {
-              setSourceId(e.target.value);
+            onChange={(id) => {
+              setSourceId(id);
               setTemplateId("");
             }}
-            className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
-          >
-            <option value="">Elige que entro</option>
-            {mezclasOfrecidas.length > 0 ? (
-              <>
-                <optgroup label="Productos">
-                  {origenes.map((p) => (
-                    <option key={p.id} value={valorDeOrigen("producto", p.id)}>
-                      {p.name}
-                      {p.isProcessed ? " (de proceso)" : ""}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Mezclas (subrecetas)">
-                  {mezclasOfrecidas.map((m) => (
-                    <option key={m.id} value={valorDeOrigen("mezcla", m.id)}>
-                      {m.name}
-                      {m.costeable ? "" : " (sin costo: revisa su receta)"}
-                    </option>
-                  ))}
-                </optgroup>
-              </>
-            ) : (
-              origenes.map((p) => (
-                <option key={p.id} value={valorDeOrigen("producto", p.id)}>
-                  {p.name}
-                  {p.isProcessed ? " (de proceso)" : ""}
-                </option>
-              ))
-            )}
-          </select>
+            placeholder="Teclea el producto o la mezcla..."
+          />
         </div>
         <div className="space-y-1">
           <label htmlFor="initialQty" className="text-sm font-medium text-neutral-700">
@@ -622,40 +640,21 @@ export default function TransformationForm({
               return (
                 <tr key={row.key} className="border-t border-neutral-100">
                   <td className="px-4 py-2 align-top">
-                    <select
+                    <SearchableSelect
                       name="outputProductId"
+                      options={opcionesDeSalida}
                       value={row.productId}
-                      onChange={(e) =>
+                      onChange={(id) =>
                         setRows((prev) =>
                           prev.map((r) =>
                             r.key === row.key
-                              ? { ...r, productId: e.target.value, ref: "", pesoTotal: "" }
+                              ? { ...r, productId: id, ref: "", pesoTotal: "" }
                               : r,
                           ),
                         )
                       }
-                      className="w-full rounded-md border border-neutral-200 px-2 py-1.5 text-sm"
-                    >
-                      <option value="">Elige el producto</option>
-                      {sugeridos.length > 0 && (
-                        <optgroup label={`Sale normalmente de ${source?.name ?? ""}`}>
-                          {sugeridos.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                              {p.portionQty ? ` · porcion de ${p.portionQty} ${p.portionUnit ?? ""}` : ""}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      <optgroup label={sugeridos.length > 0 ? "Los demas productos" : "Productos"}>
-                        {resto.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                            {p.portionQty ? ` · porcion de ${p.portionQty} ${p.portionUnit ?? ""}` : ""}
-                          </option>
-                        ))}
-                      </optgroup>
-                    </select>
+                      placeholder="Teclea el producto que salio..."
+                    />
                     {output?.extrasRecipeName && Number(output.extraCostPerUnit) > 0 && (
                       <p className="mt-1 text-xs text-neutral-500">
                         + {formatMoney(Number(output.extraCostPerUnit), 2)} de {output.extrasRecipeName}
