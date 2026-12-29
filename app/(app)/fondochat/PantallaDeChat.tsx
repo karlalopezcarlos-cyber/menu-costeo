@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import type { Bandeja, LecturaAjena, Mensaje } from "@/lib/chat/conversaciones";
+import type { Bandeja, DelOtroLado, LecturaAjena, Mensaje } from "@/lib/chat/conversaciones";
+import SenialDeVida from "@/app/(app)/_components/SenialDeVida";
 import { recadoDeVisto } from "@/lib/chat/visto";
 import { abrir, abrirGrupo, borrar, escribirle, mandar, refrescar, verBandeja } from "./actions";
 
@@ -31,6 +32,7 @@ export default function PantallaDeChat() {
   // conversacion sin escribir nada-- asi que viven en su propio estado.
   const [lecturas, setLecturas] = useState<LecturaAjena[]>([]);
   const [esGrupo, setEsGrupo] = useState(false);
+  const [otro, setOtro] = useState<DelOtroLado | null>(null);
   const [titulo, setTitulo] = useState("");
   const [texto, setTexto] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +57,7 @@ export default function PantallaDeChat() {
           if (r.mensajes) setMensajes(r.mensajes);
           if (r.lecturas !== undefined) setLecturas(r.lecturas);
           if (r.esGrupo !== undefined) setEsGrupo(r.esGrupo);
+          if (r.otro !== undefined) setOtro(r.otro);
         })
         .catch(() => {
           // Un tropiezo de red no saca un error rojo: al siguiente vuelve.
@@ -73,6 +76,7 @@ export default function PantallaDeChat() {
     titulo?: string;
     lecturas?: LecturaAjena[];
     esGrupo?: boolean;
+    otro?: DelOtroLado | null;
     bandeja?: Bandeja;
     id?: string;
   };
@@ -88,6 +92,7 @@ export default function PantallaDeChat() {
         // la ha leido nadie-- y con un `if` se quedaria pegado el "Visto" anterior.
         if (r.lecturas !== undefined) setLecturas(r.lecturas);
         if (r.esGrupo !== undefined) setEsGrupo(r.esGrupo);
+        if (r.otro !== undefined) setOtro(r.otro);
         if (r.titulo) setTitulo(r.titulo);
         if (r.id) setEnCual(r.id);
       } catch {
@@ -100,6 +105,7 @@ export default function PantallaDeChat() {
     setEnCual(id);
     setMensajes([]);
     setLecturas([]);
+    setOtro(null);
     aplicar(abrir(id));
   }
 
@@ -178,6 +184,11 @@ export default function PantallaDeChat() {
           <>
             <div className="border-b border-neutral-200 px-4 py-2.5">
               <p className="text-sm font-semibold text-neutral-900">{titulo || "..."}</p>
+              {otro?.lastSeenAt && (
+                <p className="mt-0.5 text-xs text-neutral-500">
+                  <SenialDeVida lastSeenAt={otro.lastSeenAt} />
+                </p>
+              )}
             </div>
             <div className="flex-1 space-y-2 overflow-y-auto px-4 py-3">
               {mensajes.length === 0 && (

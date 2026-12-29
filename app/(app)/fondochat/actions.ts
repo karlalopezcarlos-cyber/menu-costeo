@@ -6,6 +6,7 @@ import {
   avisoDeMensajes,
   cargarBandeja,
   leerConversacion,
+  type DelOtroLado,
   type LecturaAjena,
   type AvisoDeChat,
   type Bandeja,
@@ -19,6 +20,7 @@ import {
   mandarMensaje,
   marcarLeido,
 } from "@/lib/chat/mensajes";
+import { marcarVisto } from "@/lib/chat/presencia";
 
 /**
  * Las acciones de FondoChat: delgadas, como las de la libreta y el tablero.
@@ -35,11 +37,22 @@ type ConMensajes = {
   esGrupo?: boolean;
   /** Hasta donde leyeron los demas, para el renglon de "Visto". Lo pone leerConversacion. */
   lecturas?: LecturaAjena[];
+  /** Con quien hablo y cuando se le vio, para el "En linea". Nulo en el grupo. */
+  otro?: DelOtroLado | null;
   bandeja?: Bandeja;
 };
 
 async function quienSoy(): Promise<Quien> {
   const user = await requireSucursalContext();
+
+  // La senial de vida va aqui, en lo que TODAS las acciones del chat llaman primero: los dos
+  // relojes que ya corren --el del menu cada 15 s y el del panel cada 2 s-- pasan por aqui, asi
+  // que la presencia no estrena ni una peticion. Sin await a proposito seria peor: una escritura
+  // suelta puede quedarse a medias cuando la respuesta ya se fue, y esta es barata --una
+  // sentencia que casi siempre no toca ningun renglon, porque trae su propio filtro de un
+  // minuto--.
+  await marcarVisto(prisma, user.id);
+
   return {
     organizationId: user.organizationId,
     sucursalId: user.sucursalId,

@@ -64,6 +64,12 @@ export type LecturaAjena = {
   hasta: Date;
 };
 
+/** Con quien estoy hablando y cuando se le vio por ultima vez. Nulo en el grupo. */
+export type DelOtroLado = {
+  nombre: string;
+  lastSeenAt: Date | null;
+};
+
 export type Bandeja = {
   conversaciones: ResumenDeConversacion[];
   /** Con quien mas se puede empezar: la gente de la sucursal, menos yo. */
@@ -209,6 +215,7 @@ export async function leerConversacion(
   titulo?: string;
   esGrupo?: boolean;
   lecturas?: LecturaAjena[];
+  otro?: DelOtroLado | null;
 }> {
   const c = await alcanzable(cliente, quien, conversacionId);
   if (!c) return { error: "Esa conversacion no existe o no es tuya." };
@@ -233,12 +240,20 @@ export async function leerConversacion(
   // no ponerlo.
   const otrosParticipantes = await cliente.conversacionParticipante.findMany({
     where: { conversacionId: c.id, NOT: { userId: quien.userId } },
-    select: { lastReadAt: true, user: { select: { name: true, email: true } } },
+    // `lastSeenAt` viaja en esta misma consulta y no en una propia: la presencia no vale una
+    // vuelta mas a la base cada dos segundos.
+    select: {
+      lastReadAt: true,
+      user: { select: { name: true, email: true, lastSeenAt: true } },
+    },
   });
 
   const otroLado = c.esGrupo ? null : (otrosParticipantes[0] ?? null);
 
   return {
+    otro: otroLado
+      ? { nombre: nombreDe(otroLado.user), lastSeenAt: otroLado.user.lastSeenAt }
+      : null,
     lecturas: otrosParticipantes
       .filter((p): p is typeof p & { lastReadAt: Date } => p.lastReadAt !== null)
       .map((p) => ({ nombre: nombreDe(p.user), hasta: p.lastReadAt })),

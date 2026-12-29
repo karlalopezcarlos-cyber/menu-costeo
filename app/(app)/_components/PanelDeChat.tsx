@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import type { Bandeja, LecturaAjena, Mensaje } from "@/lib/chat/conversaciones";
 import { recadoDeVisto } from "@/lib/chat/visto";
+import type { DelOtroLado } from "@/lib/chat/conversaciones";
+import SenialDeVida from "@/app/(app)/_components/SenialDeVida";
 import {
   abrir,
   abrirGrupo,
@@ -64,6 +66,7 @@ export default function PanelDeChat({
   // moverse con eso.
   const [lecturas, setLecturas] = useState<LecturaAjena[]>([]);
   const [esGrupo, setEsGrupo] = useState(false);
+  const [otro, setOtro] = useState<DelOtroLado | null>(null);
   const [titulo, setTitulo] = useState("");
   const [texto, setTexto] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +96,7 @@ export default function PanelDeChat({
           if (r.mensajes) setMensajes(r.mensajes);
           if (r.lecturas !== undefined) setLecturas(r.lecturas);
           if (r.esGrupo !== undefined) setEsGrupo(r.esGrupo);
+          if (r.otro !== undefined) setOtro(r.otro);
         })
         .catch(() => {
           // Un tropiezo de red no tiene por que sacar un error rojo: al siguiente vuelve.
@@ -117,6 +121,7 @@ export default function PanelDeChat({
     titulo?: string;
     lecturas?: LecturaAjena[];
     esGrupo?: boolean;
+    otro?: DelOtroLado | null;
     bandeja?: Bandeja;
     id?: string;
   }) {
@@ -129,6 +134,7 @@ export default function PanelDeChat({
     // pegado cuando de verdad ya nadie ha leido.
     if (r.lecturas !== undefined) setLecturas(r.lecturas);
     if (r.esGrupo !== undefined) setEsGrupo(r.esGrupo);
+    if (r.otro !== undefined) setOtro(r.otro);
     if (r.titulo) setTitulo(r.titulo);
     if (r.id) setEnCual(r.id);
   }
@@ -147,6 +153,7 @@ export default function PanelDeChat({
     setEnCual(id);
     setMensajes([]);
     setLecturas([]);
+    setOtro(null);
     aplicar(abrir(id));
   }
 
@@ -164,6 +171,7 @@ export default function PanelDeChat({
     setEnCual(abrirEn);
     setMensajes([]);
     setLecturas([]);
+    setOtro(null);
     void abrir(abrirEn)
       .then((r) => {
         if (r.error) setError(r.error);
@@ -171,6 +179,7 @@ export default function PanelDeChat({
         if (r.mensajes) setMensajes(r.mensajes);
         if (r.lecturas !== undefined) setLecturas(r.lecturas);
         if (r.esGrupo !== undefined) setEsGrupo(r.esGrupo);
+        if (r.otro !== undefined) setOtro(r.otro);
         if (r.titulo) setTitulo(r.titulo);
       })
       .catch(() => setError("No se pudo abrir la conversacion. Intenta de nuevo."));
@@ -214,7 +223,13 @@ export default function PanelDeChat({
               {enLaLista ? "FondoChat" : titulo || "..."}
             </p>
             <p className="truncate text-xs text-neutral-500">
-              {enLaLista ? "Solo con gente de esta sucursal." : "Se borra solo a los 90 dias."}
+              {enLaLista ? (
+                "Solo con gente de esta sucursal."
+              ) : otro?.lastSeenAt ? (
+                <SenialDeVida lastSeenAt={otro.lastSeenAt} />
+              ) : (
+                "Se borra solo a los 90 dias."
+              )}
             </p>
           </div>
         </div>

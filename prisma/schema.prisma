@@ -559,6 +559,16 @@ model User {
   /// entra desde otra maquina espera encontrar su menu como lo dejo.
   menuFijado     String[]         @default([])
   isActive       Boolean          @default(true)
+  /// La ultima vez que esta persona dio senial de vida en Fondo, para el "En linea" del chat.
+  ///
+  /// Se escribe desde los relojes que YA corren --el del menu cada 15 s con el chat cerrado, el
+  /// del panel cada 2 s con el abierto-- y como mucho una vez por minuto por persona: la
+  /// actualizacion viene con su propio filtro de antiguedad, asi que casi siempre no toca ni un
+  /// renglon. Es un campo nuevo, pero no una peticion nueva.
+  ///
+  /// Nulo mientras no se haya visto nunca desde que esto existe. Eso NO quiere decir que la
+  /// persona no entre: quiere decir que no ha entrado desde el dia que se subio.
+  lastSeenAt     DateTime?
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
