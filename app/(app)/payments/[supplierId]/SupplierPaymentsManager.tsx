@@ -208,6 +208,30 @@ function FolioPaymentRow({
   const [showAbonoForm, setShowAbonoForm] = useState(false);
   const remaining = Math.max(row.total - row.abonado, 0);
 
+  /**
+   * Borra TODO lo abonado a este documento.
+   *
+   * Existe porque la palomita de "Pagado" solo se prende cuando el documento quedo cubierto por
+   * completo, asi que un abono parcial la dejaba apagada --y apagada no hay nada que apagar--.
+   * Quien se equivocaba al abonar se quedaba sin forma de deshacerlo, y el unico boton a la
+   * vista hacia lo contrario: prenderla liquida el resto.
+   */
+  function quitarAbonos() {
+    const aviso =
+      `Quitar lo abonado a ${row.invoiceFolio || row.folioLabel}?\n\n` +
+      `Se borran ${money(row.abonado)} de ${money(row.total)}: el documento vuelve a quedar ` +
+      `debiendose completo.\n\n` +
+      `Si el pago salio de una cuenta, su egreso tambien se quita.`;
+    if (!window.confirm(aviso)) return;
+    startTransition(async () => {
+      const formData = new FormData();
+      formData.set("supplierId", supplierId);
+      formData.set("docs", row.docKey);
+      const { error } = await resetFolios(formData);
+      if (error) avisarError(error);
+    });
+  }
+
   function togglePagado(checked: boolean) {
     // Quitar un pago no necesita cuenta; ponerlo si, aunque sea para decir que no se registra.
     if (checked && faltaDecidirCuenta()) return;
@@ -258,7 +282,25 @@ function FolioPaymentRow({
         <td className="px-4 py-3 text-neutral-500">{row.dateLabel}</td>
         <td className="px-4 py-3 text-right">{money(row.total)}</td>
         <td className="px-4 py-3 text-right text-neutral-500">
-          {row.abonado > 0 ? `${money(row.abonado)} de ${money(row.total)}` : "-"}
+          {row.abonado > 0 ? (
+            <>
+              <span>{`${money(row.abonado)} de ${money(row.total)}`}</span>
+              {/* Solo en el abono parcial: cuando ya esta pagado del todo, la palomita de
+                  "Pagado" es la que lo deshace y dos botones para lo mismo confunden. */}
+              {!row.isPaid && (
+                <button
+                  type="button"
+                  onClick={quitarAbonos}
+                  disabled={pending}
+                  className="mt-0.5 block w-full text-right text-xs text-neutral-400 transition-colors hover:text-red-600 disabled:opacity-40"
+                >
+                  Quitar lo abonado
+                </button>
+              )}
+            </>
+          ) : (
+            "-"
+          )}
         </td>
         <td className="px-4 py-3">
           {row.dueDateLabel ? (
