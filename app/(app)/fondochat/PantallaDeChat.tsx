@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import type { Bandeja, Mensaje } from "@/lib/chat/conversaciones";
+import type { Bandeja, LecturaAjena, Mensaje } from "@/lib/chat/conversaciones";
+import { recadoDeVisto } from "@/lib/chat/visto";
 import { abrir, abrirGrupo, borrar, escribirle, mandar, refrescar, verBandeja } from "./actions";
 
 /**
@@ -26,6 +27,10 @@ export default function PantallaDeChat() {
   const [bandeja, setBandeja] = useState<Bandeja | null>(null);
   const [enCual, setEnCual] = useState<string | null>(null);
   const [mensajes, setMensajes] = useState<Mensaje[]>([]);
+  // Igual que en el panel: las lecturas de los demas se mueven solas --el otro puede abrir la
+  // conversacion sin escribir nada-- asi que viven en su propio estado.
+  const [lecturas, setLecturas] = useState<LecturaAjena[]>([]);
+  const [esGrupo, setEsGrupo] = useState(false);
   const [titulo, setTitulo] = useState("");
   const [texto, setTexto] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +53,8 @@ export default function PantallaDeChat() {
         .then((r) => {
           if (r.bandeja) setBandeja(r.bandeja);
           if (r.mensajes) setMensajes(r.mensajes);
+          if (r.lecturas !== undefined) setLecturas(r.lecturas);
+          if (r.esGrupo !== undefined) setEsGrupo(r.esGrupo);
         })
         .catch(() => {
           // Un tropiezo de red no saca un error rojo: al siguiente vuelve.
@@ -64,6 +71,8 @@ export default function PantallaDeChat() {
     error?: string;
     mensajes?: Mensaje[];
     titulo?: string;
+    lecturas?: LecturaAjena[];
+    esGrupo?: boolean;
     bandeja?: Bandeja;
     id?: string;
   };
@@ -75,6 +84,10 @@ export default function PantallaDeChat() {
         setError(r.error ?? null);
         if (r.bandeja) setBandeja(r.bandeja);
         if (r.mensajes) setMensajes(r.mensajes);
+        // Contra undefined y no con `if (r.lecturas)`: una lista vacia SI es una respuesta --no
+        // la ha leido nadie-- y con un `if` se quedaria pegado el "Visto" anterior.
+        if (r.lecturas !== undefined) setLecturas(r.lecturas);
+        if (r.esGrupo !== undefined) setEsGrupo(r.esGrupo);
         if (r.titulo) setTitulo(r.titulo);
         if (r.id) setEnCual(r.id);
       } catch {
@@ -86,9 +99,11 @@ export default function PantallaDeChat() {
   function entrar(id: string) {
     setEnCual(id);
     setMensajes([]);
+    setLecturas([]);
     aplicar(abrir(id));
   }
 
+  const recado = recadoDeVisto(mensajes, lecturas, esGrupo);
   const grupo = bandeja?.conversaciones.find((c) => c.esGrupo) ?? null;
   const directas = bandeja?.conversaciones.filter((c) => !c.esGrupo) ?? [];
   const sinEstrenar = bandeja?.gente.filter((g) => g.conversacionId === null) ?? [];
@@ -171,6 +186,9 @@ export default function PantallaDeChat() {
               {mensajes.map((m) => (
                 <Globo key={m.id} mensaje={m} onBorrar={() => aplicar(borrar(m.id, enCual))} />
               ))}
+              {recado && (
+                <p className="px-1 text-right text-[11px] text-neutral-400">{recado}</p>
+              )}
               <div ref={finRef} />
             </div>
             <form

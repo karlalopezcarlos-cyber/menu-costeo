@@ -48,6 +48,22 @@ export type ResumenDeConversacion = {
   sinLeer: number;
 };
 
+/**
+ * Hasta donde leyo cada quien MENOS yo, para poder decir "Visto" bajo lo ultimo que escribi.
+ *
+ * Nace de una pregunta que se hizo sola en produccion: Gerardo le escribio a David, David no
+ * contesto en dos dias, y Gerardo acabo escribiendo "no te llego?". Si le habia llegado --el
+ * mensaje estaba guardado y entregado-- nada mas que David no habia abierto Fondo. Sin esto, el
+ * silencio del otro se lee como una falla del sistema, y entonces la gente se sale a WhatsApp.
+ *
+ * Es el dato que YA se guardaba para el numerito de no leidos (`lastReadAt`), nomas visto del
+ * otro lado. No cuesta un campo nuevo ni una escritura mas.
+ */
+export type LecturaAjena = {
+  nombre: string;
+  hasta: Date;
+};
+
 export type Bandeja = {
   conversaciones: ResumenDeConversacion[];
   /** Con quien mas se puede empezar: la gente de la sucursal, menos yo. */
@@ -187,7 +203,13 @@ export async function leerConversacion(
   quien: Quien,
   conversacionId: string,
   cliente: Cliente = prisma,
-): Promise<{ error?: string; mensajes?: Mensaje[]; titulo?: string; esGrupo?: boolean }> {
+): Promise<{
+  error?: string;
+  mensajes?: Mensaje[];
+  titulo?: string;
+  esGrupo?: boolean;
+  lecturas?: LecturaAjena[];
+}> {
   const c = await alcanzable(cliente, quien, conversacionId);
   if (!c) return { error: "Esa conversacion no existe o no es tuya." };
 
@@ -204,14 +226,22 @@ export async function leerConversacion(
     },
   });
 
-  const otroLado = c.esGrupo
-    ? null
-    : await cliente.conversacionParticipante.findFirst({
-        where: { conversacionId: c.id, NOT: { userId: quien.userId } },
-        select: { user: { select: { name: true, email: true } } },
-      });
+  // Los demas de esta conversacion y hasta donde leyeron. En la directa es una sola fila; en el
+  // grupo son las de quienes YA lo abrieron alguna vez --pertenecer al grupo se calcula, la fila
+  // solo nace al abrirlo--, asi que ahi "visto por 3" es un piso y no un censo. Se dice "Visto
+  // por 3" y nunca "3 de 5" justamente por eso: un denominador que no es exacto miente mas que
+  // no ponerlo.
+  const otrosParticipantes = await cliente.conversacionParticipante.findMany({
+    where: { conversacionId: c.id, NOT: { userId: quien.userId } },
+    select: { lastReadAt: true, user: { select: { name: true, email: true } } },
+  });
+
+  const otroLado = c.esGrupo ? null : (otrosParticipantes[0] ?? null);
 
   return {
+    lecturas: otrosParticipantes
+      .filter((p): p is typeof p & { lastReadAt: Date } => p.lastReadAt !== null)
+      .map((p) => ({ nombre: nombreDe(p.user), hasta: p.lastReadAt })),
     titulo: c.esGrupo
       ? "Todo el equipo"
       : otroLado

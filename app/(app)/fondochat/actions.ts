@@ -6,6 +6,7 @@ import {
   avisoDeMensajes,
   cargarBandeja,
   leerConversacion,
+  type LecturaAjena,
   type AvisoDeChat,
   type Bandeja,
   type Mensaje,
@@ -32,6 +33,8 @@ type ConMensajes = {
   mensajes?: Mensaje[];
   titulo?: string;
   esGrupo?: boolean;
+  /** Hasta donde leyeron los demas, para el renglon de "Visto". Lo pone leerConversacion. */
+  lecturas?: LecturaAjena[];
   bandeja?: Bandeja;
 };
 

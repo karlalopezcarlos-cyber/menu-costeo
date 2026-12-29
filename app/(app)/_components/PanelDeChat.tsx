@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
-import type { Bandeja, Mensaje } from "@/lib/chat/conversaciones";
+import type { Bandeja, LecturaAjena, Mensaje } from "@/lib/chat/conversaciones";
+import { recadoDeVisto } from "@/lib/chat/visto";
 import {
   abrir,
   abrirGrupo,
@@ -58,6 +59,11 @@ export default function PanelDeChat({
   const [bandeja, setBandeja] = useState<Bandeja | null>(null);
   const [enCual, setEnCual] = useState<string | null>(null);
   const [mensajes, setMensajes] = useState<Mensaje[]>([]);
+  // Hasta donde leyeron los demas. Se guarda aparte de los mensajes porque cambia por su cuenta:
+  // el otro puede abrir la conversacion sin que se diga nada nuevo, y el "Visto" tiene que
+  // moverse con eso.
+  const [lecturas, setLecturas] = useState<LecturaAjena[]>([]);
+  const [esGrupo, setEsGrupo] = useState(false);
   const [titulo, setTitulo] = useState("");
   const [texto, setTexto] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -85,6 +91,8 @@ export default function PanelDeChat({
         .then((r) => {
           if (r.bandeja) setBandeja(r.bandeja);
           if (r.mensajes) setMensajes(r.mensajes);
+          if (r.lecturas !== undefined) setLecturas(r.lecturas);
+          if (r.esGrupo !== undefined) setEsGrupo(r.esGrupo);
         })
         .catch(() => {
           // Un tropiezo de red no tiene por que sacar un error rojo: al siguiente vuelve.
@@ -107,6 +115,8 @@ export default function PanelDeChat({
     error?: string;
     mensajes?: Mensaje[];
     titulo?: string;
+    lecturas?: LecturaAjena[];
+    esGrupo?: boolean;
     bandeja?: Bandeja;
     id?: string;
   }) {
@@ -114,6 +124,11 @@ export default function PanelDeChat({
     else setError(null);
     if (r.bandeja) setBandeja(r.bandeja);
     if (r.mensajes) setMensajes(r.mensajes);
+    // Sin lista no es "no leyo nadie", es que la respuesta no venia de una conversacion: por eso
+    // se compara contra undefined y no se usa un `if (r.lecturas)`, que dejaria el "Visto" viejo
+    // pegado cuando de verdad ya nadie ha leido.
+    if (r.lecturas !== undefined) setLecturas(r.lecturas);
+    if (r.esGrupo !== undefined) setEsGrupo(r.esGrupo);
     if (r.titulo) setTitulo(r.titulo);
     if (r.id) setEnCual(r.id);
   }
@@ -131,6 +146,7 @@ export default function PanelDeChat({
   function entrar(id: string) {
     setEnCual(id);
     setMensajes([]);
+    setLecturas([]);
     aplicar(abrir(id));
   }
 
@@ -147,11 +163,14 @@ export default function PanelDeChat({
     vinoDe.current = abrirEn;
     setEnCual(abrirEn);
     setMensajes([]);
+    setLecturas([]);
     void abrir(abrirEn)
       .then((r) => {
         if (r.error) setError(r.error);
         if (r.bandeja) setBandeja(r.bandeja);
         if (r.mensajes) setMensajes(r.mensajes);
+        if (r.lecturas !== undefined) setLecturas(r.lecturas);
+        if (r.esGrupo !== undefined) setEsGrupo(r.esGrupo);
         if (r.titulo) setTitulo(r.titulo);
       })
       .catch(() => setError("No se pudo abrir la conversacion. Intenta de nuevo."));
@@ -168,6 +187,7 @@ export default function PanelDeChat({
   if (!abierto) return null;
 
   const enLaLista = enCual === null;
+  const recado = recadoDeVisto(mensajes, lecturas, esGrupo);
 
   return (
     <aside
@@ -249,6 +269,9 @@ export default function PanelDeChat({
             {mensajes.map((m) => (
               <Globo key={m.id} mensaje={m} onBorrar={() => aplicar(borrar(m.id, enCual))} />
             ))}
+            {recado && (
+              <p className="px-1 text-right text-[11px] text-neutral-400">{recado}</p>
+            )}
             <div ref={finRef} />
           </div>
 
