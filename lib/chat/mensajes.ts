@@ -1,4 +1,4 @@
-import { genteDeLaSucursal, type Cliente } from "@/lib/gente/sucursal";
+import { genteQueAlcanzo, type Cliente } from "@/lib/gente/sucursal";
 import { alcanzable, cortePorAntiguedad, type Quien } from "@/lib/chat/conversaciones";
 
 /**
@@ -47,8 +47,16 @@ export async function asegurarGrupo(cliente: Cliente, quien: Quien): Promise<str
 /**
  * La conversacion directa con alguien, creandola si no existe.
  *
- * Solo con gente de la misma sucursal, que es lo que Karla pidio. Y nunca conmigo mismo: un
- * chat de uno no significa nada y ademas romperia el supuesto de "dos participantes".
+ * Con quien comparta CUALQUIERA de mis sucursales, no solo la que tengo elegida arriba. Una
+ * conversacion entre dos personas no pertenece a un local: pertenece a esas dos personas. Atada
+ * a la sucursal, quien trabaja en dos --11 de las 25 personas activas-- terminaba con un hilo
+ * por sucursal y los mensajes se le perdian segun donde estuviera parado.
+ *
+ * Nace sin sucursal, y por eso se busca sin ella: con el filtro puesto, la misma pareja habria
+ * seguido estrenando un hilo cada vez que cambiara de local.
+ *
+ * Nunca conmigo mismo: un chat de uno no significa nada y romperia el supuesto de "dos
+ * participantes".
  */
 export async function abrirDirecta(
   cliente: Cliente,
@@ -58,16 +66,15 @@ export async function abrirDirecta(
   if (conUserId === quien.userId) {
     return { error: "No puedes abrir una conversacion contigo mismo." };
   }
-  const gente = await genteDeLaSucursal(quien.organizationId, quien.sucursalId, cliente);
+  const gente = await genteQueAlcanzo(quien.organizationId, quien.userId, cliente);
   if (!gente.some((g) => g.id === conUserId)) {
-    return { error: "Solo puedes escribirle a gente de tu misma sucursal." };
+    return { error: "Solo puedes escribirle a gente con la que compartes sucursal." };
   }
 
   // Una conversacion donde estamos los dos y que no es el grupo. El AND de dos `some` es lo
   // que lo vuelve exacto: con un solo `some` encontraria cualquiera donde este yo.
   const existente = await cliente.conversacion.findFirst({
     where: {
-      sucursalId: quien.sucursalId,
       organizationId: quien.organizationId,
       esGrupo: false,
       AND: [
@@ -82,7 +89,7 @@ export async function abrirDirecta(
   const nueva = await cliente.conversacion.create({
     data: {
       organizationId: quien.organizationId,
-      sucursalId: quien.sucursalId,
+      sucursalId: null,
       esGrupo: false,
       participantes: { create: [{ userId: quien.userId }, { userId: conUserId }] },
     },

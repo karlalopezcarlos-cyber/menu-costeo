@@ -1,5 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
-import { genteDeLaSucursal, type Cliente } from "@/lib/gente/sucursal";
+import { genteDeLaSucursal, genteQueAlcanzo, type Cliente } from "@/lib/gente/sucursal";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -82,22 +82,40 @@ function nombreDe(u: { name: string | null; email: string }): string {
 }
 
 /**
+ * Las conversaciones que esta persona alcanza, como consulta.
+ *
+ * Esta escrito UNA vez y lo usan la bandeja, el numerito del menu y la puerta de acceso. Antes
+ * estaba repetido y el comentario de entonces ya avisaba del riesgo: "si fueran distintos, el
+ * numerito del menu diria tres y la lista enseniaria dos, y nadie sabria cual miente". Al
+ * desatar las directas de la sucursal el filtro se volvio de dos ramas, y mantener dos copias
+ * de dos ramas en sincronia es cuestion de tiempo.
+ *
+ * Las dos ramas:
+ *   - el GRUPO de la sucursal que estoy mirando, que lo ve cualquiera que trabaje ahi;
+ *   - mis conversaciones DIRECTAS, todas, sin importar en que sucursal este parada. Son de las
+ *     dos personas, no de un local.
+ */
+function loQueAlcanzo(quien: Quien): Prisma.ConversacionWhereInput {
+  return {
+    organizationId: quien.organizationId,
+    OR: [
+      { esGrupo: true, sucursalId: quien.sucursalId },
+      { esGrupo: false, participantes: { some: { userId: quien.userId } } },
+    ],
+  };
+}
+
+/**
  * Las conversaciones que esta persona puede ver, con lo ultimo que se dijo y cuanto le falta
  * por leer.
  */
 export async function cargarBandeja(quien: Quien, cliente: Cliente = prisma): Promise<Bandeja> {
   const desde = cortePorAntiguedad();
-  const gente = await genteDeLaSucursal(quien.organizationId, quien.sucursalId, cliente);
+  const gente = await genteQueAlcanzo(quien.organizationId, quien.userId, cliente);
   const otros = gente.filter((g) => g.id !== quien.userId);
 
   const crudas = await cliente.conversacion.findMany({
-    where: {
-      sucursalId: quien.sucursalId,
-      organizationId: quien.organizationId,
-      // Las dos puertas: el grupo lo ve cualquiera de la sucursal; una directa, solo quien
-      // esta adentro. Conocer un id ajeno no alcanza, porque el filtro no es por id.
-      OR: [{ esGrupo: true }, { participantes: { some: { userId: quien.userId } } }],
-    },
+    where: loQueAlcanzo(quien),
     select: {
       id: true,
       esGrupo: true,
@@ -187,11 +205,7 @@ export async function cargarBandeja(quien: Quien, cliente: Cliente = prisma): Pr
  */
 export async function alcanzable(cliente: Cliente, quien: Quien, conversacionId: string) {
   const c = await cliente.conversacion.findFirst({
-    where: {
-      id: conversacionId,
-      sucursalId: quien.sucursalId,
-      organizationId: quien.organizationId,
-    },
+    where: { id: conversacionId, ...loQueAlcanzo(quien) },
     select: { id: true, esGrupo: true, participantes: { select: { userId: true } } },
   });
   if (!c) return null;
@@ -293,11 +307,7 @@ async function dondeEstaLoNoLeido(
 ): Promise<Prisma.MensajeWhereInput | null> {
   const desde = cortePorAntiguedad();
   const mias = await cliente.conversacion.findMany({
-    where: {
-      sucursalId: quien.sucursalId,
-      organizationId: quien.organizationId,
-      OR: [{ esGrupo: true }, { participantes: { some: { userId: quien.userId } } }],
-    },
+    where: loQueAlcanzo(quien),
     select: {
       id: true,
       participantes: { where: { userId: quien.userId }, select: { lastReadAt: true } },

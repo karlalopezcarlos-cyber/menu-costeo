@@ -726,8 +726,14 @@ model Conversacion {
   id             String       @id @default(cuid())
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  sucursalId     String
-  sucursal       Sucursal     @relation(fields: [sucursalId], references: [id], onDelete: Cascade)
+  /// La sucursal del GRUPO. Las directas la traen nula, a proposito.
+  ///
+  /// Una conversacion entre dos personas no pertenece a una sucursal: pertenece a esas dos
+  /// personas. Atada a la sucursal, quien trabaja en dos --11 de 25 aqui-- acababa con un hilo
+  /// distinto en cada una y los mensajes se le perdian segun que sucursal tuviera elegida
+  /// arriba. El grupo si es de su sucursal, porque eso es justo lo que es.
+  sucursalId     String?
+  sucursal       Sucursal?    @relation(fields: [sucursalId], references: [id], onDelete: Cascade)
   esGrupo        Boolean      @default(false)
   createdAt      DateTime     @default(now())
 
