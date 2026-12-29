@@ -69,9 +69,11 @@ export default async function TransformationTemplatesPage() {
             {templates.map((template) => (
               <tr key={template.id} className="border-t border-neutral-100 align-top transition-colors hover:bg-neutral-50">
                 <td className="px-4 py-3">
+                  {/* Subrayado desde el principio y no solo al pasar encima: un enlace que se
+                      ve igual que el texto de al lado no es un enlace para quien lo mira. */}
                   <Link
                     href={`/portioning/templates/${template.id}/edit`}
-                    className="font-medium text-neutral-900 hover:underline"
+                    className="font-medium text-neutral-900 underline decoration-neutral-300 underline-offset-2 transition-colors hover:decoration-neutral-900"
                   >
                     {template.name}
                   </Link>

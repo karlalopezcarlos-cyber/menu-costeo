@@ -131,17 +131,33 @@ export async function updateTransformationTemplate(
   redirect("/portioning/templates");
 }
 
-/** Borrar una plantilla no toca ninguna transformacion ya registrada: solo deja de prellenar. */
-export async function deleteTransformationTemplate(templateId: string) {
-  const user = await requireOrgSession();
+/**
+ * Borrar una plantilla no toca ninguna transformacion ya registrada: solo deja de prellenar.
+ *
+ * Devuelve el error en vez de lanzarlo, como el resto de las acciones del proyecto (la regla
+ * completa esta en app/(app)/_components/AvisoDeError.tsx). Lanzandolo, en produccion Next se
+ * come el mensaje y el boton se queda como si no hubiera pasado nada, que es la peor forma de
+ * fallar: la persona vuelve a apretarlo.
+ */
+export async function deleteTransformationTemplate(
+  templateId: string,
+): Promise<{ error?: string }> {
+  try {
+    const user = await requireOrgSession();
 
-  const template = await prisma.transformationTemplate.findFirst({
-    where: { id: templateId, organizationId: user.organizationId },
-  });
-  if (!template) throw new Error("Plantilla no encontrada.");
+    const template = await prisma.transformationTemplate.findFirst({
+      where: { id: templateId, organizationId: user.organizationId },
+    });
+    if (!template) return { error: "Esa plantilla ya no existe." };
 
-  await prisma.transformationTemplate.delete({ where: { id: template.id } });
+    await prisma.transformationTemplate.delete({ where: { id: template.id } });
 
-  revalidatePath("/portioning/templates");
-  revalidatePath("/portioning/new");
+    revalidatePath("/portioning/templates");
+    revalidatePath("/portioning/new");
+    return {};
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "No se pudo borrar la plantilla.",
+    };
+  }
 }
