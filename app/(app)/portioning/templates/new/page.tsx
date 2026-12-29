@@ -1,12 +1,15 @@
 import Link from "next/link";
 import { requireSucursalContext } from "@/lib/tenant";
-import { loadTransformationProducts } from "@/lib/transformation-options";
+import { loadTransformationProducts, loadTransformationMezclas } from "@/lib/transformation-options";
 import TemplateForm from "../TemplateForm";
 import { createTransformationTemplate } from "../actions";
 
 export default async function NewTemplatePage() {
   const user = await requireSucursalContext();
-  const products = await loadTransformationProducts(user.organizationId, user.sucursalId);
+  const [products, mezclas] = await Promise.all([
+    loadTransformationProducts(user.organizationId, user.sucursalId),
+    loadTransformationMezclas(user.organizationId, user.sucursalId),
+  ]);
 
   return (
     <div className="max-w-2xl space-y-6">
@@ -19,6 +22,7 @@ export default async function NewTemplatePage() {
       <TemplateForm
         action={createTransformationTemplate}
         products={products}
+        mezclas={mezclas}
         submitLabel="Crear plantilla"
       />
     </div>

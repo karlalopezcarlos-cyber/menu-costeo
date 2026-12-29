@@ -22,6 +22,7 @@ import { ZONA_HORARIA } from "@/lib/format";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { formatBonificacionFolio } from "@/lib/bonificaciones/folio";
 import { formatPortioningFolio } from "@/lib/portioning/query";
+import { origenDe, SELECT_ORIGEN } from "@/lib/transformaciones/origen";
 import { formatRequisicionFolio } from "@/lib/requisitions/folio";
 import {
   KARDEX_TYPE_LABELS,
@@ -290,18 +291,22 @@ export async function loadKardexRows(
         },
       },
     }),
-    // Lo que entra a transformarse siempre es un producto entero.
-    filtroSubreceta
-      ? []
-      : cliente.portioningEntry.findMany({
-          where: {
-            sucursalId,
-            date: rango,
-            ...(filtroProducto ? { productId: filtroProducto } : {}),
-            AND: [deEsteAlmacen],
-          },
-          include: { createdBy: USER_SELECT },
-        }),
+    // Lo que entra a transformarse: un producto a granel, o desde diciembre de 2026 una
+    // mezcla. Antes aqui habia un atajo -"siempre es un producto entero"- que con las mezclas
+    // habria dejado el Kardex de la mezcla sin el renglon que mas le importa: su salida.
+    cliente.portioningEntry.findMany({
+      where: {
+        sucursalId,
+        date: rango,
+        ...(filtroProducto
+          ? { productId: filtroProducto }
+          : filtroSubreceta
+            ? { subRecipeId: filtroSubreceta }
+            : {}),
+        AND: [deEsteAlmacen],
+      },
+      include: { createdBy: USER_SELECT },
+    }),
     cliente.portioningOutput.findMany({
       where: {
         portioningEntry: { sucursalId, date: rango },
@@ -317,7 +322,7 @@ export async function loadKardexRows(
       },
       include: {
         portioningEntry: {
-          include: { product: { select: { name: true } }, createdBy: USER_SELECT },
+          include: { ...SELECT_ORIGEN, createdBy: USER_SELECT },
         },
       },
     }),
@@ -554,20 +559,24 @@ export async function loadKardexRows(
   }
 
   for (const entry of transformaciones) {
-    pushProducto({
+    const comun = {
       id: `transout-${entry.id}`,
       dateValue: entry.date.getTime(),
       dateLabel: dateLabelOf(entry.date),
       timeLabel: timeLabelOf(entry.createdAt),
       createdAtValue: entry.createdAt.getTime(),
-      articuloId: entry.productId,
-      type: "transformacion_salida",
+      type: "transformacion_salida" as const,
       reference: formatPortioningFolio(entry.folio),
       detail: entry.comment ?? "",
       qtyDelta: -Number(entry.initialQty),
       userName: userLabel(entry.createdBy),
       href: "/portioning",
-    });
+    };
+    if (entry.subRecipeId) {
+      pushSubreceta({ ...comun, articuloId: entry.subRecipeId });
+    } else if (entry.productId) {
+      pushProducto({ ...comun, articuloId: entry.productId });
+    }
   }
 
   for (const output of salidasDeTransformacion) {
@@ -579,7 +588,7 @@ export async function loadKardexRows(
       createdAtValue: output.portioningEntry.createdAt.getTime(),
       type: "transformacion_entrada" as const,
       reference: formatPortioningFolio(output.portioningEntry.folio),
-      detail: `De ${output.portioningEntry.product.name}`,
+      detail: `De ${origenDe(output.portioningEntry).nombre}`,
       userName: userLabel(output.portioningEntry.createdBy),
       href: "/portioning",
     };

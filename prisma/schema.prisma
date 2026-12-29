@@ -1303,6 +1303,8 @@ model Recipe {
 
   items                     RecipeItem[]               @relation("RecipeItems")
   usedAsIngredient          RecipeItem[]               @relation("SubRecipeUsage")
+  portioningEntries         PortioningEntry[]          @relation("PortioningSubRecipe")
+  transformationTemplates   TransformationTemplate[]   @relation("TemplateSubRecipe")
   dishAliases               DishAlias[]
   dailySales                DailySale[]
   activities                RecipeActivity[]
@@ -2089,12 +2091,17 @@ model ProductionEntry {
   unit            Unit
   unitCost        Decimal      @db.Decimal(14, 6)
   comment         String?
+  /// Si esta produccion la hizo sola una transformacion por no haber mezcla hecha. Se borra con
+  /// ella (cascada) y se distingue de una capturada a mano para poder decirlo en pantalla.
+  portioningEntryId String?
+  portioningEntry   PortioningEntry? @relation("ProduccionAlVuelo", fields: [portioningEntryId], references: [id], onDelete: Cascade)
   createdByUserId String?
   createdBy       User?        @relation("ProductionEntryCreatedBy", fields: [createdByUserId], references: [id])
   createdAt       DateTime     @default(now())
 
   @@index([organizationId, date])
   @@index([organizationId, subRecipeId])
+  @@index([portioningEntryId])
   @@index([organizationId, folio])
   @@index([sucursalId, date])
   @@index([warehouseId])
@@ -2196,8 +2203,11 @@ model TransformationTemplate {
   organizationId  String
   organization    Organization @relation(fields: [organizationId], references: [id])
   name            String
-  sourceProductId String
-  sourceProduct   Product      @relation("TransformationTemplateSource", fields: [sourceProductId], references: [id])
+  /// Lo que entra: un producto o una subreceta, igual que en PortioningEntry. Uno de los dos.
+  sourceProductId String?
+  sourceProduct   Product?     @relation("TransformationTemplateSource", fields: [sourceProductId], references: [id])
+  sourceSubRecipeId String?
+  sourceSubRecipe   Recipe?    @relation("TemplateSubRecipe", fields: [sourceSubRecipeId], references: [id])
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 
@@ -2206,6 +2216,7 @@ model TransformationTemplate {
   @@unique([organizationId, name])
   @@index([organizationId])
   @@index([sourceProductId])
+  @@index([sourceSubRecipeId])
   @@map("transformation_templates")
 }
 
@@ -2242,9 +2253,17 @@ model PortioningEntry {
   /// Folio consecutivo por organizacion (ej. POR-0001).
   folio           Int
   date            DateTime           @db.Date
-  /// Producto a granel que se porciono (ej. CAMARON).
-  productId       String
-  product         Product            @relation(fields: [productId], references: [id])
+  /// Lo que se transformo. Es UNO de los dos: un producto a granel (CAMARON) o una subreceta
+  /// (MEZCLA DE HAMBURGUESA). Nunca los dos, nunca ninguno; el candado esta en la captura.
+  ///
+  /// La subreceta entro en diciembre de 2026: una mezcla es un renglon de inventario como
+  /// cualquier otro -se produce, se consume, se cuenta- asi que puede porcionarse igual que un
+  /// producto. Lo que cambia es de donde sale: si no hay hecha, se produce al vuelo (ver
+  /// produccionesAlVuelo abajo).
+  productId       String?
+  product         Product?           @relation(fields: [productId], references: [id])
+  subRecipeId     String?
+  subRecipe       Recipe?            @relation("PortioningSubRecipe", fields: [subRecipeId], references: [id])
   /// Peso o cantidad con la que se empezo, SIEMPRE en la unidad base del producto.
   initialQty      Decimal            @db.Decimal(14, 4)
   /// Costo unitario del producto al momento del porcionamiento, congelado para que el historico
@@ -2263,10 +2282,16 @@ model PortioningEntry {
 
   outputs PortioningOutput[]
 
+  /// La produccion que esta transformacion tuvo que hacer sola porque no habia mezcla hecha.
+  /// Cuelga de aqui para que se borre con ella: si se deshace la transformacion y la produccion
+  /// se quedara, los ingredientes seguirian descontados por algo que ya no existe.
+  produccionesAlVuelo ProductionEntry[] @relation("ProduccionAlVuelo")
+
   @@index([organizationId, date])
   @@index([organizationId, folio])
   @@index([sucursalId, date])
   @@index([organizationId, productId])
+  @@index([organizationId, subRecipeId])
   @@index([organizationId, outputProductId])
   @@index([warehouseId])
   @@map("portioning_entries")

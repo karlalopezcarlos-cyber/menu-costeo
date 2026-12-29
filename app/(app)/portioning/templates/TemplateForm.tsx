@@ -1,5 +1,7 @@
 "use client";
 
+import { leerOrigen, valorDeOrigen } from "@/lib/transformaciones/origen";
+import type { MezclaDeTransformacion } from "@/lib/transformation-options";
 import { useActionState, useMemo, useState } from "react";
 import Link from "next/link";
 import { blockEnterSubmit } from "@/lib/ui/block-enter-submit";
@@ -10,7 +12,8 @@ const initialState: TemplateState = {};
 
 export type TemplateValues = {
   name: string;
-  sourceProductId: string;
+  /** Lo que entra, codificado: `producto:<id>` o `mezcla:<id>`. */
+  origen: string;
   outputs: { productId: string; refQtyPerUnit: string }[];
 };
 
@@ -23,16 +26,19 @@ function nuevaFila(productId = "", ref = ""): Fila {
 export default function TemplateForm({
   action,
   products,
+  mezclas,
   values,
   submitLabel,
 }: {
   action: (prev: TemplateState | undefined, formData: FormData) => Promise<TemplateState>;
   products: TransformationProduct[];
+  /** Las mezclas (subrecetas) que tambien pueden entrar. */
+  mezclas: MezclaDeTransformacion[];
   values?: TemplateValues;
   submitLabel: string;
 }) {
   const [state, formAction, pending] = useActionState(action, initialState);
-  const [sourceId, setSourceId] = useState(values?.sourceProductId ?? "");
+  const [sourceId, setSourceId] = useState(values?.origen ?? "");
   const [rows, setRows] = useState<Fila[]>(
     values?.outputs.length
       ? values.outputs.map((o) => nuevaFila(o.productId, o.refQtyPerUnit))
@@ -55,12 +61,22 @@ export default function TemplateForm({
   );
   const elegibles = useMemo(() => {
     if (verTodos || !hayCategoriasMarcadas) return products;
-    const puestos = new Set([values?.sourceProductId, ...rows.map((r) => r.productId)].filter(Boolean));
+    const puestos = new Set(rows.map((r) => r.productId).filter(Boolean));
+    const yaElegido = leerOrigen(values?.origen ?? "");
+    if (yaElegido?.tipo === "producto") puestos.add(yaElegido.id);
     return products.filter((p) => p.isTransformable || p.isProcessed || puestos.has(p.id));
-  }, [products, verTodos, hayCategoriasMarcadas, rows, values?.sourceProductId]);
+  }, [products, verTodos, hayCategoriasMarcadas, rows, values?.origen]);
 
   const porId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
-  const source = sourceId ? porId.get(sourceId) : undefined;
+
+  /** Lo que entra, venga de un producto o de una mezcla: aqui solo se usa para el nombre. */
+  const source = useMemo(() => {
+    const elegido = sourceId ? leerOrigen(sourceId) : null;
+    if (!elegido) return undefined;
+    return elegido.tipo === "mezcla"
+      ? mezclas.find((m) => m.id === elegido.id)
+      : porId.get(elegido.id);
+  }, [sourceId, mezclas, porId]);
 
   /** El nombre se arma solo mientras nadie lo escriba: "CAMARON -> CAMARON LIMPIO". */
   const nombreSugerido = useMemo(() => {
@@ -92,13 +108,25 @@ export default function TemplateForm({
           onChange={(e) => setSourceId(e.target.value)}
           className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
         >
-          <option value="">Elige el producto</option>
-          {elegibles.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-              {p.isProcessed ? " (de proceso)" : ""}
-            </option>
-          ))}
+          <option value="">Elige que entra</option>
+          <optgroup label="Productos">
+            {elegibles.map((p) => (
+              <option key={p.id} value={valorDeOrigen("producto", p.id)}>
+                {p.name}
+                {p.isProcessed ? " (de proceso)" : ""}
+              </option>
+            ))}
+          </optgroup>
+          {mezclas.length > 0 && (
+            <optgroup label="Mezclas (subrecetas)">
+              {mezclas.map((m) => (
+                <option key={m.id} value={valorDeOrigen("mezcla", m.id)}>
+                  {m.name}
+                  {m.costeable ? "" : " (sin costo: revisa su receta)"}
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
       </div>
 

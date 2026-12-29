@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
-import { loadTransformationProducts } from "@/lib/transformation-options";
+import { loadTransformationProducts, loadTransformationMezclas } from "@/lib/transformation-options";
+import { origenGuardado } from "@/lib/transformaciones/origen";
 import TransformationForm from "./TransformationForm";
 import { almacenesAlCapturar } from "@/lib/almacenes/captura";
 import { almacenesVisibles } from "@/lib/almacenes/permiso";
@@ -9,8 +10,9 @@ import { almacenesVisibles } from "@/lib/almacenes/permiso";
 export default async function NewTransformationPage() {
   const user = await requireSucursalContext();
   const visibles = almacenesVisibles(user);
-  const [products, templates, { almacenes }] = await Promise.all([
+  const [products, mezclas, templates, { almacenes }] = await Promise.all([
     loadTransformationProducts(user.organizationId, user.sucursalId),
+    loadTransformationMezclas(user.organizationId, user.sucursalId),
     prisma.transformationTemplate.findMany({
       where: { organizationId: user.organizationId },
       orderBy: { name: "asc" },
@@ -54,10 +56,11 @@ export default async function NewTransformationPage() {
         <TransformationForm
           almacenes={almacenes}
           products={products}
+          mezclas={mezclas}
           templates={templates.map((t) => ({
             id: t.id,
             name: t.name,
-            sourceProductId: t.sourceProductId,
+            origen: origenGuardado(t),
             outputs: t.outputs.map((o) => ({
               productId: o.productId,
               refQtyPerUnit: o.refQtyPerUnit ? o.refQtyPerUnit.toString() : "",

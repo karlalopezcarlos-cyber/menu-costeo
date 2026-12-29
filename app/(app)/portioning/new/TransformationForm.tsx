@@ -3,6 +3,8 @@
 import { useActionState, useMemo, useState } from "react";
 import Link from "next/link";
 import Decimal from "decimal.js";
+import { leerOrigen, valorDeOrigen } from "@/lib/transformaciones/origen";
+import type { MezclaDeTransformacion } from "@/lib/transformation-options";
 import { formatMoney } from "@/lib/format";
 import { blockEnterSubmit } from "@/lib/ui/block-enter-submit";
 import {
@@ -27,7 +29,8 @@ export type TransformacionParaCorregir = {
   entryId: string;
   folioLabel: string;
   date: string;
-  sourceProductId: string;
+  /** Lo que entro, codificado. Ver lib/transformaciones/origen. */
+  origen: string;
   initialQty: string;
   comment: string;
   outputs: { productId: string; qty: string; ref: string }[];
@@ -60,18 +63,22 @@ function hoy(): string {
 export type TransformationTemplateOption = {
   id: string;
   name: string;
-  sourceProductId: string;
+  /** Lo que entra, ya codificado: `producto:<id>` o `mezcla:<id>`. Ver lib/transformaciones/origen. */
+  origen: string;
   outputs: { productId: string; refQtyPerUnit: string }[];
 };
 
 export default function TransformationForm({
   products,
   templates,
+  mezclas,
   corregir,
   almacenes,
 }: {
   products: TransformationProduct[];
   templates: TransformationTemplateOption[];
+  /** Las mezclas (subrecetas) que tambien pueden entrar. */
+  mezclas: MezclaDeTransformacion[];
   corregir?: TransformacionParaCorregir;
   almacenes: AlmacenParaCapturar[];
 }) {
@@ -80,7 +87,9 @@ export default function TransformationForm({
     [corregir],
   );
   const [state, formAction, pending] = useActionState(accion, initialState);
-  const [sourceId, setSourceId] = useState(corregir?.sourceProductId ?? "");
+  // Guarda el valor CODIFICADO (`producto:<id>` o `mezcla:<id>`), que es lo mismo que viaja en
+  // el formulario: asi lo que se ve elegido y lo que se manda no pueden separarse.
+  const [sourceId, setSourceId] = useState(corregir?.origen ?? "");
   const [initialQty, setInitialQty] = useState(corregir?.initialQty ?? "");
   const [rows, setRows] = useState<OutputRow[]>(() =>
     corregir && corregir.outputs.length > 0
@@ -107,7 +116,7 @@ export default function TransformationForm({
     setTemplateId(id);
     const plantilla = templates.find((t) => t.id === id);
     if (!plantilla) return;
-    setSourceId(plantilla.sourceProductId);
+    setSourceId(plantilla.origen);
     setRows(
       plantilla.outputs.length
         ? plantilla.outputs.map((o) => ({
@@ -122,7 +131,36 @@ export default function TransformationForm({
   }
 
   const porId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
-  const source = sourceId ? porId.get(sourceId) : undefined;
+
+  const elegido = useMemo(() => (sourceId ? leerOrigen(sourceId) : null), [sourceId]);
+  /** El id del PRODUCTO elegido, o null si lo que entro es una mezcla. */
+  const productoElegidoId = elegido?.tipo === "producto" ? elegido.id : null;
+
+  /**
+   * Lo que entro, con la misma forma venga de donde venga.
+   *
+   * Una mezcla no tiene rendimiento de merma --4 kg de limon rinden 1.72 L de jugo, y eso ya
+   * esta en la receta-- asi que entra con 100: el aviso de "precio de compra, sin su
+   * rendimiento" no aplica y no se pinta.
+   */
+  const source = useMemo(() => {
+    if (!elegido) return undefined;
+    if (elegido.tipo === "mezcla") {
+      const m = mezclas.find((x) => x.id === elegido.id);
+      if (!m) return undefined;
+      return {
+        id: m.id,
+        name: m.name,
+        baseUnit: m.baseUnit,
+        baseUnitLabel: m.baseUnitLabel,
+        grossUnitCost: m.costoActual,
+        yieldPercentage: "100",
+        esMezcla: true,
+      };
+    }
+    const p = porId.get(elegido.id);
+    return p ? { ...p, esMezcla: false } : undefined;
+  }, [elegido, mezclas, porId]);
 
   // Si nadie marco categorias que se transformen, no hay con que filtrar y se ofrece todo.
   const hayCategoriasMarcadas = useMemo(
@@ -143,12 +181,30 @@ export default function TransformationForm({
   const origenes = useMemo(() => {
     if (!soloPlantillas) return products;
     const ids = new Set(
-      templates.length > 0 ? templates.map((t) => t.sourceProductId) : deTablajeria.map((p) => p.id),
+      templates.length > 0
+        ? templates.flatMap((t) => {
+            const o = leerOrigen(t.origen);
+            return o?.tipo === "producto" ? [o.id] : [];
+          })
+        : deTablajeria.map((p) => p.id),
     );
     // Lo ya elegido no se cae de la lista aunque el filtro lo excluya.
-    if (sourceId) ids.add(sourceId);
+    if (productoElegidoId) ids.add(productoElegidoId);
     return products.filter((p) => ids.has(p.id));
-  }, [products, templates, soloPlantillas, sourceId, deTablajeria]);
+  }, [products, templates, soloPlantillas, productoElegidoId, deTablajeria]);
+
+  /** Las mezclas que se ofrecen, con el mismo criterio de "solo lo de las plantillas". */
+  const mezclasOfrecidas = useMemo(() => {
+    if (!soloPlantillas || templates.length === 0) return mezclas;
+    const ids = new Set(
+      templates.flatMap((t) => {
+        const o = leerOrigen(t.origen);
+        return o?.tipo === "mezcla" ? [o.id] : [];
+      }),
+    );
+    if (elegido?.tipo === "mezcla") ids.add(elegido.id);
+    return mezclas.filter((m) => ids.has(m.id));
+  }, [mezclas, templates, soloPlantillas, elegido]);
 
   /** Productos que pueden salir: los de las plantillas que parten de lo que entro. */
   const salidasPermitidas = useMemo(() => {
@@ -158,7 +214,7 @@ export default function TransformationForm({
     }
     const ids = new Set<string>();
     for (const plantilla of templates) {
-      if (sourceId && plantilla.sourceProductId !== sourceId) continue;
+      if (sourceId && plantilla.origen !== sourceId) continue;
       for (const output of plantilla.outputs) ids.add(output.productId);
     }
     return ids;
@@ -168,18 +224,18 @@ export default function TransformationForm({
   // 90% de las veces. Lo demas sigue disponible, porque el dia que se porciona otra cosa no hay
   // que pelear con la pantalla.
   const { sugeridos, resto } = useMemo(() => {
-    let candidatos = products.filter((p) => p.id !== sourceId);
+    let candidatos = products.filter((p) => p.id !== productoElegidoId);
     if (salidasPermitidas) {
       // Lo que ya esta capturado en un renglon no desaparece por el filtro.
       const puestos = new Set(rows.map((r) => r.productId).filter(Boolean));
       candidatos = candidatos.filter((p) => salidasPermitidas.has(p.id) || puestos.has(p.id));
     }
-    if (!sourceId) return { sugeridos: [], resto: candidatos };
+    if (!productoElegidoId) return { sugeridos: [], resto: candidatos };
     return {
-      sugeridos: candidatos.filter((p) => p.defaultSourceProductId === sourceId),
-      resto: candidatos.filter((p) => p.defaultSourceProductId !== sourceId),
+      sugeridos: candidatos.filter((p) => p.defaultSourceProductId === productoElegidoId),
+      resto: candidatos.filter((p) => p.defaultSourceProductId !== productoElegidoId),
     };
-  }, [products, sourceId, salidasPermitidas, rows]);
+  }, [products, productoElegidoId, salidasPermitidas, rows]);
 
   /**
    * Cuanto del producto que entra lleva cada unidad que sale. Manda el tecleado, luego la
@@ -456,13 +512,34 @@ export default function TransformationForm({
             }}
             className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
           >
-            <option value="">Elige el producto</option>
-            {origenes.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-                {p.isProcessed ? " (de proceso)" : ""}
-              </option>
-            ))}
+            <option value="">Elige que entro</option>
+            {mezclasOfrecidas.length > 0 ? (
+              <>
+                <optgroup label="Productos">
+                  {origenes.map((p) => (
+                    <option key={p.id} value={valorDeOrigen("producto", p.id)}>
+                      {p.name}
+                      {p.isProcessed ? " (de proceso)" : ""}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Mezclas (subrecetas)">
+                  {mezclasOfrecidas.map((m) => (
+                    <option key={m.id} value={valorDeOrigen("mezcla", m.id)}>
+                      {m.name}
+                      {m.costeable ? "" : " (sin costo: revisa su receta)"}
+                    </option>
+                  ))}
+                </optgroup>
+              </>
+            ) : (
+              origenes.map((p) => (
+                <option key={p.id} value={valorDeOrigen("producto", p.id)}>
+                  {p.name}
+                  {p.isProcessed ? " (de proceso)" : ""}
+                </option>
+              ))
+            )}
           </select>
         </div>
         <div className="space-y-1">

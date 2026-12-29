@@ -7,7 +7,10 @@ import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
 import { exigirPeriodoAbierto, revisarPeriodoAbierto } from "@/lib/cierres";
 import { computeTransformation, TransformationError } from "@/lib/transformations";
-import { loadTransformationProducts } from "@/lib/transformation-options";
+import { loadTransformationProducts, loadTransformationMezclas } from "@/lib/transformation-options";
+import { planDeMezcla } from "@/lib/transformaciones/mezclas";
+import { leerOrigen, type OrigenDeCaptura } from "@/lib/transformaciones/origen";
+import { formatPortioningFolio } from "@/lib/portioning/query";
 import { armarSalidas, filasConDatos } from "@/lib/portioning/captura";
 import { editarTransformacion, recostearSalidas } from "@/lib/portioning/editar";
 import { almacenAlGuardar } from "@/lib/almacenes/captura";
@@ -40,11 +43,11 @@ export async function createTransformation(
   try {
     const user = await requireSucursalContext();
 
-    const sourceProductId = String(formData.get("sourceProductId") ?? "").trim();
+    const origenElegido = leerOrigen(String(formData.get("sourceProductId") ?? ""));
     const dateRaw = String(formData.get("date") ?? "").trim();
     const comment = String(formData.get("comment") ?? "").trim() || null;
 
-    if (!sourceProductId) return { error: "Elige el producto que entro." };
+    if (!origenElegido) return { error: "Elige que entro." };
     if (!dateRaw) return { error: "Captura la fecha." };
     await exigirPeriodoAbierto(user.sucursalId, dateRaw, "La transformacion");
 
@@ -54,8 +57,32 @@ export async function createTransformation(
     const catalogo = await loadTransformationProducts(user.organizationId, user.sucursalId);
     const porId = new Map(catalogo.map((p) => [p.id, p]));
 
-    const source = porId.get(sourceProductId);
-    if (!source) return { error: "El producto que entro no existe o esta archivado." };
+    const mezclas =
+      origenElegido.tipo === "mezcla"
+        ? await loadTransformationMezclas(user.organizationId, user.sucursalId)
+        : [];
+    const mezcla =
+      origenElegido.tipo === "mezcla"
+        ? mezclas.find((m) => m.id === origenElegido.id)
+        : undefined;
+    const producto =
+      origenElegido.tipo === "producto" ? porId.get(origenElegido.id) : undefined;
+
+    if (origenElegido.tipo === "mezcla" && !mezcla) {
+      return { error: "La mezcla que entro no existe o esta archivada." };
+    }
+    if (origenElegido.tipo === "producto" && !producto) {
+      return { error: "El producto que entro no existe o esta archivado." };
+    }
+
+    const source: OrigenDeCaptura = mezcla
+      ? {
+          id: mezcla.id,
+          name: mezcla.name,
+          baseUnit: mezcla.baseUnit,
+          baseUnitLabel: mezcla.baseUnitLabel,
+        }
+      : producto!;
 
     const capturadas = filasConDatos(
       formData.getAll("outputProductId").map((v) => String(v)),
@@ -64,8 +91,6 @@ export async function createTransformation(
     );
 
     const outputs = armarSalidas(porId, source, capturadas);
-
-    const calculo = computeTransformation(initialQty, source.grossUnitCost, outputs);
 
     // Etiqueta nada mas: si todo lo que salio se cuenta por porciones, es un porcionamiento.
     const esPorcionamiento = outputs.some((o) => porId.get(o.productId)?.portionQty);
@@ -83,6 +108,28 @@ export async function createTransformation(
     if (almacen.error) return { error: almacen.error };
 
     await prisma.$transaction(async (tx) => {
+      // De donde sale la mezcla. Se resuelve DENTRO de la transaccion porque pregunta la
+      // existencia, y entre leerla afuera y escribir aqui cabe otra captura que la mueva.
+      const plan = mezcla
+        ? await planDeMezcla(tx, {
+            organizationId: user.organizationId,
+            sucursalId: user.sucursalId,
+            subRecipeId: mezcla.id,
+            cantidad: initialQty,
+            fecha: dateRaw,
+            warehouseId: almacen.warehouseId ?? null,
+            visibles: almacenesVisibles(user),
+          })
+        : null;
+
+      // El costo que se congela: el del producto, o el promedio ponderado entre la mezcla que
+      // ya estaba hecha y la que esta transformacion tuvo que producir.
+      const costoDeEntrada = plan
+        ? plan.costoPonderado
+        : new Decimal(producto!.grossUnitCost);
+
+      const calculo = computeTransformation(initialQty, costoDeEntrada, outputs);
+
       const org = await tx.organization.update({
         where: { id: user.organizationId },
         data: { nextPortioningFolio: { increment: 1 } },
@@ -91,7 +138,7 @@ export async function createTransformation(
 
       const folio = org.nextPortioningFolio - 1;
 
-      await tx.portioningEntry.create({
+      const creada = await tx.portioningEntry.create({
         data: {
           organizationId: user.organizationId,
           sucursalId: user.sucursalId,
@@ -99,9 +146,10 @@ export async function createTransformation(
           folio,
           type: esPorcionamiento ? "PORTIONING" : "CLEANING",
           date: fecha,
-          productId: source.id,
+          productId: mezcla ? null : source.id,
+          subRecipeId: mezcla ? mezcla.id : null,
           initialQty: calculo.initialQty.toString(),
-          unitCost: new Decimal(source.grossUnitCost).toDecimalPlaces(6).toString(),
+          unitCost: costoDeEntrada.toDecimalPlaces(6).toString(),
           // El rendimiento puede pasar de 100 cuando salio mas de lo capturado; la columna solo
           // guarda hasta 999.99, asi que se recorta para no tumbar el guardado por un tecleo.
           realYieldPct: Decimal.min(calculo.realYieldPct, 999.99).toFixed(2),
@@ -137,12 +185,43 @@ export async function createTransformation(
         });
       }
 
+      // La mezcla que faltaba se produce AQUI, y es esta produccion -no la transformacion- la
+      // que descuenta molida y tocino. Cuelga de la transformacion, asi que si se borra, los
+      // ingredientes vuelven solos.
+      if (plan && mezcla && plan.aProducir.gt(0)) {
+        const orgProd = await tx.organization.update({
+          where: { id: user.organizationId },
+          data: { nextProductionFolio: { increment: 1 } },
+          select: { nextProductionFolio: true },
+        });
+        await tx.productionEntry.create({
+          data: {
+            organizationId: user.organizationId,
+            sucursalId: user.sucursalId,
+            warehouseId: almacen.warehouseId ?? null,
+            folio: orgProd.nextProductionFolio - 1,
+            subRecipeId: mezcla.id,
+            date: fecha,
+            quantity: plan.aProducir.toDecimalPlaces(4).toString(),
+            unit: mezcla.baseUnit,
+            unitCost: plan.costoDeHoy.toDecimalPlaces(6).toString(),
+            comment: `Hecha al momento para la transformacion ${formatPortioningFolio(folio)}.`,
+            portioningEntryId: creada.id,
+            createdByUserId: user.id,
+          },
+        });
+      }
+
       await anotarEnBitacora(tx, {
         organizationId: user.organizationId,
         sucursalId: user.sucursalId,
         folio,
         type: "REGISTRADA",
-        message: `Registro ${fechaDeTransformacion(fecha)}: ${calculo.initialQty.toDecimalPlaces(3).toString()} ${source.baseUnitLabel} de ${source.name}.`,
+        message: `Registro ${fechaDeTransformacion(fecha)}: ${calculo.initialQty.toDecimalPlaces(3).toString()} ${source.baseUnitLabel} de ${source.name}.${
+          plan && plan.aProducir.gt(0)
+            ? ` Se hicieron ${plan.aProducir.toDecimalPlaces(3).toString()} ${source.baseUnitLabel} al momento${plan.deLaExistencia.gt(0) ? `, los otros ${plan.deLaExistencia.toDecimalPlaces(3).toString()} ya estaban hechos` : ""}.`
+            : ""
+        }`,
         createdByUserId: user.id,
       });
     });
@@ -176,6 +255,15 @@ export async function aplicarRendimientoAlCatalogo(entryId: string) {
     include: { product: { select: { id: true, baseUnit: true } } },
   });
   if (!entry) throw new Error("Transformacion no encontrada.");
+
+  // El rendimiento se guarda en la FICHA DEL PRODUCTO que entro, y una mezcla no tiene ficha:
+  // su rendimiento es el de la receta (4 kg de limon rinden 1.72 L de jugo) y se corrige ahi,
+  // no aqui. Escribirlo en otro lado seria inventar un dato.
+  if (!entry.product) {
+    throw new Error(
+      "Esta transformacion partio de una mezcla. El rendimiento de una mezcla se ajusta en su receta, cambiando cuanto rinde.",
+    );
+  }
 
   const rendimiento = new Decimal(entry.realYieldPct.toString());
   if (rendimiento.lte(0) || rendimiento.gt(100)) {

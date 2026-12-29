@@ -2,10 +2,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
-import { loadTransformationProducts } from "@/lib/transformation-options";
+import { loadTransformationProducts, loadTransformationMezclas } from "@/lib/transformation-options";
 import { formatPortioningFolio, parsePortioningFolio } from "@/lib/portioning/query";
 import { cargarBitacora, momento } from "@/lib/portioning/bitacora";
 import { revisarPeriodoAbierto } from "@/lib/cierres";
+import { origenGuardado } from "@/lib/transformaciones/origen";
 import TransformationForm from "../new/TransformationForm";
 import { almacenesAlCapturar } from "@/lib/almacenes/captura";
 import { almacenesVisibles } from "@/lib/almacenes/permiso";
@@ -38,8 +39,9 @@ export default async function TransformationDetailPage({
   });
   if (!entry) notFound();
 
-  const [products, templates, bitacora, cerrado, { almacenes }] = await Promise.all([
+  const [products, mezclas, templates, bitacora, cerrado, { almacenes }] = await Promise.all([
     loadTransformationProducts(user.organizationId, user.sucursalId),
+    loadTransformationMezclas(user.organizationId, user.sucursalId),
     prisma.transformationTemplate.findMany({
       where: { organizationId: user.organizationId },
       orderBy: { name: "asc" },
@@ -102,10 +104,11 @@ export default async function TransformationDetailPage({
         <TransformationForm
           almacenes={almacenes}
           products={products}
+          mezclas={mezclas}
           templates={templates.map((t) => ({
             id: t.id,
             name: t.name,
-            sourceProductId: t.sourceProductId,
+            origen: origenGuardado(t),
             outputs: t.outputs.map((o) => ({
               productId: o.productId,
               refQtyPerUnit: o.refQtyPerUnit ? o.refQtyPerUnit.toString() : "",
@@ -115,7 +118,7 @@ export default async function TransformationDetailPage({
             entryId: entry.id,
             folioLabel,
             date: entry.date.toISOString().slice(0, 10),
-            sourceProductId: entry.productId,
+            origen: origenGuardado(entry),
             initialQty: entry.initialQty.toString(),
             comment: entry.comment ?? "",
             warehouseId: entry.warehouseId,

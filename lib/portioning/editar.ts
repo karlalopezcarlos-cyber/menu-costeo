@@ -125,6 +125,20 @@ export async function editarTransformacion(
     };
   }
 
+  // Una transformacion que partio de una MEZCLA no se corrige desde aqui, y la razon no es que
+  // falte pantalla: al reeditarla habria que volver a repartir entre "lo que ya habia hecho" y
+  // "lo que hay que producir", y para eso se pregunta la existencia de la mezcla a esa fecha...
+  // existencia que YA trae restado el consumo de esta misma transformacion y sumada la
+  // produccion que ella hizo. Repartir sobre ese numero descuenta de mas, en silencio y en el
+  // inventario de alguien que vende. Borrarla si es seguro: la produccion al vuelo cuelga de
+  // ella y se va con ella, y al recapturar el reparto se hace sobre una existencia limpia.
+  if (entry.subRecipeId) {
+    return {
+      error:
+        "Esta transformacion partio de una mezcla. Para corregirla, borrala y vuelve a capturarla: asi la produccion que se hizo sola se deshace y se vuelve a calcular bien lo que sale de lo que ya habia hecho.",
+    };
+  }
+
   if (!/^\d{4}-\d{2}-\d{2}$/.test(datos.dateRaw)) return { error: "Captura la fecha." };
   const fecha = new Date(`${datos.dateRaw}T00:00:00.000Z`);
   if (Number.isNaN(fecha.getTime())) return { error: "Esa fecha no se entiende." };
@@ -151,7 +165,7 @@ export async function editarTransformacion(
   if (initialQty.lte(0)) return { error: "Lo que entro debe ser mayor a cero." };
 
   // El costo de lo que entro se queda congelado mientras sea el mismo producto.
-  const mismoOrigen = entry.productId === source.id;
+  const mismoOrigen = entry.productId !== null && entry.productId === source.id;
   const unitCost = mismoOrigen
     ? new Decimal(entry.unitCost.toString())
     : new Decimal(source.grossUnitCost);
@@ -165,7 +179,7 @@ export async function editarTransformacion(
   }
 
   // Lo de antes, para la bitacora: se arma aqui, antes de pisarlo.
-  const origenAntes = porId.get(entry.productId);
+  const origenAntes = entry.productId ? porId.get(entry.productId) : undefined;
   const salidasViejas = entry.outputs.flatMap((o) =>
     o.productId && o.qty !== null ? [{ productId: o.productId, qty: o.qty.toString() }] : [],
   );

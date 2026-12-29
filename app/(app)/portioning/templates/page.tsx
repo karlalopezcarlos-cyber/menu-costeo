@@ -2,6 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/tenant";
 import { UNIT_LABELS, type UnitValue } from "@/lib/units";
+import { origenDe } from "@/lib/transformaciones/origen";
 import TemplateRowActions from "./TemplateRowActions";
 
 export default async function TransformationTemplatesPage() {
@@ -12,6 +13,7 @@ export default async function TransformationTemplatesPage() {
     orderBy: { name: "asc" },
     include: {
       sourceProduct: { select: { name: true, baseUnit: true } },
+      sourceSubRecipe: { select: { name: true, yieldUnit: true } },
       outputs: {
         orderBy: { sortOrder: "asc" },
         include: { product: { select: { name: true, baseUnit: true } } },
@@ -66,7 +68,12 @@ export default async function TransformationTemplatesPage() {
                 </td>
               </tr>
             )}
-            {templates.map((template) => (
+            {templates.map((template) => {
+              const entra = origenDe({
+                product: template.sourceProduct,
+                subRecipe: template.sourceSubRecipe,
+              });
+              return (
               <tr key={template.id} className="border-t border-neutral-100 align-top transition-colors hover:bg-neutral-50">
                 <td className="px-4 py-3">
                   {/* Subrayado desde el principio y no solo al pasar encima: un enlace que se
@@ -79,11 +86,13 @@ export default async function TransformationTemplatesPage() {
                   </Link>
                 </td>
                 <td className="px-4 py-3 text-neutral-600">
-                  {template.sourceProduct.name}
-                  <span className="text-neutral-400">
-                    {" "}
-                    ({UNIT_LABELS[template.sourceProduct.baseUnit as UnitValue]})
-                  </span>
+                  {entra.nombre}
+                  <span className="text-neutral-400"> ({entra.unidadLabel})</span>
+                  {entra.esMezcla && (
+                    <span className="ml-1.5 rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-violet-700">
+                      mezcla
+                    </span>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-neutral-600">
                   {template.outputs.map((output) => (
@@ -99,7 +108,7 @@ export default async function TransformationTemplatesPage() {
                           {Number(output.refQtyPerUnit).toLocaleString("es-MX", {
                             maximumFractionDigits: 6,
                           })}{" "}
-                          {UNIT_LABELS[template.sourceProduct.baseUnit as UnitValue]} c/u
+                          {entra.unidadLabel} c/u
                         </span>
                       )}
                     </p>
@@ -109,7 +118,8 @@ export default async function TransformationTemplatesPage() {
                   <TemplateRowActions templateId={template.id} name={template.name} />
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

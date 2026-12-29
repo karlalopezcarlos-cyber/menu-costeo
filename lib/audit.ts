@@ -19,6 +19,7 @@ import { sumVarianceAmounts } from "@/lib/audit-filters";
 import type { Cliente } from "@/lib/gente/sucursal";
 import { sinIva } from "@/lib/taxes";
 import { formatRequisicionFolio } from "@/lib/requisitions/folio";
+import { origenDe, SELECT_ORIGEN } from "@/lib/transformaciones/origen";
 
 export { filterAuditRows, sumVarianceAmounts, type AuditRowFilters } from "@/lib/audit-filters";
 
@@ -248,6 +249,7 @@ export async function computeInventoryAudit(
       where: { sucursalId, date: dateFilter, AND: [deEsteAlmacen] },
       select: {
         productId: true,
+        subRecipeId: true,
         initialQty: true,
         outputProductId: true,
         outputQty: true,
@@ -276,9 +278,20 @@ export async function computeInventoryAudit(
   // Lo que cada producto perdio por entrar a una transformacion, y lo que gano por salir de una.
   const transformadoEntraPorProductId = new Map<string, Decimal>();
   const transformadoSalePorProductId = new Map<string, Decimal>();
+  // Y lo mismo para las mezclas: desde diciembre de 2026 una subreceta tambien puede entrar a
+  // una transformacion. Lo que se produjo al vuelo para cubrirla ya viene contado por el camino
+  // normal de las producciones -es un ProductionEntry de verdad- asi que aqui solo se resta lo
+  // consumido; sumarlo otra vez dejaria la mezcla con existencia inventada.
+  const transformadoEntraPorSubRecipeId = new Map<string, Decimal>();
   for (const evento of transformaciones) {
-    const consumido = transformadoEntraPorProductId.get(evento.productId) ?? new Decimal(0);
-    transformadoEntraPorProductId.set(evento.productId, consumido.plus(evento.initialQty));
+    if (evento.subRecipeId) {
+      const consumido =
+        transformadoEntraPorSubRecipeId.get(evento.subRecipeId) ?? new Decimal(0);
+      transformadoEntraPorSubRecipeId.set(evento.subRecipeId, consumido.plus(evento.initialQty));
+    } else if (evento.productId) {
+      const consumido = transformadoEntraPorProductId.get(evento.productId) ?? new Decimal(0);
+      transformadoEntraPorProductId.set(evento.productId, consumido.plus(evento.initialQty));
+    }
 
     if (evento.outputs.length > 0) {
       for (const salida of evento.outputs) {
@@ -508,13 +521,15 @@ export async function computeInventoryAudit(
     const salesQty = salesConsumedBySubRecipeId.get(recipe.id) ?? new Decimal(0);
     const requisicionesInQty = requisicionesInBySubRecipeId.get(recipe.id) ?? new Decimal(0);
     const requisicionesOutQty = requisicionesOutBySubRecipeId.get(recipe.id) ?? new Decimal(0);
+    const transformedInQty = transformadoEntraPorSubRecipeId.get(recipe.id) ?? new Decimal(0);
     const theoreticalFinalQty = initialQty
       .plus(producedQty)
       .plus(requisicionesInQty)
       .minus(wasteQty)
       .minus(productionConsumedQty)
       .minus(salesQty)
-      .minus(requisicionesOutQty);
+      .minus(requisicionesOutQty)
+      .minus(transformedInQty);
     const actualFinalQty = finalByKey ? finalByKey.get(recipe.id) ?? new Decimal(0) : null;
     const varianceQty = actualFinalQty !== null ? actualFinalQty.minus(theoreticalFinalQty) : null;
     const variancePct =
@@ -552,8 +567,10 @@ export async function computeInventoryAudit(
       salesQty: salesQty.toNumber(),
       requisicionesInQty: requisicionesInQty.toNumber(),
       requisicionesOutQty: requisicionesOutQty.toNumber(),
-      // Las transformaciones trabajan con productos, no con subrecetas.
-      transformedInQty: 0,
+      // Lo que se porciono de esta mezcla. Lo que se produjo al vuelo para cubrirlo ya esta
+      // arriba en producedQty: es un ProductionEntry normal, contado por el camino de siempre.
+      transformedInQty: transformedInQty.toNumber(),
+      // Una mezcla no SALE de una transformacion: de ahi salen porciones, que son productos.
       transformedOutQty: 0,
       theoreticalFinalQty: theoreticalFinalQty.toNumber(),
       actualFinalQty: actualFinalQty !== null ? actualFinalQty.toNumber() : null,
@@ -922,7 +939,7 @@ export async function computeItemKardex(
             AND: [dondeElAlmacenDe("portioningEntry", almacen)],
           },
           include: {
-            portioningEntry: { select: { date: true, folio: true, product: { select: { name: true } } } },
+            portioningEntry: { select: { date: true, folio: true, ...SELECT_ORIGEN } },
           },
         })
       : Promise.resolve([]),
@@ -936,7 +953,7 @@ export async function computeItemKardex(
             AND: [dondeElAlmacenDe("portioningEntry", almacen)],
           },
           include: {
-            portioningEntry: { select: { date: true, folio: true, product: { select: { name: true } } } },
+            portioningEntry: { select: { date: true, folio: true, ...SELECT_ORIGEN } },
           },
         })
       : Promise.resolve([]),
@@ -953,7 +970,7 @@ export async function computeItemKardex(
             outputs: { none: {} },
             AND: [deEsteAlmacen],
           },
-          select: { date: true, outputQty: true, folio: true, product: { select: { name: true } } },
+          select: { date: true, outputQty: true, folio: true, ...SELECT_ORIGEN },
         })
       : Promise.resolve([]),
     loadOrgRecipeGraph(organizationId, sucursalId, { conHistorial: true }, cliente),
@@ -1094,7 +1111,7 @@ export async function computeItemKardex(
       date: output.portioningEntry.date,
       dateLabel: dateLabel(output.portioningEntry.date),
       type: "porcionamiento_entrada",
-      label: `Porcionamiento de ${output.portioningEntry.product.name}`,
+      label: `Porcionamiento de ${origenDe(output.portioningEntry).nombre}`,
       qtyDelta: output.portions ?? 0,
       runningBalance: 0,
       href: "/portioning",
@@ -1107,7 +1124,7 @@ export async function computeItemKardex(
       date: output.portioningEntry.date,
       dateLabel: dateLabel(output.portioningEntry.date),
       type: "porcionamiento_entrada",
-      label: `Transformacion de ${output.portioningEntry.product.name}`,
+      label: `Transformacion de ${origenDe(output.portioningEntry).nombre}`,
       qtyDelta: Number(output.qty ?? 0),
       runningBalance: 0,
       href: "/portioning",
@@ -1120,7 +1137,7 @@ export async function computeItemKardex(
       date: entry.date,
       dateLabel: dateLabel(entry.date),
       type: "limpieza_entrada",
-      label: `Limpieza de ${entry.product.name}`,
+      label: `Limpieza de ${origenDe(entry).nombre}`,
       qtyDelta: Number(entry.outputQty ?? 0),
       runningBalance: 0,
       href: "/portioning",

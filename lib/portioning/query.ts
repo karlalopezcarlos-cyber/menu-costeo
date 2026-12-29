@@ -1,4 +1,5 @@
 import { Prisma } from "@/generated/prisma/client";
+import { origenDe, SELECT_ORIGEN } from "@/lib/transformaciones/origen";
 import { UNIT_LABELS, type UnitValue } from "@/lib/units";
 
 export type TransformationFilters = {
@@ -75,6 +76,8 @@ export type TransformationRow = {
   dateLabel: string;
   dateValue: number;
   productName: string;
+  /** Si lo que entro fue una mezcla (subreceta) y no un producto. La pantalla lo marca. */
+  esMezcla: boolean;
   initialQty: number;
   initialUnitLabel: string;
   /** Costo total de lo que entro: cantidad por su costo unitario congelado. */
@@ -93,7 +96,8 @@ type EntryWithRelations = {
   realYieldPct: Prisma.Decimal;
   outputQty: Prisma.Decimal | null;
   comment: string | null;
-  product: { name: string; baseUnit: string };
+  product: { name: string; baseUnit: string } | null;
+  subRecipe: { name: string; yieldUnit: string } | null;
   outputProduct: { name: string; baseUnit: string } | null;
   outputs: {
     id: string;
@@ -106,6 +110,7 @@ type EntryWithRelations = {
 };
 
 export function toTransformationRow(entry: EntryWithRelations): TransformationRow {
+  const origen = origenDe(entry);
   const outputs: TransformationOutputRow[] = entry.outputs.map((output) => ({
     id: output.id,
     name: output.product?.name ?? output.recipe?.name ?? "—",
@@ -137,9 +142,10 @@ export function toTransformationRow(entry: EntryWithRelations): TransformationRo
     folioLabel: formatPortioningFolio(entry.folio),
     dateLabel: entry.date.toLocaleDateString("es-MX", { timeZone: "UTC" }),
     dateValue: entry.date.getTime(),
-    productName: entry.product.name,
+    productName: origen.nombre,
+    esMezcla: origen.esMezcla,
     initialQty: Number(entry.initialQty),
-    initialUnitLabel: UNIT_LABELS[entry.product.baseUnit as UnitValue],
+    initialUnitLabel: origen.unidadLabel,
     initialCost: Number(entry.initialQty) * Number(entry.unitCost),
     comment: entry.comment,
     outputs,
@@ -149,7 +155,7 @@ export function toTransformationRow(entry: EntryWithRelations): TransformationRo
 
 /** El include que necesita toTransformationRow, compartido por la pantalla y el Excel. */
 export const TRANSFORMATION_INCLUDE = {
-  product: { select: { name: true, baseUnit: true } },
+  ...SELECT_ORIGEN,
   outputProduct: { select: { name: true, baseUnit: true } },
   outputs: {
     include: {

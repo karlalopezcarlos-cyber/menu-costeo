@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/prisma";
+import { leerOrigen } from "@/lib/transformaciones/origen";
 import { requireOrgSession } from "@/lib/tenant";
 import { Prisma } from "@/generated/prisma/client";
 
@@ -11,13 +12,17 @@ export type TemplateState = { error?: string };
 
 type DatosPlantilla = {
   name: string;
-  sourceProductId: string;
+  /** Lo que entra: un producto o una mezcla, nunca los dos. */
+  sourceProductId: string | null;
+  sourceSubRecipeId: string | null;
   outputs: { productId: string; refQtyPerUnit: string | null }[];
 };
 
 function parseTemplate(formData: FormData): DatosPlantilla {
-  const sourceProductId = String(formData.get("sourceProductId") ?? "").trim();
-  if (!sourceProductId) throw new Error("Elige el producto que entra.");
+  const origen = leerOrigen(String(formData.get("sourceProductId") ?? ""));
+  if (!origen) throw new Error("Elige que entra.");
+  const sourceProductId = origen.tipo === "producto" ? origen.id : null;
+  const sourceSubRecipeId = origen.tipo === "mezcla" ? origen.id : null;
 
   const productIds = formData.getAll("outputProductId").map((v) => String(v).trim());
   const refs = formData.getAll("outputRefQty").map((v) => String(v).trim());
@@ -26,7 +31,7 @@ function parseTemplate(formData: FormData): DatosPlantilla {
   const vistos = new Set<string>();
   productIds.forEach((productId, i) => {
     if (!productId) return;
-    if (productId === sourceProductId) {
+    if (sourceProductId && productId === sourceProductId) {
       throw new Error("Un producto no puede entrar y salir en la misma plantilla.");
     }
     if (vistos.has(productId)) {
@@ -49,7 +54,7 @@ function parseTemplate(formData: FormData): DatosPlantilla {
   const name = String(formData.get("name") ?? "").trim();
   if (!name) throw new Error("Ponle nombre a la plantilla.");
 
-  return { name, sourceProductId, outputs };
+  return { name, sourceProductId, sourceSubRecipeId, outputs };
 }
 
 export async function createTransformationTemplate(
@@ -65,6 +70,7 @@ export async function createTransformationTemplate(
         organizationId: user.organizationId,
         name: datos.name,
         sourceProductId: datos.sourceProductId,
+        sourceSubRecipeId: datos.sourceSubRecipeId,
         outputs: {
           create: datos.outputs.map((o, index) => ({
             productId: o.productId,
@@ -109,6 +115,7 @@ export async function updateTransformationTemplate(
         data: {
           name: datos.name,
           sourceProductId: datos.sourceProductId,
+          sourceSubRecipeId: datos.sourceSubRecipeId,
           outputs: {
             create: datos.outputs.map((o, index) => ({
               productId: o.productId,

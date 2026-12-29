@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireSucursalContext } from "@/lib/tenant";
-import { loadTransformationProducts } from "@/lib/transformation-options";
+import { loadTransformationProducts, loadTransformationMezclas } from "@/lib/transformation-options";
+import { origenGuardado } from "@/lib/transformaciones/origen";
 import TemplateForm from "../../TemplateForm";
 import { updateTransformationTemplate } from "../../actions";
 
@@ -14,12 +15,13 @@ export default async function EditTemplatePage({
   const { templateId } = await params;
   const user = await requireSucursalContext();
 
-  const [template, products] = await Promise.all([
+  const [template, products, mezclas] = await Promise.all([
     prisma.transformationTemplate.findFirst({
       where: { id: templateId, organizationId: user.organizationId },
       include: { outputs: { orderBy: { sortOrder: "asc" } } },
     }),
     loadTransformationProducts(user.organizationId, user.sucursalId),
+    loadTransformationMezclas(user.organizationId, user.sucursalId),
   ]);
   if (!template) notFound();
 
@@ -36,9 +38,10 @@ export default async function EditTemplatePage({
       <TemplateForm
         action={updateWithId}
         products={products}
+        mezclas={mezclas}
         values={{
           name: template.name,
-          sourceProductId: template.sourceProductId,
+          origen: origenGuardado(template),
           outputs: template.outputs.map((o) => ({
             productId: o.productId,
             refQtyPerUnit: o.refQtyPerUnit ? o.refQtyPerUnit.toString() : "",

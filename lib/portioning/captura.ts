@@ -1,4 +1,5 @@
 import Decimal from "decimal.js";
+import type { OrigenDeCaptura } from "@/lib/transformaciones/origen";
 import {
   resolveRefQtyPerUnit,
   TransformationError,
@@ -21,7 +22,12 @@ export type FilaCapturada = { productId: string; qty: string; ref: string };
  */
 export function armarSalidas(
   porId: Map<string, TransformationProduct>,
-  source: TransformationProduct,
+  /**
+   * Lo que entro. Se pide por forma y no por tipo porque desde diciembre de 2026 puede ser un
+   * producto o una MEZCLA (subreceta), y de los dos aqui solo se usan el nombre, la unidad y el
+   * id: para repartir el costo entre las salidas da igual cual de los dos sea.
+   */
+  source: OrigenDeCaptura,
   capturadas: FilaCapturada[],
 ): TransformationOutputInput[] {
   if (capturadas.length === 0) {
