@@ -64,6 +64,7 @@ function reporte(
     entradasDesdeOtraSucursal: cero,
     compras: montos(35000),
     bonificaciones: montos(0),
+    notasDeCredito: montos(0),
     existencia: montos(45000),
     inventarioFinal: montos(10000),
     creditosAlCosto: cero,

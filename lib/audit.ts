@@ -47,6 +47,8 @@ export type AuditRow = {
    * inventario seria "yo no compre esto". Ver el modelo Bonificacion.
    */
   bonificacionesQty: number;
+  /** Lo que salio devuelto al proveedor con una nota de credito. */
+  devolucionesQty: number;
   producedQty: number;
   wasteQty: number;
   productionConsumedQty: number;
@@ -168,6 +170,7 @@ export async function computeInventoryAudit(
     subRecipes,
     purchases,
     bonificaciones,
+    devoluciones,
     wasteEntries,
     productionEntries,
     sales,
@@ -211,6 +214,21 @@ export async function computeInventoryAudit(
     // que nadie puede explicar y se lee como un error de captura.
     cliente.bonificacion.findMany({
       where: { sucursalId, date: dateFilter, AND: [deEsteAlmacen] },
+      select: { productId: true, presentationQty: true, presentationUnit: true },
+    }),
+    // Lo devuelto al proveedor SALE del inventario, que es la mitad de lo que una nota de
+    // credito significa. Solo las DEVOLUCION: un DESCUENTO no regresa mercancia --el proveedor
+    // nada mas factura de menos-- y restarlo aqui dejaria el inventario corto, que la
+    // Auditoria leeria como merma que nadie se robo.
+    //
+    // El almacen vive en el RENGLON y no en la nota, por la misma razon que en las compras: un
+    // mismo papel puede devolver el refresco de la barra y la harina de la panaderia.
+    cliente.notaDeCreditoItem.findMany({
+      where: {
+        nota: { sucursalId, date: dateFilter, tipo: "DEVOLUCION" },
+        productId: { not: null },
+        AND: [deEsteAlmacen],
+      },
       select: { productId: true, presentationQty: true, presentationUnit: true },
     }),
     cliente.wasteEntry.findMany({
@@ -359,6 +377,30 @@ export async function computeInventoryAudit(
       (bonificacionesByProductId.get(bono.productId) ?? new Decimal(0)).plus(qtyInBase),
     );
   }
+  // Lo devuelto al proveedor. Mismo camino que una bonificacion, al reves: aquella suma.
+  const devolucionesByProductId = new Map<string, Decimal>();
+  for (const renglon of devoluciones) {
+    if (!renglon.productId || renglon.presentationQty === null || !renglon.presentationUnit) {
+      continue;
+    }
+    const baseUnit = baseUnitByProductId.get(renglon.productId);
+    if (!baseUnit) continue;
+    let qtyInBase: Decimal;
+    try {
+      qtyInBase = convertQty(
+        renglon.presentationQty,
+        renglon.presentationUnit as UnitValue,
+        baseUnit,
+      );
+    } catch {
+      continue;
+    }
+    devolucionesByProductId.set(
+      renglon.productId,
+      (devolucionesByProductId.get(renglon.productId) ?? new Decimal(0)).plus(qtyInBase),
+    );
+  }
+
   const wasteByProductId = new Map<string, Decimal>();
   const wasteBySubRecipeId = new Map<string, Decimal>();
   for (const entry of wasteEntries) {
@@ -456,6 +498,7 @@ export async function computeInventoryAudit(
     const initialQty = initialByKey.get(product.id) ?? new Decimal(0);
     const purchasesQty = purchasesByProductId.get(product.id) ?? new Decimal(0);
     const bonificacionesQty = bonificacionesByProductId.get(product.id) ?? new Decimal(0);
+    const devolucionesQty = devolucionesByProductId.get(product.id) ?? new Decimal(0);
     const wasteQty = wasteByProductId.get(product.id) ?? new Decimal(0);
     const productionConsumedQty = productionConsumedByProductId.get(product.id) ?? new Decimal(0);
     const salesQty = salesConsumedByProductId.get(product.id) ?? new Decimal(0);
@@ -466,6 +509,7 @@ export async function computeInventoryAudit(
     const theoreticalFinalQty = initialQty
       .plus(purchasesQty)
       .plus(bonificacionesQty)
+      .minus(devolucionesQty)
       .plus(requisicionesInQty)
       .plus(transformedInQty)
       .minus(wasteQty)
@@ -495,6 +539,7 @@ export async function computeInventoryAudit(
       initialQty: initialQty.toNumber(),
       purchasesQty: purchasesQty.toNumber(),
       bonificacionesQty: bonificacionesQty.toNumber(),
+      devolucionesQty: devolucionesQty.toNumber(),
       producedQty: 0,
       wasteQty: wasteQty.toNumber(),
       productionConsumedQty: productionConsumedQty.toNumber(),
@@ -559,8 +604,10 @@ export async function computeInventoryAudit(
       presentationUnitQty: null,
       initialQty: initialQty.toNumber(),
       purchasesQty: 0,
-      // Una subreceta no se bonifica porque no se compra: se produce aqui adentro.
+      // Una subreceta no se bonifica ni se le devuelve al proveedor: no se compra, se produce
+      // aqui adentro.
       bonificacionesQty: 0,
+      devolucionesQty: 0,
       producedQty: producedQty.toNumber(),
       wasteQty: wasteQty.toNumber(),
       productionConsumedQty: productionConsumedQty.toNumber(),

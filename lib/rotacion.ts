@@ -52,6 +52,11 @@ const CLASIFICACION: Record<KardexType, "consumo" | "merma" | "traspaso" | "entr
   // asunto del dinero, no de la rotacion, y la rotacion mide movimiento de producto. Clasificarla
   // como consumo la pondria a restar de lo que hay, que es justo al reves de lo que paso.
   bonificacion: "entrada",
+  // Devolver al proveedor saca mercancia, pero NO es consumo ni merma: no se vendio y no se
+  // perdio, se regreso. Va con los traspasos por la misma razon que una requisicion -el
+  // producto se movio, nadie se lo comio-: contarla como consumo haria creer que ese producto
+  // se demanda y la compra sugerida pediria reponer lo que justamente sobraba.
+  devolucion: "traspaso",
   produccion_entrada: "entrada",
   transformacion_entrada: "entrada",
 };

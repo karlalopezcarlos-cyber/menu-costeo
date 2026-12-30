@@ -35,6 +35,7 @@ const ORIGEN: Record<MovementOrigin, string> = {
   TRASPASO: "Traspaso",
   AJUSTE: "Capturado a mano",
   OTRO_INGRESO: "Otro ingreso",
+  NOTA_DE_CREDITO: "Nota de credito",
 };
 
 const vacio: CuentaState = {};

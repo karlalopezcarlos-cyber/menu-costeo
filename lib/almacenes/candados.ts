@@ -191,6 +191,14 @@ async function hayHistoriaSinAlmacen(
   if (await cliente.bonificacion.findFirst({ where: donde, select: { id: true } })) {
     return "bonificaciones";
   }
+  if (
+    await cliente.notaDeCreditoItem.findFirst({
+      where: { warehouseId: null, nota: { sucursalId } },
+      select: { id: true },
+    })
+  ) {
+    return "notas de credito";
+  }
   if (await cliente.wasteEntry.findFirst({ where: donde, select: { id: true } })) {
     return "consumos y mermas";
   }

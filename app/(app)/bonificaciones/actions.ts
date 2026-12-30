@@ -11,7 +11,7 @@ import { almacenesAlGuardarRenglones } from "@/lib/almacenes/captura";
 import { almacenesVisibles } from "@/lib/almacenes/permiso";
 import { formatBonificacionFolio } from "@/lib/bonificaciones/folio";
 import { anotarEnBitacora } from "@/lib/bonificaciones/bitacora";
-import { leerEvidencia } from "@/lib/bonificaciones/evidencia";
+import { leerEvidencia } from "@/lib/evidencia";
 import { formatMoney } from "@/lib/format";
 
 /**

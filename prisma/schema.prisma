@@ -156,6 +156,7 @@ model Organization {
   /// compras: una bonificacion no es una compra y compartir folio haria que la serie de compras
   /// saltara numeros sin que nada los explique.
   nextBonificacionFolio Int     @default(1)
+  nextNotaDeCreditoFolio Int    @default(1)
   /// Siguiente folio a asignar a una requisicion nueva (contador consecutivo por organizacion).
   nextRequisicionFolio Int      @default(1)
   /// Siguiente folio a asignar a una produccion nueva (contador consecutivo por organizacion).
@@ -216,6 +217,7 @@ model Organization {
   bonificaciones            Bonificacion[]
   documentosDeBonificacion  BonificacionDocument[]
   bitacoraDeBonificaciones  BonificacionActivity[]
+  notasDeCredito            NotaDeCredito[]
   bitacoraDeTablajeria      PortioningActivity[]
   conexionesDePos          PosConexion[]
   enviosDePos              PosEnvio[]
@@ -355,6 +357,7 @@ model Warehouse {
   /// tenia puesto, sin reescribir un solo renglon.
   compras              Purchase[]
   bonificaciones       Bonificacion[]
+  notasDeCreditoItems  NotaDeCreditoItem[]
   mermas               WasteEntry[]
   producciones         ProductionEntry[]
   transformaciones     PortioningEntry[]
@@ -506,6 +509,7 @@ model Sucursal {
   bonificaciones            Bonificacion[]
   documentosDeBonificacion  BonificacionDocument[]
   bitacoraDeBonificaciones  BonificacionActivity[]
+  notasDeCredito            NotaDeCredito[]
   bitacoraDeTablajeria      PortioningActivity[]
   conexionDePos            PosConexion?
   enviosDePos              PosEnvio[]
@@ -605,6 +609,9 @@ model User {
   bonificacionesCreated     Bonificacion[]             @relation("BonificacionCreatedBy")
   documentosDeBonificacion  BonificacionDocument[]     @relation("BonificacionDocumentCreatedBy")
   bitacoraDeBonificaciones  BonificacionActivity[]     @relation("BonificacionActivityCreatedBy")
+  notasDeCredito            NotaDeCredito[]            @relation("NotaDeCreditoCreatedBy")
+  documentosDeNotaDeCredito NotaDeCreditoDocument[]    @relation("NotaDeCreditoDocUploadedBy")
+  bitacoraDeNotasDeCredito  NotaDeCreditoActivity[]    @relation("NotaDeCreditoActivityBy")
   bitacoraDeTablajeria      PortioningActivity[]       @relation("PortioningActivityCreatedBy")
   conexionesDePos          PosConexion[]              @relation("PosConexionCreatedBy")
   conexionesAnalytics      AnalyticsConexion[]        @relation("AnalyticsConexionCreatedBy")
@@ -969,6 +976,7 @@ model Product {
   archivedAt               DateTime?
   createdAt                DateTime         @default(now())
   updatedAt                DateTime         @updatedAt
+  notasDeCreditoItems             NotaDeCreditoItem[]
 
   purchases                       Purchase[]
   bonificaciones                  Bonificacion[]
@@ -1106,6 +1114,7 @@ model Supplier {
   /// pero su historial (compras, pedidos, pagos ya registrados) no se toca ni se oculta.
   isActive       Boolean      @default(true)
   createdAt      DateTime     @default(now())
+  notasDeCredito     NotaDeCredito[]
 
   purchases          Purchase[]
   bonificaciones     Bonificacion[]
@@ -2662,6 +2671,149 @@ model Bonificacion {
 /// Va por folio y no por renglon, igual que el documento de una compra: el papel es de la
 /// bonificacion entera, no de cada producto. Se permiten varios porque una evidencia puede ser
 /// mas de una hoja.
+/// Una nota de credito del proveedor: te factura de menos, o te acepta una devolucion.
+///
+/// Es el espejo de una compra, y por eso BAJA lo que le debes al proveedor en vez de subirlo.
+/// Dos clases, porque las dos existen y no se pueden tratar igual:
+///
+///   - DEVOLUCION: le regresaste mercancia. Sale del inventario y baja lo que le debes.
+///   - DESCUENTO: te facturo de mas, o te hizo un descuento despues. No regresaste nada, asi
+///     que el inventario NO se toca; solo baja lo que le debes.
+///
+/// Confundirlas no es un detalle: capturar un descuento como devolucion deja el inventario
+/// corto y la Auditoria lo marca como merma que nadie se robo.
+///
+/// A diferencia de una compra o una bonificacion --que son una fila por producto-- esta tiene
+/// cabecera y renglones. Hacia falta: la clase y el dinero devuelto son de la NOTA, no de cada
+/// renglon, y repetirlos en cada fila abriria la puerta a una nota con dos clases distintas.
+model NotaDeCredito {
+  id             String              @id @default(cuid())
+  organizationId String
+  organization   Organization        @relation(fields: [organizationId], references: [id])
+  sucursalId     String
+  sucursal       Sucursal            @relation(fields: [sucursalId], references: [id])
+  /// Folio consecutivo por organizacion (ej. 7 -> "NC-0007"). Serie propia.
+  folio          Int
+  tipo           NotaDeCreditoTipo
+  date           DateTime            @db.Date
+  /// Siempre hay proveedor: una nota de credito es de alguien. Sin el no habria a quien bajarle
+  /// el saldo, que es la mitad del punto.
+  supplierId     String
+  supplier       Supplier            @relation(fields: [supplierId], references: [id])
+  /// La compra que esta nota acredita, cuando se sabe cual. Con folio, la pantalla de Pagos le
+  /// baja el total a ESE documento y el folio se da por pagado con menos dinero. Sin folio es
+  /// saldo a favor del proveedor, igual que un anticipo: baja lo que se le debe en total y se
+  /// va cubriendo con lo que llegue.
+  ///
+  /// Es el numero y no una llave foranea porque una compra son varias filas que comparten
+  /// folio: no hay una sola fila a la que apuntar.
+  purchaseFolio  Int?
+  /// Folio del papel del proveedor, tal cual viene. Vacio se guarda el interno (NC-0007).
+  invoiceFolio   String?
+  comment        String?
+  /// Si el proveedor DEVOLVIO el dinero de verdad, el ingreso con que entro. Lo normal es que
+  /// no exista: una nota de credito casi siempre se cobra pagando menos la proxima vez, y
+  /// entonces no se mueve un peso.
+  ingreso        AccountMovement?
+  createdByUserId String?
+  createdBy      User?               @relation("NotaDeCreditoCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt      DateTime            @default(now())
+
+  items     NotaDeCreditoItem[]
+  documents NotaDeCreditoDocument[]
+  activity  NotaDeCreditoActivity[]
+
+  @@unique([organizationId, folio])
+  @@index([organizationId, date])
+  @@index([sucursalId, date])
+  @@index([organizationId, supplierId])
+  @@index([organizationId, purchaseFolio])
+  @@index([organizationId, invoiceFolio])
+  @@map("notas_de_credito")
+}
+
+enum NotaDeCreditoTipo {
+  DEVOLUCION
+  DESCUENTO
+}
+
+model NotaDeCreditoItem {
+  id                String        @id @default(cuid())
+  notaId            String
+  nota              NotaDeCredito @relation(fields: [notaId], references: [id], onDelete: Cascade)
+  /// De que almacen SALE lo devuelto, por la misma razon que en las compras: un mismo papel
+  /// puede llevar el refresco de la barra y la harina de la panaderia.
+  warehouseId       String?
+  warehouse         Warehouse?    @relation(fields: [warehouseId], references: [id])
+  /// El producto. Nulo solo cabe en un DESCUENTO global ("te bajo $500 por el retraso"): en una
+  /// devolucion siempre se devuelve algo concreto, y el candado esta en la captura.
+  productId         String?
+  product           Product?      @relation(fields: [productId], references: [id])
+  /// Cuanto se devolvio, en la presentacion en que se captura. Nulo en un DESCUENTO: ahi no
+  /// vuelve mercancia, solo baja el dinero.
+  presentationLabel String?
+  presentationQty   Decimal?      @db.Decimal(14, 4)
+  presentationUnit  Unit?
+  /// Lo que se acredita por este renglon, SIN IVA, igual que `Purchase.totalPrice`. Siempre
+  /// existe: es lo unico que las dos clases tienen en comun.
+  amount            Decimal       @db.Decimal(14, 6)
+  /// El valor por unidad base, congelado al capturar. Informativo: el costo del producto lo
+  /// siguen fijando las compras. Si una devolucion lo moviera, devolver lo caro abarataria el
+  /// platillo.
+  computedUnitCost  Decimal       @default(0) @db.Decimal(14, 6)
+  /// Copiadas del producto al capturar, como en una compra: una nota de credito SI lleva
+  /// impuesto, porque deshace una factura que lo llevaba. De aqui sale cuanto baja la deuda.
+  ivaRate           Decimal       @default(0) @db.Decimal(5, 2)
+  iepsRate          Decimal       @default(0) @db.Decimal(5, 2)
+  comment           String?
+  sortOrder         Int           @default(0)
+
+  @@index([notaId])
+  @@index([productId])
+  @@index([warehouseId])
+  @@map("nota_de_credito_items")
+}
+
+model NotaDeCreditoDocument {
+  id          String        @id @default(cuid())
+  notaId      String
+  nota        NotaDeCredito @relation(fields: [notaId], references: [id], onDelete: Cascade)
+  fileName    String
+  mimeType    String
+  size        Int
+  data        Bytes
+  uploadedAt  DateTime      @default(now())
+  uploadedById String?
+  uploadedBy  User?         @relation("NotaDeCreditoDocUploadedBy", fields: [uploadedById], references: [id])
+
+  @@index([notaId])
+  @@map("nota_de_credito_documents")
+}
+
+model NotaDeCreditoActivity {
+  id              String                    @id @default(cuid())
+  notaId          String
+  nota            NotaDeCredito             @relation(fields: [notaId], references: [id], onDelete: Cascade)
+  type            NotaDeCreditoActivityType
+  message         String
+  createdByUserId String?
+  createdBy       User?                     @relation("NotaDeCreditoActivityBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime                  @default(now())
+
+  @@index([notaId, createdAt])
+  @@map("nota_de_credito_activity")
+}
+
+enum NotaDeCreditoActivityType {
+  REGISTRADA
+  RENGLON_AGREGADO
+  RENGLON_EDITADO
+  RENGLON_BORRADO
+  DATOS_EDITADOS
+  DINERO_DEVUELTO
+  BORRADA
+}
+
 model BonificacionDocument {
   id              String       @id @default(cuid())
   organizationId  String
@@ -2784,6 +2936,8 @@ enum MovementOrigin {
   AJUSTE
   /// Un ingreso que no es venta, capturado en Otros ingresos.
   OTRO_INGRESO
+  /// El proveedor regreso el dinero de una nota de credito, en vez de dejarlo a cuenta.
+  NOTA_DE_CREDITO
 }
 
 /// Una cuenta donde entra y sale dinero: la caja de efectivo de una sucursal, el Banorte de la
@@ -2876,6 +3030,9 @@ model AccountMovement {
   /// entra a una cuenta.
   otroIngresoId     String?          @unique
   otroIngreso       OtroIngreso?     @relation(fields: [otroIngresoId], references: [id])
+  /// La nota de credito que el proveedor pago de vuelta en efectivo o transferencia.
+  notaDeCreditoId   String?          @unique
+  notaDeCredito     NotaDeCredito?   @relation(fields: [notaDeCreditoId], references: [id])
 
   /// Marcado contra el estado de cuenta (o contra el arqueo, si es efectivo).
   reconciledAt       DateTime?

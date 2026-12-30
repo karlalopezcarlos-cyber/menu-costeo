@@ -35,6 +35,7 @@ export function rowHasActivity(row: AuditRow): boolean {
     row.initialQty !== 0 ||
     row.purchasesQty !== 0 ||
     row.bonificacionesQty !== 0 ||
+    row.devolucionesQty !== 0 ||
     row.producedQty !== 0 ||
     row.transformedInQty !== 0 ||
     row.wasteQty !== 0 ||

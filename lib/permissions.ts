@@ -44,6 +44,7 @@ export const PANEL_DEFS: { key: Panel; section: string; href: string; label: str
 const SECCIONES_PRESTADAS: [string, Panel][] = [
   ["alertas", "INVENTORY"],
   ["bonificaciones", "PURCHASES"],
+  ["notas-de-credito", "PURCHASES"],
 ];
 
 const SECTION_TO_PANEL = new Map<string, Panel>([

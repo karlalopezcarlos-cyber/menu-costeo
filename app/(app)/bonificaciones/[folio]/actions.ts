@@ -12,7 +12,7 @@ import { almacenesVisibles } from "@/lib/almacenes/permiso";
 import { anotarEnBitacora } from "@/lib/bonificaciones/bitacora";
 import { describirCambios, fechaDeCompra } from "@/lib/purchases/bitacora";
 import { formatBonificacionFolio } from "@/lib/bonificaciones/folio";
-import { leerEvidencia } from "@/lib/bonificaciones/evidencia";
+import { leerEvidencia } from "@/lib/evidencia";
 import { formatMoney } from "@/lib/format";
 
 /**

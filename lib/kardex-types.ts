@@ -8,6 +8,7 @@
 export type KardexType =
   | "compra"
   | "bonificacion"
+  | "devolucion"
   | "requisicion_entrada"
   | "transformacion_entrada"
   | "transformacion_salida"
@@ -23,6 +24,7 @@ export type KardexType =
 export const KARDEX_TYPE_LABELS: Record<KardexType, string> = {
   compra: "Compra",
   bonificacion: "Bonificacion",
+  devolucion: "Devolucion al proveedor",
   requisicion_entrada: "Requisicion (entrada)",
   transformacion_entrada: "Transformacion (entrada)",
   transformacion_salida: "Transformacion (consumo)",

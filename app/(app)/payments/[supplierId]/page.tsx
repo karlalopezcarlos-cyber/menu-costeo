@@ -4,6 +4,7 @@ import { requireSucursalContext } from "@/lib/tenant";
 import { puedeVerCuentas } from "@/lib/cuentas/acceso";
 import { cargarCuentasConSaldo, etiquetaDeCuenta } from "@/lib/cuentas/cuentas";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
+import { creditoDeLaNota } from "@/lib/notas-de-credito/credito";
 import { computeDueInfo } from "@/lib/payments/credit";
 import { claveDeFolio, claveDeGasto } from "@/lib/payments/documentos";
 import { loQueSeLeDebe } from "@/lib/payments/deuda";
@@ -24,7 +25,7 @@ export default async function SupplierPaymentsPage({
   const { supplierId } = await params;
   const user = await requireSucursalContext();
 
-  const [supplier, allSuppliers, purchases, gastos, payments] = await Promise.all([
+  const [supplier, allSuppliers, purchases, gastos, payments, notasDeCredito] = await Promise.all([
     prisma.supplier.findFirst({ where: { id: supplierId, organizationId: user.organizationId } }),
     prisma.supplier.findMany({
       where: { organizationId: user.organizationId },
@@ -65,6 +66,18 @@ export default async function SupplierPaymentsPage({
       // Con que cuenta se pago. Viene del egreso, que es donde de verdad vive ese dato: el
       // pago solo dice cuanto y cuando.
       include: { egreso: { select: { account: { select: { name: true, last4: true } } } } },
+    }),
+    // Las notas de credito de este proveedor. Las que nombran un folio le bajan el total a ESE
+    // documento; las que no, son saldo a favor y ya vienen restadas del saldo general.
+    prisma.notaDeCredito.findMany({
+      where: { sucursalId: user.sucursalId, supplierId },
+      select: {
+        folio: true,
+        tipo: true,
+        date: true,
+        purchaseFolio: true,
+        items: { select: { amount: true, ivaRate: true, iepsRate: true } },
+      },
     }),
   ]);
   if (!supplier) notFound();
@@ -126,6 +139,18 @@ export default async function SupplierPaymentsPage({
     return [...cuentas].sort().join(" + ");
   }
 
+  // Lo acreditado contra cada folio de compra. Baja el TOTAL del documento, no sube lo
+  // abonado: el folio no se pago, se encogio. Sumarlo como abono diria que salio dinero que
+  // nunca salio, y la fecha de pago del folio apuntaria a un pago que no existe.
+  const acreditadoByFolio = new Map<number, number>();
+  for (const nota of notasDeCredito) {
+    if (nota.purchaseFolio === null) continue;
+    acreditadoByFolio.set(
+      nota.purchaseFolio,
+      (acreditadoByFolio.get(nota.purchaseFolio) ?? 0) + creditoDeLaNota(nota.items),
+    );
+  }
+
   const byFolio = new Map<
     number,
     { dateValue: number; dateLabel: string; total: number; invoiceFolio: string | null }
@@ -149,8 +174,13 @@ export default async function SupplierPaymentsPage({
   const folioRows: DocumentoRow[] = [...byFolio.entries()]
     .map(([folio, data]) => {
       const abonado = abonadoByFolio.get(folio) ?? 0;
+      const acreditado = acreditadoByFolio.get(folio) ?? 0;
+      // Lo que de verdad queda por pagar de este folio. No baja de cero: una nota por mas de lo
+      // que decia la factura dejaria el documento en negativo y se leeria como que el proveedor
+      // te debe a ti, cuando lo que sobra es saldo a favor y ya esta contado en el saldo general.
+      const total = Math.max(data.total - acreditado, 0);
       const lastPaidDate = lastPaidDateByFolio.get(folio) ?? null;
-      const isPaid = abonado >= data.total - 0.005;
+      const isPaid = abonado >= total - 0.005;
       // El vencimiento solo interesa mientras el folio siga debiendose.
       const due = isPaid ? null : computeDueInfo(new Date(data.dateValue), supplier.creditDays);
       return {
@@ -162,7 +192,8 @@ export default async function SupplierPaymentsPage({
         invoiceFolio: data.invoiceFolio,
         dateLabel: data.dateLabel,
         dateValue: data.dateValue,
-        total: data.total,
+        total,
+        acreditado,
         abonado,
         isPaid,
         paidDateLabel: lastPaidDate ? lastPaidDate.toLocaleDateString("es-MX", { timeZone: "UTC" }) : null,
@@ -190,6 +221,8 @@ export default async function SupplierPaymentsPage({
       dateLabel: gasto.date.toLocaleDateString("es-MX", { timeZone: "UTC" }),
       dateValue: gasto.date.getTime(),
       total,
+      // Un gasto no se acredita con nota de credito: esas acreditan compras.
+      acreditado: 0,
       abonado,
       isPaid,
       paidDateLabel: lastPaidDate ? lastPaidDate.toLocaleDateString("es-MX", { timeZone: "UTC" }) : null,

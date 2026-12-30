@@ -3,7 +3,7 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { agregarEvidencia, borrarEvidencia } from "./actions";
-import { ACEPTA } from "@/lib/bonificaciones/evidencia";
+import { ACEPTA } from "@/lib/evidencia";
 
 export type DocumentoDeEvidencia = {
   id: string;

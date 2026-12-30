@@ -75,6 +75,21 @@ export type IncomeStatementResult = {
    * puntos un mes y nadie sabe por que.
    */
   bonificaciones: GroupAmounts;
+  /**
+   * Lo que el proveedor acredito en el periodo: devoluciones y descuentos, SIN IVA.
+   *
+   * ESTE SI BAJA EL COSTO, al reves que `bonificaciones`. Y los dos tipos bajan igual, aunque
+   * por caminos distintos que terminan en el mismo lugar:
+   *
+   *   - DEVOLUCION: la mercancia salio, asi que ya NO esta en el conteo final. Sin restarla de
+   *     las entradas, "existencia menos inventario final" la contaria como consumida y el
+   *     costo saldria inflado por mercancia que se regreso completa.
+   *   - DESCUENTO: no se movio nada, nada mas se pago menos. La compra quedo sobrevaluada y hay
+   *     que bajarla.
+   *
+   * Sin IVA aunque la vista sea conIva, igual que las compras: el impuesto nunca es costo.
+   */
+  notasDeCredito: GroupAmounts;
   existencia: GroupAmounts;
   inventarioFinal: GroupAmounts;
   /// Salidas que no son venta: cortesias, consumo de personal y pruebas de cocina. Salieron del
@@ -322,6 +337,21 @@ export function buildIncomeStatementRows(result: IncomeStatementResult): IncomeS
       ? [buildRow("Bonificaciones del proveedor", result.bonificaciones, "none", con())]
       : [];
 
+  // Lo acreditado por el proveedor. A diferencia del renglon de arriba, este SI esta restado:
+  // va en negativo para que se lea como lo que es --una entrada que se deshizo-- y para que
+  // sumar la columna a mano de el mismo numero que la existencia.
+  const acreditadas =
+    result.notasDeCredito.consolidado !== 0
+      ? [
+          buildRow(
+            "Notas de credito del proveedor",
+            negar(result.notasDeCredito),
+            "none",
+            con(),
+          ),
+        ]
+      : [];
+
   // Periodo abierto: hay conteo inicial, compras, traspasos y ventas, pero no hay conteo final.
   // Todo eso se puede leer tal cual; lo que no se puede es el costo de ventas, que sale de
   // restar un inventario final que todavia no existe, ni la variacion, que lo compara contra el
@@ -337,6 +367,7 @@ export function buildIncomeStatementRows(result: IncomeStatementResult): IncomeS
       buildRow("Otras compras", result.entradasDesdeOtraSucursal, "none", con()),
       buildRow("Compras directas", result.compras, "costPct", con({ ventaTotal: result.ventaTotal })),
       ...bonificadas,
+    ...acreditadas,
       buildRow("Creditos al costo", result.creditosYMermas, "costPct", con({
         ventaTotal: result.ventaTotal,
       })),
@@ -379,6 +410,7 @@ export function buildIncomeStatementRows(result: IncomeStatementResult): IncomeS
     buildRow("Otras compras", result.entradasDesdeOtraSucursal, "none", con()),
     buildRow("Compras directas", result.compras, "costPct", con({ ventaTotal: result.ventaTotal })),
     ...bonificadas,
+    ...acreditadas,
     // "Existencia" (inicial + entradas + compras) se sigue calculando porque el costo de ventas
     // sale de ahi, pero no se muestra: es un subtotal intermedio que nadie lee y que solo hace
     // mas larga la tabla.
@@ -551,6 +583,8 @@ export const INCOME_STATEMENT_ROW_DESCRIPTIONS: Record<string, string> = {
   "Saldo a proveedores al dia":
     "Lo que se les debe a los proveedores al cierre del periodo: todo lo comprado con proveedor asignado hasta la fecha final, menos todo lo pagado hasta esa misma fecha. Es un saldo acumulado que viene arrastrando de periodos anteriores, no un gasto de este periodo, por eso no se resta de la utilidad. Las compras sin proveedor no cuentan: no hay a quien deberle.",
   "Venta promedio diaria": "Venta total del periodo entre los dias con venta registrada.",
+  "Notas de credito del proveedor":
+    "Lo que el proveedor acredito en el periodo, sin IVA: devoluciones de mercancia y descuentos sobre facturas ya capturadas. Va en negativo porque SI baja el costo, y las dos clases lo bajan. En una devolucion, la mercancia ya no esta en el conteo final: sin restarla aqui, el reporte la contaria como consumida. En un descuento no se movio nada, solo se pago menos, y la compra habia quedado sobrevaluada. No se resta de Compras directas para que ese renglon siga cuadrando contra el modulo de Compras.",
 };
 
 
@@ -572,6 +606,11 @@ function combine(a: GroupAmounts, b: GroupAmounts, op: (x: number, y: number) =>
     byGroup[key] = op(a.byGroup[key] ?? 0, b.byGroup[key] ?? 0);
   }
   return { byGroup, consolidado: op(a.consolidado, b.consolidado) };
+}
+
+/** El mismo monto en negativo, para pintar un renglon que resta como lo que es. */
+function negar(a: GroupAmounts): GroupAmounts {
+  return subtract(zeroAmounts(), a);
 }
 
 function subtract(a: GroupAmounts, b: GroupAmounts): GroupAmounts {
@@ -743,6 +782,7 @@ export async function computeIncomeStatement(
     requisicionesIn,
     purchases,
     bonificacionesDelPeriodo,
+    notasDeCreditoDelPeriodo,
     gastos,
     payments,
     ingresosManuales,
@@ -777,6 +817,11 @@ export async function computeIncomeStatement(
     // al costo de ventas (ver IncomeStatementResult.bonificaciones).
     prisma.bonificacion.findMany({
       where: { sucursalId, date: dateFilter },
+      include: { product: { include: { category: true } } },
+    }),
+    // Las notas de credito del periodo, las dos clases: las dos bajan el costo.
+    prisma.notaDeCreditoItem.findMany({
+      where: { nota: { sucursalId, date: dateFilter } },
       include: { product: { include: { category: true } } },
     }),
     prisma.expense.findMany({
@@ -959,6 +1004,17 @@ export async function computeIncomeStatement(
   for (const bono of bonificacionesDelPeriodo) {
     addTo(bonificaciones, bono.product.category?.costGroupId ?? null, new Decimal(bono.totalPrice));
   }
+  // Lo acreditado por el proveedor, por grupo de costo. Un descuento global --sin producto--
+  // cae en "sin clasificar", que es honesto: nadie dijo de que era.
+  const notasDeCredito = zeroAmounts();
+  for (const renglon of notasDeCreditoDelPeriodo) {
+    addTo(
+      notasDeCredito,
+      renglon.product?.category?.costGroupId ?? null,
+      new Decimal(renglon.amount),
+    );
+  }
+
   // El gasto se captura sin impuesto, igual que una compra, asi que aqui se le suma. Cada uno
   // trae su propia tasa congelada porque no todos lo causan: la renta si, la nomina no.
   for (const gasto of gastos) {
@@ -1025,7 +1081,13 @@ export async function computeIncomeStatement(
   }
 
   const ventaTotal = add(ventasNetasPV, salidasAOtraSucursal);
-  const existencia = add(add(inventarioInicial, entradasDesdeOtraSucursal), compras);
+  // Las notas de credito se restan aqui y no de `compras`: asi "Compras directas" sigue
+  // cuadrando contra el modulo de Compras --que es como se revisa-- y lo acreditado se ve en
+  // su propio renglon en vez de desaparecer dentro de otro numero.
+  const existencia = subtract(
+    add(add(inventarioInicial, entradasDesdeOtraSucursal), compras),
+    notasDeCredito,
+  );
   // Lo que salio sin venderse —cortesias, consumo de personal, pruebas y merma— ya estaba
   // descontado del inventario, asi que venia inflando el costo de ventas como si se hubiera
   // vendido. Restarlo deja el costo hablando solo de la venta, que es contra lo que se compara
@@ -1152,6 +1214,7 @@ export async function computeIncomeStatement(
     entradasDesdeOtraSucursal,
     compras,
     bonificaciones,
+    notasDeCredito,
     existencia,
     inventarioFinal,
     creditosAlCosto,

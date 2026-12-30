@@ -27,7 +27,10 @@ export type DocumentoRow = {
   invoiceFolio: string | null;
   dateLabel: string;
   dateValue: number;
+  /** Lo que queda por pagar: la factura menos lo que una nota de credito ya acredito. */
   total: number;
+  /** Lo que una nota de credito le bajo a este folio. 0 cuando no hay ninguna. */
+  acreditado: number;
   abonado: number;
   isPaid: boolean;
   paidDateLabel: string | null;
@@ -280,7 +283,16 @@ function FolioPaymentRow({
           )}
         </td>
         <td className="px-4 py-3 text-neutral-500">{row.dateLabel}</td>
-        <td className="px-4 py-3 text-right">{money(row.total)}</td>
+        <td className="px-4 py-3 text-right">
+          {money(row.total)}
+          {/* Si una nota de credito le bajo el total, se dice: si no, el renglon ensenia una
+              cifra distinta a la de la factura y parece un error de captura. */}
+          {row.acreditado > 0 && (
+            <span className="block text-xs text-rose-600">
+              nota de credito -{money(row.acreditado)}
+            </span>
+          )}
+        </td>
         <td className="px-4 py-3 text-right text-neutral-500">
           {row.abonado > 0 ? (
             <>

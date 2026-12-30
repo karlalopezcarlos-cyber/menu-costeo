@@ -21,6 +21,7 @@ import type { Cliente } from "@/lib/gente/sucursal";
 import { ZONA_HORARIA } from "@/lib/format";
 import { formatPurchaseFolio } from "@/lib/purchases/folio";
 import { formatBonificacionFolio } from "@/lib/bonificaciones/folio";
+import { formatNotaDeCreditoFolio } from "@/lib/notas-de-credito/folio";
 import { formatPortioningFolio } from "@/lib/portioning/query";
 import { origenDe, SELECT_ORIGEN } from "@/lib/transformaciones/origen";
 import { formatRequisicionFolio } from "@/lib/requisitions/folio";
@@ -215,6 +216,7 @@ export async function loadKardexRows(
     recipes,
     purchases,
     bonificaciones,
+    devoluciones,
     wasteEntries,
     requisicionesOut,
     requisicionesIn,
@@ -258,6 +260,28 @@ export async function loadKardexRows(
             AND: [deEsteAlmacen],
           },
           include: { supplier: { select: { name: true } }, createdBy: USER_SELECT },
+        }),
+    // Lo devuelto al proveedor. Solo DEVOLUCION: un descuento no mueve mercancia.
+    filtroSubreceta
+      ? []
+      : cliente.notaDeCreditoItem.findMany({
+          where: {
+            nota: { sucursalId, date: rango, tipo: "DEVOLUCION" },
+            ...(filtroProducto ? { productId: filtroProducto } : { productId: { not: null } }),
+            AND: [deEsteAlmacen],
+          },
+          include: {
+            nota: {
+              select: {
+                folio: true,
+                date: true,
+                createdAt: true,
+                invoiceFolio: true,
+                supplier: { select: { name: true } },
+                createdBy: USER_SELECT,
+              },
+            },
+          },
         }),
     cliente.wasteEntry.findMany({
       where: { sucursalId, date: rango, AND: [porArticulo(), deEsteAlmacen] },
@@ -414,6 +438,40 @@ export async function loadKardexRows(
       qtyDelta: qtyInBase.toNumber(),
       userName: userLabel(purchase.createdBy),
       href: `/purchases/${purchase.folio}`,
+    });
+  }
+
+  for (const renglon of devoluciones) {
+    if (!renglon.productId || renglon.presentationQty === null || !renglon.presentationUnit) {
+      continue;
+    }
+    const product = productById.get(renglon.productId);
+    if (!product) continue;
+    let qtyInBase: Decimal;
+    try {
+      qtyInBase = convertQty(
+        renglon.presentationQty,
+        renglon.presentationUnit as UnitValue,
+        product.baseUnit as UnitValue,
+      );
+    } catch {
+      continue;
+    }
+    pushProducto({
+      id: `devolucion-${renglon.id}`,
+      dateValue: renglon.nota.date.getTime(),
+      dateLabel: dateLabelOf(renglon.nota.date),
+      timeLabel: timeLabelOf(renglon.nota.createdAt),
+      createdAtValue: renglon.nota.createdAt.getTime(),
+      articuloId: renglon.productId,
+      type: "devolucion",
+      reference: renglon.nota.invoiceFolio || formatNotaDeCreditoFolio(renglon.nota.folio),
+      detail: [renglon.nota.supplier?.name, renglon.presentationLabel, renglon.comment]
+        .filter(Boolean)
+        .join(" · "),
+      qtyDelta: qtyInBase.negated().toNumber(),
+      userName: userLabel(renglon.nota.createdBy),
+      href: `/notas-de-credito/${renglon.nota.folio}`,
     });
   }
 

@@ -10,7 +10,7 @@ import PresentationQuantityInput, {
   type PresentationOption,
 } from "@/app/(app)/_components/PresentationQuantityInput";
 import type { AlmacenParaCapturar } from "@/lib/almacenes/captura";
-import { ACEPTA } from "@/lib/bonificaciones/evidencia";
+import { ACEPTA } from "@/lib/evidencia";
 import { todayDateInputValue } from "@/lib/date-inputs";
 import { formatMoney } from "@/lib/format";
 import { UNIT_LABELS, type UnitValue } from "@/lib/units";

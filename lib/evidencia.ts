@@ -1,5 +1,10 @@
 /**
- * El papel con que llego la bonificacion: el PDF, o la foto de la nota.
+ * El papel con que llego un documento: el PDF, o la foto de la nota.
+ *
+ * Lo usan Bonificaciones y Notas de credito. Vive aqui arriba y no dentro de uno de los dos
+ * porque no tiene nada propio de ninguno: lee un archivo adjunto y dice si sirve. Nacio en
+ * Bonificaciones; cuando Notas de credito necesito exactamente lo mismo, se movio en vez de
+ * copiarse, para que el tope de 4.5 MB y la lista de tipos aceptados no se separen.
  *
  * Se guarda en la base y no en un bucket aparte porque es lo que el proyecto ya hace con el
  * documento de una compra (ver PurchaseDocument), y meter un almacenamiento nuevo para esto

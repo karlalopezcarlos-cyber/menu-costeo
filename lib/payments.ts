@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/prisma";
+import type { Cliente } from "@/lib/gente/sucursal";
 import { computeDueInfo } from "@/lib/payments/credit";
+import { creditoDeLaNota } from "@/lib/notas-de-credito/credito";
 import { loQueSeLeDebe } from "@/lib/payments/deuda";
 import { totalDeGasto } from "@/lib/gastos/desglose";
 
@@ -32,12 +34,21 @@ export async function computeAllSupplierBalances(
    * dinero; no son la misma fecha y cortar las dos por el documento esconderia pagos.
    */
   hasta?: Date,
+  /**
+   * De donde leer. Por omision la conexion normal, que es lo que quieren las pantallas. Se
+   * puede pasar la `tx` de una transaccion para que una prueba lea lo que ella misma acaba de
+   * escribir y luego lo revierta: sin esto, la prueba consulta por otra conexion y no ve nada
+   * de lo que escribio, asi que no puede afirmar nada sobre el saldo. Mismo patron que en
+   * `computeInventarioAlCorte` y `loadOrgRecipeGraph`.
+   */
+  cliente: Cliente = prisma,
 ): Promise<Map<string, { totalPurchased: number; totalPaid: number; balance: number }>> {
   const hastaDoc = hasta ? { lte: hasta } : undefined;
-  const [purchaseGroups, expenseGroups, paymentGroups, gastosYaPagados] = await Promise.all([
+  const [purchaseGroups, expenseGroups, paymentGroups, gastosYaPagados, notasDeCredito] =
+    await Promise.all([
     // Se agrupa tambien por tasas porque el impuesto se calcula por tasa y luego se suma: una
     // misma factura puede traer renglones con IVA distinto.
-    prisma.purchase.groupBy({
+    cliente.purchase.groupBy({
       by: ["supplierId", "ivaRate", "iepsRate"],
       where: { sucursalId, supplierId: { not: null }, purchaseDate: hastaDoc },
       _sum: { totalPrice: true },
@@ -45,11 +56,11 @@ export async function computeAllSupplierBalances(
     // Gasto por gasto y no agrupado por tasa: lo que se le debe se redondea al centavo en cada
     // documento, igual que el egreso con que se paga. Redondear la suma de todos da un resultado
     // distinto al de sumar los redondeados, y esa diferencia es justo el centavo que no cuadraba.
-    prisma.expense.findMany({
+    cliente.expense.findMany({
       where: { sucursalId, supplierId: { not: null }, date: hastaDoc },
       select: { supplierId: true, amount: true, ivaRate: true },
     }),
-    prisma.supplierPayment.groupBy({
+    cliente.supplierPayment.groupBy({
       by: ["supplierId"],
       // Las aplicaciones de anticipo quedan fuera: ese dinero ya se conto el dia que se
       // entrego el anticipo. Contarlo otra vez al repartirlo dejaria al proveedor pagado dos
@@ -58,13 +69,27 @@ export async function computeAllSupplierBalances(
       _sum: { amount: true },
     }),
     // Gastos que se capturaron eligiendo cuenta: ya salio el dinero, no se deben.
-    prisma.expense.findMany({
+    cliente.expense.findMany({
       where: {
         sucursalId,
         supplierId: { not: null },
         pago: hasta ? { is: { date: { lte: hasta } } } : { isNot: null },
       },
       select: { supplierId: true, pago: { select: { amount: true } } },
+    }),
+    // Las notas de credito BAJAN lo que se le debe; no suben lo pagado. Es la diferencia entre
+    // "la compra se deshizo" y "ya le pague": contarlas como pago dejaria la pantalla diciendo
+    // que al proveedor se le entregaron cantidades que nunca salieron de la caja.
+    //
+    // Las dos clases cuentan: una devolucion y un descuento bajan la deuda igual.
+    cliente.notaDeCreditoItem.findMany({
+      where: { nota: { sucursalId, date: hastaDoc } },
+      select: {
+        amount: true,
+        ivaRate: true,
+        iepsRate: true,
+        nota: { select: { supplierId: true } },
+      },
     }),
   ]);
 
@@ -80,6 +105,20 @@ export async function computeAllSupplierBalances(
   }
   for (const g of expenseGroups) {
     sumar(g.supplierId as string, totalDeGasto(g.amount, Number(g.ivaRate)));
+  }
+
+  // Se agrupan por proveedor Y por tasa antes de sumar, igual que las compras: el impuesto se
+  // calcula por tasa y luego se suma, porque una misma nota puede traer renglones con IVA
+  // distinto. Sumar primero y aplicar una tasa promedio da centavos de diferencia contra la
+  // compra que se esta acreditando, y esos centavos son justo los que dejan un folio sin poder
+  // darse por pagado.
+  const notasPorProveedorYTasa = new Map<string, typeof notasDeCredito>();
+  for (const renglon of notasDeCredito) {
+    const clave = `${renglon.nota.supplierId}|${renglon.ivaRate}|${renglon.iepsRate}`;
+    notasPorProveedorYTasa.set(clave, [...(notasPorProveedorYTasa.get(clave) ?? []), renglon]);
+  }
+  for (const [clave, renglones] of notasPorProveedorYTasa) {
+    sumar(clave.split("|")[0], -creditoDeLaNota(renglones));
   }
 
   const paidBySupplier = new Map(paymentGroups.map((g) => [g.supplierId, Number(g._sum.amount ?? 0)]));

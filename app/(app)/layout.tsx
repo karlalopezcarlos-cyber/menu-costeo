@@ -49,6 +49,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         ? [
             { href: p.href, label: p.label },
             { href: "/bonificaciones", label: "Bonificaciones" },
+            { href: "/notas-de-credito", label: "Notas de credito" },
           ]
         : [{ href: p.href, label: p.label }],
     ),
