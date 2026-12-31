@@ -16,6 +16,7 @@ import { puedeVerCuentas } from "@/lib/cuentas/acceso";
 import { cargarCuentasConSaldo } from "@/lib/cuentas/cuentas";
 import { cargarDepositos } from "@/lib/cuentas/deposito";
 import { contarNombresPendientes } from "@/lib/ventas/pendientes";
+import { diasQueNoSeBajaron } from "@/lib/analytics/bloqueados";
 import type { CuentaParaDeposito, DepositoDelDia, TipoDeGasto } from "./DepositoDeDia";
 
 function toDateInputValue(d: Date): string {
@@ -175,6 +176,10 @@ export default async function SalesPage({
       return lista;
     }, [])
     .sort((a, b) => a.name.localeCompare(b.name));
+
+  // Dias que el Soft tenia listos y no entraron porque ese dia ya traia ventas. El consolidador
+  // los salta a proposito --no se pisa lo capturado a mano-- pero hasta ahora lo hacia callado.
+  const noSeBajaron = await diasQueNoSeBajaron(user.sucursalId, todayDateInputValue());
 
   const edicionesPorVenta = new Map(
     ediciones.map((e) => [e.dailySaleId as string, { veces: e._count._all, ultima: e._max.createdAt }]),
@@ -539,6 +544,41 @@ export default async function SalesPage({
               Cerrar aviso
             </Link>
           </div>
+        </div>
+      )}
+
+      {noSeBajaron.length > 0 && (
+        <div className="rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">
+          <p className="font-medium">
+            {noSeBajaron.length === 1
+              ? "Un dia no se bajo del Soft porque ya tenia ventas capturadas"
+              : `${noSeBajaron.length} dias no se bajaron del Soft porque ya tenian ventas capturadas`}
+            .
+          </p>
+          <p className="mt-0.5 text-xs">
+            Un dia que ya tiene ventas no se reemplaza solo, para no borrar en silencio lo que
+            alguien capturo a mano. Si eso era lo que querias, no hay nada que hacer. Si no, borra
+            el dia desde aqui y el Soft lo repone solo la proxima vez que alguien entre.
+          </p>
+          <ul className="mt-1.5 space-y-0.5 text-xs">
+            {noSeBajaron.map((dia) => (
+              <li key={dia.fecha}>
+                <Link
+                  href={`/sales?from=${dia.fecha}&to=${dia.fecha}&vista=dia&iva=${ivaMode}`}
+                  className="font-medium underline underline-offset-2"
+                >
+                  {dia.fecha}
+                </Link>{" "}
+                · Fondo tiene {dia.platillos} {dia.platillos === 1 ? "platillo" : "platillos"} por{" "}
+                {formatMoney(dia.importe)}
+                {dia.enElSoft === null
+                  ? " · del Soft no se ha bajado nada"
+                  : dia.enElSoft.renglones === 0
+                    ? " · el Soft lo tiene vacio"
+                    : ` · el Soft dice ${dia.enElSoft.renglones} renglones por ${formatMoney(dia.enElSoft.total)}`}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
